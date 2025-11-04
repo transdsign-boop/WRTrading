@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "WebFetch(domain:docs.asterdex.com)",
+      "WebFetch(domain:github.com)",
+      "Bash(npm run check:*)",
+      "Bash(npm run dev:*)",
+      "Bash(pkill:*)",
+      "Bash(lsof:*)",
+      "Bash(xargs kill -9)",
+      "Bash(npm run db:push:*)",
+      "Bash(awk:*)",
+      "Bash(xargs:*)",
+      "Bash(npm run fetch-liquidations:*)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(npm run import-liquidations:*)",
+      "Bash(tsx:*)",
+      "Bash(python3:*)",
+      "Bash(node -e:*)",
+      "Bash(fuser:*)",
+      "Bash(kill:*)",
+      "Bash(netstat:*)",
+      "Bash(ss:*)",
+      "Bash(curl:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

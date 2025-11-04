@@ -94,7 +94,7 @@ export class MemStorage implements IStorage {
       price: insertEvent.price,
       exchange: insertEvent.exchange ?? "aster",
       id,
-      timestamp: new Date(),
+      timestamp: insertEvent.timestamp ?? new Date(),
     };
     this.liquidationEvents.set(id, event);
     return event;
@@ -169,4 +169,6 @@ export class MemStorage implements IStorage {
   }
 }
 
-export const storage = new MemStorage();
+import { DbStorage } from "./db-storage";
+
+export const storage = new DbStorage();

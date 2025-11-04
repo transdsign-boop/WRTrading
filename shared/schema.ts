@@ -55,6 +55,7 @@ export const insertApiCredentialSchema = createInsertSchema(apiCredentials).omit
 
 export const insertLiquidationEventSchema = createInsertSchema(liquidationEvents).omit({
   id: true,
+}).partial({
   timestamp: true,
 });
 

@@ -10,7 +10,7 @@ import { ConnectionStatus } from "@/components/ConnectionStatus";
 import Dashboard from "@/pages/Dashboard";
 import Settings from "@/pages/Settings";
 import NotFound from "@/pages/not-found";
-import { useState } from "react";
+import { useLiquidations } from "@/hooks/use-liquidations";
 
 function Router() {
   return (
@@ -34,32 +34,38 @@ function Router() {
   );
 }
 
-function App() {
-  const [isConnected] = useState(false);
+function AppContent() {
+  const { isConnected } = useLiquidations();
 
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        <div className="container flex h-14 items-center justify-between px-4">
+          <div className="flex items-center gap-3">
+            <h1 className="text-lg font-semibold">Aster Trade Pro</h1>
+            <div className="hidden md:block">
+              <ConnectionStatus isConnected={isConnected} />
+            </div>
+          </div>
+          <ThemeToggle />
+        </div>
+      </header>
+
+      <main className="container px-4 py-6 pb-20 md:pb-6">
+        <Router />
+      </main>
+
+      <BottomNav />
+    </div>
+  );
+}
+
+function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="dark">
         <TooltipProvider>
-          <div className="min-h-screen bg-background">
-            <header className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-              <div className="container flex h-14 items-center justify-between px-4">
-                <div className="flex items-center gap-3">
-                  <h1 className="text-lg font-semibold">Aster Trade Pro</h1>
-                  <div className="hidden md:block">
-                    <ConnectionStatus isConnected={isConnected} />
-                  </div>
-                </div>
-                <ThemeToggle />
-              </div>
-            </header>
-
-            <main className="container px-4 py-6 pb-20 md:pb-6">
-              <Router />
-            </main>
-
-            <BottomNav />
-          </div>
+          <AppContent />
           <Toaster />
         </TooltipProvider>
       </ThemeProvider>

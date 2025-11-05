@@ -164,8 +164,35 @@ export class OrderExecutor {
 
       if (!positionId) {
         try {
-          // Recalculate TP/SL based on ACTUAL executed price, not signal price
-          const actualExecutedPrice = orderResult.executedPrice ?? signal.entryPrice;
+          // Fetch LIVE position from exchange to get actual entry price (accounts for slippage, multiple fills, etc.)
+          console.log(`📡 Fetching live position from exchange for ${signal.symbol}...`);
+          const exchangePositions = await this.asterClient!.getPositions();
+
+          // Find the position for this symbol and side
+          const livePosition = exchangePositions.find(pos => {
+            const matchesSymbol = pos.symbol === signal.symbol;
+            const hasPosition = parseFloat(pos.positionAmt) !== 0;
+
+            // In hedge mode, match position side
+            if (pos.positionSide && pos.positionSide !== "BOTH") {
+              return matchesSymbol && hasPosition && pos.positionSide === signal.side;
+            }
+
+            // In one-way mode, match by position amount direction
+            const isLong = parseFloat(pos.positionAmt) > 0;
+            const matchesSide = (signal.side === "LONG" && isLong) || (signal.side === "SHORT" && !isLong);
+            return matchesSymbol && hasPosition && matchesSide;
+          });
+
+          if (!livePosition) {
+            throw new Error(`Position not found on exchange after order execution for ${signal.symbol} ${signal.side}`);
+          }
+
+          // Use the exchange's actual entry price (this is the source of truth)
+          const actualEntryPrice = parseFloat(livePosition.entryPrice);
+          const actualPositionSize = Math.abs(parseFloat(livePosition.positionAmt));
+
+          console.log(`📊 Live exchange position: Entry=$${actualEntryPrice.toFixed(4)}, Size=${actualPositionSize}`);
 
           // Get strategy config to calculate correct TP/SL percentages
           const strategyConfig = await storage.getAssetStrategyConfig(signal.symbol);
@@ -176,23 +203,23 @@ export class OrderExecutor {
           let actualSlPrice: number;
 
           if (signal.side === "LONG") {
-            actualTpPrice = actualExecutedPrice * (1 + tpPercent / 100);
-            actualSlPrice = actualExecutedPrice * (1 - slPercent / 100);
+            actualTpPrice = actualEntryPrice * (1 + tpPercent / 100);
+            actualSlPrice = actualEntryPrice * (1 - slPercent / 100);
           } else {
             // SHORT
-            actualTpPrice = actualExecutedPrice * (1 - tpPercent / 100);
-            actualSlPrice = actualExecutedPrice * (1 + slPercent / 100);
+            actualTpPrice = actualEntryPrice * (1 - tpPercent / 100);
+            actualSlPrice = actualEntryPrice * (1 + slPercent / 100);
           }
 
           console.log(
-            `📊 Calculating TP/SL from executed price $${actualExecutedPrice.toFixed(4)}: TP=${actualTpPrice.toFixed(4)} (${tpPercent}%), SL=${actualSlPrice.toFixed(4)} (${slPercent}%)`
+            `📊 Calculating TP/SL from LIVE entry price $${actualEntryPrice.toFixed(4)}: TP=${actualTpPrice.toFixed(4)} (${tpPercent}%), SL=${actualSlPrice.toFixed(4)} (${slPercent}%)`
           );
 
           // Use cleanup method to ensure no duplicate orders exist
           const tpSlResult = await this.cleanupAndPlaceTpSlOrders(
             signal.symbol,
             signal.side,
-            orderResult.executedSize ?? quantity,
+            actualPositionSize,
             actualTpPrice,
             actualSlPrice
           );
@@ -534,7 +561,7 @@ export class OrderExecutor {
     if (tpOrderId) {
       promises.push(
         this.asterClient
-          .cancelOrder(symbol, parseInt(tpOrderId))
+          .cancelOrder({ symbol, orderId: parseInt(tpOrderId) })
           .catch((error) =>
             console.warn(`Failed to cancel TP order ${tpOrderId}:`, error.message)
           )
@@ -544,7 +571,7 @@ export class OrderExecutor {
     if (slOrderId) {
       promises.push(
         this.asterClient
-          .cancelOrder(symbol, parseInt(slOrderId))
+          .cancelOrder({ symbol, orderId: parseInt(slOrderId) })
           .catch((error) =>
             console.warn(`Failed to cancel SL order ${slOrderId}:`, error.message)
           )
@@ -588,7 +615,7 @@ export class OrderExecutor {
 
         // 3. Cancel ALL TP/SL orders
         const cancelPromises = tpSlOrders.map(order =>
-          this.asterClient!.cancelOrder(symbol, order.orderId)
+          this.asterClient!.cancelOrder({ symbol, orderId: order.orderId })
             .catch(error => {
               console.warn(`   ⚠️  Failed to cancel order ${order.orderId} (${order.type}):`, error.message);
             })
@@ -628,7 +655,7 @@ export class OrderExecutor {
     }
 
     try {
-      await this.asterClient.cancelOrder(symbol, orderId);
+      await this.asterClient.cancelOrder({ symbol, orderId });
       return true;
     } catch (error: any) {
       console.error(`Error cancelling order ${orderId}:`, error);

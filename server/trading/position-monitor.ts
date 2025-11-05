@@ -138,25 +138,76 @@ export class PositionMonitor {
       }
 
       // Missing TP/SL orders - place them with cleanup
-      console.log(`⚠️  Position ${position.symbol} missing TP/SL orders - placing now...`);
+      console.log(`⚠️  Position ${position.symbol} missing TP/SL orders - fetching LIVE exchange data...`);
 
+      // Fetch LIVE position from exchange to get actual entry price
+      const exchangePositions = await this.asterClient.getPositions();
+
+      const livePosition = exchangePositions.find(pos => {
+        const matchesSymbol = pos.symbol === position.symbol;
+        const hasPosition = parseFloat(pos.positionAmt) !== 0;
+
+        // In hedge mode, match position side
+        if (pos.positionSide && pos.positionSide !== "BOTH") {
+          return matchesSymbol && hasPosition && pos.positionSide === position.side;
+        }
+
+        // In one-way mode, match by position amount direction
+        const isLong = parseFloat(pos.positionAmt) > 0;
+        const matchesSide = (position.side === "LONG" && isLong) || (position.side === "SHORT" && !isLong);
+        return matchesSymbol && hasPosition && matchesSide;
+      });
+
+      if (!livePosition) {
+        console.error(`❌ Position ${position.symbol} ${position.side} not found on exchange, cannot place TP/SL orders`);
+        return;
+      }
+
+      // Use LIVE entry price from exchange
+      const liveEntryPrice = parseFloat(livePosition.entryPrice);
+      const livePositionSize = Math.abs(parseFloat(livePosition.positionAmt));
       const side = position.side as "LONG" | "SHORT";
-      const quantity = parseFloat(position.currentSize);
-      const takeProfitPrice = parseFloat(position.takeProfitPrice);
-      const stopLossPrice = parseFloat(position.stopLossPrice);
+
+      // Get strategy config to calculate TP/SL percentages
+      const strategyConfig = await storage.getAssetStrategyConfig(position.symbol);
+      if (!strategyConfig) {
+        console.error(`❌ No strategy config found for ${position.symbol}`);
+        return;
+      }
+
+      const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+      const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+      // Calculate TP/SL from LIVE entry price
+      let takeProfitPrice: number;
+      let stopLossPrice: number;
+
+      if (side === "LONG") {
+        takeProfitPrice = liveEntryPrice * (1 + tpPercent / 100);
+        stopLossPrice = liveEntryPrice * (1 - slPercent / 100);
+      } else {
+        takeProfitPrice = liveEntryPrice * (1 - tpPercent / 100);
+        stopLossPrice = liveEntryPrice * (1 + slPercent / 100);
+      }
+
+      console.log(`📊 Using LIVE entry price $${liveEntryPrice.toFixed(4)} to place TP/SL orders`);
 
       try {
         // Use cleanup method to ensure exactly 1 TP and 1 SL
         const result = await orderExecutor.cleanupAndPlaceTpSlOrders(
           position.symbol,
           side,
-          quantity,
+          livePositionSize,
           takeProfitPrice,
           stopLossPrice
         );
 
-        // Update position with order IDs
+        // Update position with order IDs and sync with live exchange data
         await storage.updatePosition(position.id, {
+          entryPrice: liveEntryPrice.toString(),
+          currentSize: livePositionSize.toString(),
+          takeProfitPrice: takeProfitPrice.toString(),
+          stopLossPrice: stopLossPrice.toString(),
           takeProfitOrderId: result.takeProfitOrderId,
           stopLossOrderId: result.stopLossOrderId,
         });
@@ -508,6 +559,9 @@ export class PositionMonitor {
         return;
       }
 
+      // Fetch LIVE positions from exchange to get actual entry prices
+      const exchangePositions = await this.asterClient.getPositions();
+
       // Get all strategy configs to recalculate TP/SL
       const allConfigs = await storage.getAssetStrategyConfigs();
 
@@ -519,23 +573,45 @@ export class PositionMonitor {
             continue;
           }
 
-          const entryPrice = parseFloat(position.entryPrice);
-          const currentSize = parseFloat(position.currentSize);
+          // Find the LIVE exchange position for this symbol and side
+          const livePosition = exchangePositions.find(pos => {
+            const matchesSymbol = pos.symbol === position.symbol;
+            const hasPosition = parseFloat(pos.positionAmt) !== 0;
+
+            // In hedge mode, match position side
+            if (pos.positionSide && pos.positionSide !== "BOTH") {
+              return matchesSymbol && hasPosition && pos.positionSide === position.side;
+            }
+
+            // In one-way mode, match by position amount direction
+            const isLong = parseFloat(pos.positionAmt) > 0;
+            const matchesSide = (position.side === "LONG" && isLong) || (position.side === "SHORT" && !isLong);
+            return matchesSymbol && hasPosition && matchesSide;
+          });
+
+          if (!livePosition) {
+            console.warn(`⚠️  Position ${position.symbol} ${position.side} not found on exchange, skipping TP/SL update`);
+            continue;
+          }
+
+          // Use LIVE entry price from exchange (source of truth)
+          const liveEntryPrice = parseFloat(livePosition.entryPrice);
+          const livePositionSize = Math.abs(parseFloat(livePosition.positionAmt));
           const side = position.side as "LONG" | "SHORT";
 
           const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
           const slPercent = parseFloat(strategyConfig.stopLossPercent);
 
-          // Calculate new TP/SL based on current entry price
+          // Calculate new TP/SL based on LIVE entry price from exchange
           let newTakeProfitPrice: number;
           let newStopLossPrice: number;
 
           if (side === "LONG") {
-            newTakeProfitPrice = entryPrice * (1 + tpPercent / 100);
-            newStopLossPrice = entryPrice * (1 - slPercent / 100);
+            newTakeProfitPrice = liveEntryPrice * (1 + tpPercent / 100);
+            newStopLossPrice = liveEntryPrice * (1 - slPercent / 100);
           } else {
-            newTakeProfitPrice = entryPrice * (1 - tpPercent / 100);
-            newStopLossPrice = entryPrice * (1 + slPercent / 100);
+            newTakeProfitPrice = liveEntryPrice * (1 - tpPercent / 100);
+            newStopLossPrice = liveEntryPrice * (1 + slPercent / 100);
           }
 
           // Check if TP/SL prices have changed significantly (more than 0.1%)
@@ -544,22 +620,28 @@ export class PositionMonitor {
           const tpChange = Math.abs((newTakeProfitPrice - currentTP) / currentTP) * 100;
           const slChange = Math.abs((newStopLossPrice - currentSL) / currentSL) * 100;
 
-          // Only update if prices changed by more than 0.1%
-          if (tpChange > 0.1 || slChange > 0.1) {
-            console.log(`🔄 Updating TP/SL for ${position.symbol} due to price change (TP: ${tpChange.toFixed(2)}%, SL: ${slChange.toFixed(2)}%)`);
+          // Also check if entry price has changed (DCA updates)
+          const dbEntryPrice = parseFloat(position.entryPrice);
+          const entryPriceChange = Math.abs((liveEntryPrice - dbEntryPrice) / dbEntryPrice) * 100;
+
+          // Update if prices changed by more than 0.1% OR if entry price differs from exchange
+          if (tpChange > 0.1 || slChange > 0.1 || entryPriceChange > 0.01) {
+            console.log(`🔄 Updating TP/SL for ${position.symbol} - LIVE entry=$${liveEntryPrice.toFixed(4)} (DB entry=$${dbEntryPrice.toFixed(4)}), TP change: ${tpChange.toFixed(2)}%, SL change: ${slChange.toFixed(2)}%`);
 
             // Use cleanup method to cancel ALL old TP/SL orders and place new ones
             // This ensures exactly 1 TP and 1 SL order
             const result = await orderExecutor.cleanupAndPlaceTpSlOrders(
               position.symbol,
               side,
-              currentSize,
+              livePositionSize,
               newTakeProfitPrice,
               newStopLossPrice
             );
 
-            // Update position in database
+            // Update position in database with LIVE exchange data
             await storage.updatePosition(position.id, {
+              entryPrice: liveEntryPrice.toString(),
+              currentSize: livePositionSize.toString(),
               takeProfitPrice: newTakeProfitPrice.toString(),
               stopLossPrice: newStopLossPrice.toString(),
               takeProfitOrderId: result.takeProfitOrderId,

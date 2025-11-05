@@ -195,6 +195,20 @@ export class AsterClient {
     return this.makeRequest("/fapi/v1/allOrders", params, "GET");
   }
 
+  async getOpenOrders(symbol: string): Promise<Array<{
+    orderId: number;
+    symbol: string;
+    status: string;
+    type: string;
+    side: string;
+    price: string;
+    stopPrice: string;
+    positionSide: string;
+  }>> {
+    const allOrders = await this.getAllOrders({ symbol });
+    return allOrders.filter((order: any) => order.status === "NEW");
+  }
+
   async cancelOrder(params: { symbol: string; orderId: number }): Promise<{
     clientOrderId: string;
     cumQty: string;

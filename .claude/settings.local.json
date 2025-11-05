@@ -27,7 +27,8 @@
       "Bash(npm run type-check:*)",
       "Bash(killall:*)",
       "Bash(ps:*)",
-      "Bash(timeout 3 tail:*)"
+      "Bash(timeout 3 tail:*)",
+      "Bash(npm run dev:check-orders:*)"
     ],
     "deny": [],
     "ask": []

@@ -1,4 +1,4 @@
-import { Switch, Route } from "wouter";
+import { Switch, Route, Link, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -12,6 +12,15 @@ import Settings from "@/pages/Settings";
 import Trading from "@/pages/Trading";
 import NotFound from "@/pages/not-found";
 import { useLiquidations } from "@/hooks/use-liquidations";
+import { Home, Activity, Settings as SettingsIcon, BarChart3 } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+const navItems = [
+  { path: "/", icon: Home, label: "Dashboard" },
+  { path: "/trades", icon: Activity, label: "Trades" },
+  { path: "/analytics", icon: BarChart3, label: "Analytics" },
+  { path: "/settings", icon: SettingsIcon, label: "Settings" },
+];
 
 function Router() {
   return (
@@ -27,6 +36,35 @@ function Router() {
       )} />
       <Route component={NotFound} />
     </Switch>
+  );
+}
+
+function DesktopNav() {
+  const [location] = useLocation();
+
+  return (
+    <nav className="hidden md:flex items-center gap-1">
+      {navItems.map((item) => {
+        const isActive = location === item.path;
+        const Icon = item.icon;
+
+        return (
+          <Link key={item.path} href={item.path}>
+            <button
+              className={cn(
+                "flex items-center gap-2 px-4 py-2 rounded-lg transition-colors text-sm font-medium",
+                isActive
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{item.label}</span>
+            </button>
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
 

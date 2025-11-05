@@ -157,6 +157,14 @@ export default function Dashboard() {
           <StatsCard
             title="Total Balance"
             value={formatCurrency(account.totalBalance)}
+            change={
+              account.profitPercentage !== undefined && account.profitPercentage !== null
+                ? {
+                    value: `${account.profitPercentage >= 0 ? '+' : ''}${account.profitPercentage.toFixed(2)}% from start`,
+                    isPositive: account.profitPercentage >= 0,
+                  }
+                : undefined
+            }
             icon={Wallet}
           />
           <StatsCard

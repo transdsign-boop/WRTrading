@@ -182,6 +182,12 @@ export class DbStorage implements IStorage {
     return result[0];
   }
 
+  async setInitialBalance(balance: number): Promise<void> {
+    await this.upsertTradingConfig({
+      initialBalance: balance.toString(),
+    });
+  }
+
   // Asset Strategy Config
   async getAssetStrategyConfigs(): Promise<AssetStrategyConfig[]> {
     return db.select().from(assetStrategyConfig).orderBy(assetStrategyConfig.symbol);

@@ -44,6 +44,7 @@ export interface IStorage {
   // Trading Config
   getTradingConfig(): Promise<TradingConfig | undefined>;
   upsertTradingConfig(config: Partial<InsertTradingConfig>): Promise<TradingConfig>;
+  setInitialBalance(balance: number): Promise<void>;
 
   // Asset Strategy Config
   getAssetStrategyConfigs(): Promise<AssetStrategyConfig[]>;

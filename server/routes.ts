@@ -263,10 +263,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (p) => parseFloat(p.positionAmt) !== 0
       );
 
+      // Get trading config to check for initial balance
+      const config = await storage.getTradingConfig();
+      const currentBalance = parseFloat(accountInfo.totalWalletBalance);
+
+      let initialBalance: number | null = null;
+      let profitPercentage: number | null = null;
+
+      if (config?.initialBalance) {
+        initialBalance = parseFloat(config.initialBalance);
+        profitPercentage = ((currentBalance - initialBalance) / initialBalance) * 100;
+      } else {
+        // If no initial balance is set, use current balance as initial
+        await storage.setInitialBalance(currentBalance);
+        initialBalance = currentBalance;
+        profitPercentage = 0;
+      }
+
       res.json({
         totalBalance: accountInfo.totalWalletBalance,
         availableBalance: accountInfo.totalMarginBalance,
         totalPnl: accountInfo.totalUnrealizedProfit,
+        initialBalance: initialBalance.toString(),
+        profitPercentage: profitPercentage,
         positions: openPositions.map((p) => ({
           symbol: p.symbol,
           side: parseFloat(p.positionAmt) > 0 ? "LONG" : "SHORT",

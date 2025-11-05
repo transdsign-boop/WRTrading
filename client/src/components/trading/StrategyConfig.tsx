@@ -24,6 +24,7 @@ interface TradingConfig {
   maxConcurrentPositions: number;
   maxCapitalPerAssetPercent: string;
   emergencyStopLossPercent: string;
+  initialBalance?: string;
 }
 
 interface AssetStrategy {
@@ -293,6 +294,25 @@ export function StrategyConfig() {
             />
             <p className="text-xs text-muted-foreground">
               Triggers emergency stop if total P&L falls below this percentage
+            </p>
+          </div>
+
+          <Separator />
+
+          <div className="space-y-2">
+            <Label htmlFor="initial-balance">Initial Balance (USD)</Label>
+            <Input
+              id="initial-balance"
+              type="number"
+              min="0"
+              step="0.01"
+              value={localGlobalConfig?.initialBalance ?? ""}
+              onChange={(e) => updateGlobalField("initialBalance", e.target.value)}
+              onBlur={(e) => saveGlobalField("initialBalance", e.target.value)}
+              placeholder="Enter your initial deposit amount"
+            />
+            <p className="text-xs text-muted-foreground">
+              Your initial deposit amount - used to calculate profit percentage
             </p>
           </div>
         </CardContent>

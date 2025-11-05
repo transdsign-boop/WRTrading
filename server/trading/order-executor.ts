@@ -188,7 +188,8 @@ export class OrderExecutor {
             `📊 Calculating TP/SL from executed price $${actualExecutedPrice.toFixed(4)}: TP=${actualTpPrice.toFixed(4)} (${tpPercent}%), SL=${actualSlPrice.toFixed(4)} (${slPercent}%)`
           );
 
-          const tpSlResult = await this.placeTpSlOrders(
+          // Use cleanup method to ensure no duplicate orders exist
+          const tpSlResult = await this.cleanupAndPlaceTpSlOrders(
             signal.symbol,
             signal.side,
             orderResult.executedSize ?? quantity,

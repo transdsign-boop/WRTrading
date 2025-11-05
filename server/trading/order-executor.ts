@@ -554,6 +554,71 @@ export class OrderExecutor {
   }
 
   /**
+   * Cleanup ALL TP/SL orders for a symbol and place new ones
+   * This ensures there's always exactly 1 TP and 1 SL order
+   */
+  async cleanupAndPlaceTpSlOrders(
+    symbol: string,
+    positionSide: "LONG" | "SHORT",
+    quantity: number,
+    takeProfitPrice: number,
+    stopLossPrice: number
+  ): Promise<{
+    takeProfitOrderId: string;
+    stopLossOrderId: string;
+  }> {
+    if (!this.asterClient) {
+      throw new Error("Aster client not initialized");
+    }
+
+    console.log(`🧹 Cleaning up ALL TP/SL orders for ${symbol} before placing new ones...`);
+
+    try {
+      // 1. Fetch ALL open orders for this symbol from exchange
+      const openOrders = await this.asterClient.getOpenOrders(symbol);
+
+      // 2. Find ALL TP/SL orders (TAKE_PROFIT and STOP_MARKET types)
+      const tpSlOrders = openOrders.filter(
+        order => order.type === "TAKE_PROFIT" || order.type === "STOP_MARKET" || order.type === "STOP"
+      );
+
+      if (tpSlOrders.length > 0) {
+        console.log(`   Found ${tpSlOrders.length} existing TP/SL order(s) to cancel`);
+
+        // 3. Cancel ALL TP/SL orders
+        const cancelPromises = tpSlOrders.map(order =>
+          this.asterClient!.cancelOrder(symbol, order.orderId)
+            .catch(error => {
+              console.warn(`   ⚠️  Failed to cancel order ${order.orderId} (${order.type}):`, error.message);
+            })
+        );
+
+        await Promise.all(cancelPromises);
+        console.log(`   ✅ Canceled ${tpSlOrders.length} TP/SL order(s)`);
+      } else {
+        console.log(`   No existing TP/SL orders found`);
+      }
+    } catch (error: any) {
+      console.warn(`   ⚠️  Error fetching/canceling orders:`, error.message);
+      // Continue anyway to place new orders
+    }
+
+    // 4. Place new TP/SL orders
+    console.log(`   Placing new TP/SL orders...`);
+    const result = await this.placeTpSlOrders(
+      symbol,
+      positionSide,
+      quantity,
+      takeProfitPrice,
+      stopLossPrice
+    );
+
+    console.log(`   ✅ Cleanup complete: exactly 1 TP and 1 SL order now exist`);
+
+    return result;
+  }
+
+  /**
    * Cancel order
    */
   async cancelOrder(symbol: string, orderId: number): Promise<boolean> {

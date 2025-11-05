@@ -128,7 +128,7 @@ export class PositionMonitor {
 
   /**
    * Ensure TP/SL orders exist for a position
-   * If they're missing, place them
+   * If they're missing, place them (cleanup ensures exactly 1 TP and 1 SL)
    */
   private async ensureTpSlOrders(position: any): Promise<void> {
     try {
@@ -137,7 +137,7 @@ export class PositionMonitor {
         return;
       }
 
-      // Missing TP/SL orders - place them
+      // Missing TP/SL orders - place them with cleanup
       console.log(`⚠️  Position ${position.symbol} missing TP/SL orders - placing now...`);
 
       const side = position.side as "LONG" | "SHORT";
@@ -146,7 +146,8 @@ export class PositionMonitor {
       const stopLossPrice = parseFloat(position.stopLossPrice);
 
       try {
-        const result = await orderExecutor.placeTpSlOrders(
+        // Use cleanup method to ensure exactly 1 TP and 1 SL
+        const result = await orderExecutor.cleanupAndPlaceTpSlOrders(
           position.symbol,
           side,
           quantity,
@@ -547,17 +548,9 @@ export class PositionMonitor {
           if (tpChange > 0.1 || slChange > 0.1) {
             console.log(`🔄 Updating TP/SL for ${position.symbol} due to price change (TP: ${tpChange.toFixed(2)}%, SL: ${slChange.toFixed(2)}%)`);
 
-            // Cancel old TP/SL orders
-            if (position.takeProfitOrderId || position.stopLossOrderId) {
-              await orderExecutor.cancelTpSlOrders(
-                position.symbol,
-                position.takeProfitOrderId ?? undefined,
-                position.stopLossOrderId ?? undefined
-              );
-            }
-
-            // Place new TP/SL orders with updated prices
-            const result = await orderExecutor.placeTpSlOrders(
+            // Use cleanup method to cancel ALL old TP/SL orders and place new ones
+            // This ensures exactly 1 TP and 1 SL order
+            const result = await orderExecutor.cleanupAndPlaceTpSlOrders(
               position.symbol,
               side,
               currentSize,

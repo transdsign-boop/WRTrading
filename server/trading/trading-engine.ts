@@ -225,6 +225,28 @@ export class TradingEngine {
         return;
       }
 
+      // Validate DCA price - ensure we're averaging in at better prices
+      const currentEntryPrice = parseFloat(existingPosition.entryPrice);
+      const newEntryPrice = signal.entryPrice;
+
+      if (existingPosition.side === "LONG") {
+        // For LONG positions, only DCA if new price is LOWER than current entry
+        if (newEntryPrice >= currentEntryPrice) {
+          console.log(
+            `⏭️  DCA blocked: price not improved for LONG (current: $${currentEntryPrice}, new: $${newEntryPrice})`
+          );
+          return;
+        }
+      } else if (existingPosition.side === "SHORT") {
+        // For SHORT positions, only DCA if new price is HIGHER than current entry
+        if (newEntryPrice <= currentEntryPrice) {
+          console.log(
+            `⏭️  DCA blocked: price not improved for SHORT (current: $${currentEntryPrice}, new: $${newEntryPrice})`
+          );
+          return;
+        }
+      }
+
       console.log(
         `📈 DCA into existing position: ${signal.symbol} +$${dcaSize.toFixed(2)}`
       );

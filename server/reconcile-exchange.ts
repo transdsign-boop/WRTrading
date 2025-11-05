@@ -259,10 +259,9 @@ async function reconcileExchange() {
       const tpOrderParams: any = {
         symbol: dbPos.symbol,
         side: closeSide,
-        type: "TAKE_PROFIT",
+        type: "LIMIT",
         quantity: quantity.toString(),
         price: tpPrice.toString(),
-        stopPrice: tpPrice.toString(),
         timeInForce: "GTC",
       };
 

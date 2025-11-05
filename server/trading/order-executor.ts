@@ -495,10 +495,9 @@ export class OrderExecutor {
     const tpOrderParams: any = {
       symbol,
       side: closeSide,
-      type: "TAKE_PROFIT",
+      type: "LIMIT",
       quantity: quantityStr,
       price: tpPriceStr,
-      stopPrice: tpPriceStr,
       timeInForce: "GTC",
     };
 
@@ -605,9 +604,14 @@ export class OrderExecutor {
       // 1. Fetch ALL open orders for this symbol from exchange
       const openOrders = await this.asterClient.getOpenOrders(symbol);
 
-      // 2. Find ALL TP/SL orders (TAKE_PROFIT and STOP_MARKET types)
+      // 2. Find ALL TP/SL orders (TAKE_PROFIT, STOP_MARKET, STOP types, and reduce-only LIMIT orders)
       const tpSlOrders = openOrders.filter(
-        order => order.type === "TAKE_PROFIT" || order.type === "STOP_MARKET" || order.type === "STOP"
+        order =>
+          order.type === "TAKE_PROFIT" ||
+          order.type === "STOP_MARKET" ||
+          order.type === "STOP" ||
+          // LIMIT orders with reduceOnly or positionSide are TP/SL orders
+          (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")))
       );
 
       if (tpSlOrders.length > 0) {

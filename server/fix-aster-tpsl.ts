@@ -132,10 +132,9 @@ async function fixAsterTpSl() {
       const tpOrderParams: any = {
         symbol: pos.symbol,
         side: closeSide,
-        type: "TAKE_PROFIT",
+        type: "LIMIT",
         quantity: quantity.toString(),
         price: tpPrice.toString(),
-        stopPrice: tpPrice.toString(),
         timeInForce: "GTC",
       };
 

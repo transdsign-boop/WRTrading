@@ -200,10 +200,9 @@ async function syncAsterPositions() {
       const tpOrderParams: any = {
         symbol: "ASTERUSDT",
         side: closeSide,
-        type: "TAKE_PROFIT",
+        type: "LIMIT",
         quantity,
         price: takeProfitPrice.toString(),
-        stopPrice: takeProfitPrice.toString(),
         timeInForce: "GTC",
       };
 

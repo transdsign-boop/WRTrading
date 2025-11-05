@@ -132,13 +132,59 @@ export class PositionMonitor {
    */
   private async ensureTpSlOrders(position: any): Promise<void> {
     try {
-      // Skip if position already has both TP and SL orders
-      if (position.takeProfitOrderId && position.stopLossOrderId) {
+      if (!this.asterClient) {
+        console.error('Aster client not initialized');
         return;
       }
 
-      // Missing TP/SL orders - place them with cleanup
-      console.log(`⚠️  Position ${position.symbol} missing TP/SL orders - fetching LIVE exchange data...`);
+      // Always fetch open orders from exchange to verify TP/SL orders exist
+      const openOrders = await this.asterClient.getOpenOrders(position.symbol);
+
+      // Filter for TP/SL orders for this position
+      const tpSlOrders = openOrders.filter(order => {
+        const isTpSlType =
+          order.type === "TAKE_PROFIT" ||
+          order.type === "STOP_MARKET" ||
+          order.type === "STOP" ||
+          // LIMIT orders with reduceOnly or positionSide are TP/SL orders
+          (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")));
+
+        // In hedge mode, match position side
+        if (order.positionSide && order.positionSide !== "BOTH") {
+          return isTpSlType && order.positionSide === position.side;
+        }
+
+        return isTpSlType;
+      });
+
+      // Separate TP and SL orders
+      const tpOrders = tpSlOrders.filter(order =>
+        order.type === "TAKE_PROFIT" ||
+        (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")))
+      );
+      const slOrders = tpSlOrders.filter(order =>
+        order.type === "STOP_MARKET" ||
+        order.type === "STOP"
+      );
+
+      // If we have exactly 1 TP and 1 SL, update DB and return
+      if (tpOrders.length === 1 && slOrders.length === 1) {
+        const needsUpdate =
+          position.takeProfitOrderId !== tpOrders[0].orderId.toString() ||
+          position.stopLossOrderId !== slOrders[0].orderId.toString();
+
+        if (needsUpdate) {
+          await storage.updatePosition(position.id, {
+            takeProfitOrderId: tpOrders[0].orderId.toString(),
+            stopLossOrderId: slOrders[0].orderId.toString(),
+          });
+          console.log(`✅ Updated ${position.symbol} with existing TP/SL orders: TP=${tpOrders[0].orderId}, SL=${slOrders[0].orderId}`);
+        }
+        return;
+      }
+
+      // If we don't have exactly 1 TP and 1 SL, reconcile
+      console.log(`⚠️  Position ${position.symbol} has ${tpOrders.length} TP and ${slOrders.length} SL orders - reconciling...`);
 
       // Fetch LIVE position from exchange to get actual entry price
       const exchangePositions = await this.asterClient.getPositions();

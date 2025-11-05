@@ -156,10 +156,9 @@ async function cleanupDuplicateOrders() {
       const tpOrderParams: any = {
         symbol: position.symbol,
         side: closeSide,
-        type: "TAKE_PROFIT",
+        type: "LIMIT",
         quantity,
         price: tpPrice.toString(),
-        stopPrice: tpPrice.toString(),
         timeInForce: "GTC",
       };
 

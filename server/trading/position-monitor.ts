@@ -1,0 +1,588 @@
+import { positionManager } from "./position-manager";
+import { orderExecutor } from "./order-executor";
+import { riskManager } from "./risk-manager";
+import { storage } from "../storage";
+import type { PositionWithPnL } from "./types";
+import type { AsterClient } from "../aster-client";
+
+export class PositionMonitor {
+  private monitorInterval: NodeJS.Timeout | null = null;
+  private tpSlUpdateInterval: NodeJS.Timeout | null = null;
+  private isMonitoring = false;
+  private checkIntervalMs = 10000; // 10 seconds
+  private tpSlUpdateIntervalMs = 30000; // 30 seconds for TP/SL updates
+  private asterClient: AsterClient | null = null;
+
+  setAsterClient(client: AsterClient): void {
+    this.asterClient = client;
+  }
+
+  /**
+   * Start monitoring positions
+   */
+  start(intervalMs: number = 10000): void {
+    if (this.isMonitoring) {
+      console.log("Position monitor already running");
+      return;
+    }
+
+    this.checkIntervalMs = intervalMs;
+    this.isMonitoring = true;
+
+    console.log(`🔍 Starting position monitor (interval: ${intervalMs}ms)`);
+    console.log(`🔄 Starting TP/SL update monitor (interval: ${this.tpSlUpdateIntervalMs}ms)`);
+
+    // Run immediately
+    this.checkPositions();
+    this.updateTpSlOrders();
+
+    // Then run on interval
+    this.monitorInterval = setInterval(() => {
+      this.checkPositions();
+    }, intervalMs);
+
+    // Separate interval for TP/SL updates (every 30 seconds)
+    this.tpSlUpdateInterval = setInterval(() => {
+      this.updateTpSlOrders();
+    }, this.tpSlUpdateIntervalMs);
+  }
+
+  /**
+   * Stop monitoring positions
+   */
+  stop(): void {
+    if (this.monitorInterval) {
+      clearInterval(this.monitorInterval);
+      this.monitorInterval = null;
+    }
+
+    if (this.tpSlUpdateInterval) {
+      clearInterval(this.tpSlUpdateInterval);
+      this.tpSlUpdateInterval = null;
+    }
+
+    this.isMonitoring = false;
+    console.log("🛑 Position monitor stopped");
+  }
+
+  /**
+   * Check all open positions for TP/SL conditions
+   */
+  private async checkPositions(): Promise<void> {
+    try {
+      // Check emergency stop first
+      const emergencyCheck = await riskManager.checkEmergencyStop();
+      if (emergencyCheck.shouldStop) {
+        console.error("🚨 EMERGENCY STOP TRIGGERED:", emergencyCheck.reason);
+        await this.emergencyCloseAll();
+        return;
+      }
+
+      // Sync with exchange positions (detect manual closes)
+      await this.syncWithExchange();
+
+      // Get all open positions
+      const openPositions = await storage.getOpenPositions();
+
+      if (openPositions.length === 0) {
+        return;
+      }
+
+      // Get current prices for all symbols
+      const symbolSet = new Set(openPositions.map((p) => p.symbol));
+      const symbols = Array.from(symbolSet);
+      const priceMap = await orderExecutor.getCurrentPrices(symbols);
+
+      // Check each position
+      for (const position of openPositions) {
+        const currentPrice = priceMap.get(position.symbol);
+
+        if (!currentPrice) {
+          console.warn(`⚠️  No price data for ${position.symbol}`);
+          continue;
+        }
+
+        // Update position with current price
+        await positionManager.updatePositionPrice(position.id, currentPrice);
+
+        // Get position with P&L
+        const positionWithPnL = await positionManager.getPositionWithPnL(
+          position.id,
+          currentPrice
+        );
+
+        if (!positionWithPnL) {
+          continue;
+        }
+
+        // Check and ensure TP/SL orders exist
+        await this.ensureTpSlOrders(position);
+
+        // Check TP/SL conditions
+        await this.checkTpSlConditions(positionWithPnL);
+      }
+    } catch (error: any) {
+      console.error("Error in position monitor:", error);
+    }
+  }
+
+  /**
+   * Ensure TP/SL orders exist for a position
+   * If they're missing, place them
+   */
+  private async ensureTpSlOrders(position: any): Promise<void> {
+    try {
+      // Skip if position already has both TP and SL orders
+      if (position.takeProfitOrderId && position.stopLossOrderId) {
+        return;
+      }
+
+      // Missing TP/SL orders - place them
+      console.log(`⚠️  Position ${position.symbol} missing TP/SL orders - placing now...`);
+
+      const side = position.side as "LONG" | "SHORT";
+      const quantity = parseFloat(position.currentSize);
+      const takeProfitPrice = parseFloat(position.takeProfitPrice);
+      const stopLossPrice = parseFloat(position.stopLossPrice);
+
+      try {
+        const result = await orderExecutor.placeTpSlOrders(
+          position.symbol,
+          side,
+          quantity,
+          takeProfitPrice,
+          stopLossPrice
+        );
+
+        // Update position with order IDs
+        await storage.updatePosition(position.id, {
+          takeProfitOrderId: result.takeProfitOrderId,
+          stopLossOrderId: result.stopLossOrderId,
+        });
+
+        console.log(`✅ TP/SL orders placed for ${position.symbol}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
+      } catch (error: any) {
+        console.error(`❌ Failed to place TP/SL orders for ${position.symbol}:`, error.message);
+      }
+    } catch (error: any) {
+      console.error(`Error ensuring TP/SL orders for position:`, error);
+    }
+  }
+
+  /**
+   * Check TP/SL conditions for a position
+   * Note: TP/SL are now handled by exchange orders, so we don't close manually
+   * This method is kept for monitoring and fallback only
+   */
+  private async checkTpSlConditions(position: PositionWithPnL): Promise<void> {
+    // TP/SL orders are placed at the exchange and will execute automatically
+    // We only log if price is near TP/SL for monitoring purposes
+    if (position.shouldTakeProfit) {
+      console.log(
+        `💰 TP level reached for ${position.symbol}: ${position.currentPrice} (target: ${position.takeProfitPrice}) - Exchange order should execute`
+      );
+    }
+
+    if (position.shouldStopLoss) {
+      console.log(
+        `⚠️  SL level reached for ${position.symbol}: ${position.currentPrice} (target: ${position.stopLossPrice}) - Exchange order should execute`
+      );
+    }
+  }
+
+  /**
+   * Close position with reason
+   */
+  private async closePositionWithReason(
+    position: PositionWithPnL,
+    reason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL" | "EMERGENCY"
+  ): Promise<void> {
+    try {
+      // Mark as closing
+      await positionManager.markPositionClosing(position.id);
+
+      // Cancel any remaining TP/SL orders at the exchange
+      if (position.takeProfitOrderId || position.stopLossOrderId) {
+        console.log(
+          `🔄 Cancelling exchange TP/SL orders for ${position.symbol}...`
+        );
+        await orderExecutor.cancelTpSlOrders(
+          position.symbol,
+          position.takeProfitOrderId ?? undefined,
+          position.stopLossOrderId ?? undefined
+        );
+      }
+
+      // Execute close order
+      const closeResult = await orderExecutor.closePosition(
+        position.symbol,
+        position.side,
+        position.currentSize,
+        position.id,
+        reason
+      );
+
+      if (!closeResult.success) {
+        console.error(
+          `Failed to close position ${position.id}:`,
+          closeResult.error
+        );
+        // Revert status
+        await storage.updatePosition(position.id, { status: "OPEN" });
+        return;
+      }
+
+      // Calculate realized P&L
+      const realizedPnl = position.unrealizedPnl;
+
+      // Mark as closed
+      await positionManager.closePosition(position.id, reason, realizedPnl);
+
+      console.log(
+        `📊 Position ${position.id} closed: ${reason}, P&L: $${realizedPnl.toFixed(2)} (${position.unrealizedPnlPercent.toFixed(2)}%)`
+      );
+    } catch (error: any) {
+      console.error(`Error closing position ${position.id}:`, error);
+    }
+  }
+
+  /**
+   * Emergency close all positions
+   */
+  private async emergencyCloseAll(): Promise<void> {
+    console.log("🚨 EMERGENCY: Closing all positions...");
+
+    const openPositions = await storage.getOpenPositions();
+
+    // Disable trading
+    const config = await storage.getTradingConfig();
+    if (config) {
+      await storage.upsertTradingConfig({ enabled: false });
+    }
+
+    // Close all positions
+    for (const position of openPositions) {
+      const positionWithPnL = await positionManager.getPositionWithPnL(
+        position.id
+      );
+
+      if (positionWithPnL) {
+        await this.closePositionWithReason(positionWithPnL, "EMERGENCY");
+      }
+    }
+
+    console.log("✅ Emergency closure complete");
+  }
+
+  /**
+   * Manually close position
+   */
+  async manualClosePosition(positionId: string): Promise<{
+    success: boolean;
+    message: string;
+  }> {
+    try {
+      const position = await positionManager.getPositionWithPnL(positionId);
+
+      if (!position) {
+        return {
+          success: false,
+          message: "Position not found",
+        };
+      }
+
+      if (position.status !== "OPEN") {
+        return {
+          success: false,
+          message: `Position is ${position.status}, cannot close`,
+        };
+      }
+
+      await this.closePositionWithReason(position, "MANUAL");
+
+      return {
+        success: true,
+        message: `Position closed with P&L: $${position.unrealizedPnl.toFixed(2)}`,
+      };
+    } catch (error: any) {
+      return {
+        success: false,
+        message: error.message,
+      };
+    }
+  }
+
+  /**
+   * Manually close all positions
+   */
+  async manualCloseAll(): Promise<{
+    success: boolean;
+    closedCount: number;
+    errors: string[];
+  }> {
+    const openPositions = await storage.getOpenPositions();
+    const errors: string[] = [];
+    let closedCount = 0;
+
+    for (const position of openPositions) {
+      const result = await this.manualClosePosition(position.id);
+      if (result.success) {
+        closedCount++;
+      } else {
+        errors.push(`${position.symbol}: ${result.message}`);
+      }
+    }
+
+    return {
+      success: errors.length === 0,
+      closedCount,
+      errors,
+    };
+  }
+
+  /**
+   * Manually ensure all positions have TP/SL orders
+   */
+  async ensureAllPositionsHaveTpSl(): Promise<{
+    checked: number;
+    fixed: number;
+    errors: string[];
+  }> {
+    const openPositions = await storage.getOpenPositions();
+    const errors: string[] = [];
+    let fixed = 0;
+
+    console.log(`🔍 Checking ${openPositions.length} open positions for TP/SL orders...`);
+
+    for (const position of openPositions) {
+      try {
+        const needsOrders = !position.takeProfitOrderId || !position.stopLossOrderId;
+
+        if (needsOrders) {
+          await this.ensureTpSlOrders(position);
+          fixed++;
+        }
+      } catch (error: any) {
+        errors.push(`${position.symbol}: ${error.message}`);
+      }
+    }
+
+    console.log(`✅ TP/SL check complete: ${fixed} positions fixed, ${errors.length} errors`);
+
+    return {
+      checked: openPositions.length,
+      fixed,
+      errors,
+    };
+  }
+
+  /**
+   * Sync positions with exchange - detect manual closes
+   */
+  private async syncWithExchange(): Promise<void> {
+    if (!this.asterClient) {
+      return;
+    }
+
+    try {
+      // Get all positions from exchange
+      const exchangePositions = await this.asterClient.getPositions();
+
+      // Get our open positions from database
+      const dbPositions = await storage.getOpenPositions();
+
+      // Create a map of exchange positions by symbol
+      const exchangePositionMap = new Map(
+        exchangePositions
+          .filter(p => Math.abs(parseFloat(p.positionAmt)) > 0.0001) // Only positions with size > 0
+          .map(p => [p.symbol, parseFloat(p.positionAmt)])
+      );
+
+      // Check each database position against exchange
+      for (const dbPos of dbPositions) {
+        const exchangeSize = exchangePositionMap.get(dbPos.symbol);
+
+        // Position no longer exists on exchange (closed manually or by TP/SL)
+        if (exchangeSize === undefined || Math.abs(exchangeSize) < 0.0001) {
+          console.log(`🔄 Detected closed position on exchange: ${dbPos.symbol}`);
+
+          // Get final P&L from position
+          const currentPrice = await orderExecutor.getCurrentPrice(dbPos.symbol);
+          if (currentPrice) {
+            const pnlData = positionManager.calculatePnL(dbPos, currentPrice);
+
+            // Determine if this was a TP or SL by comparing close price to targets
+            const takeProfitPrice = parseFloat(dbPos.takeProfitPrice);
+            const stopLossPrice = parseFloat(dbPos.stopLossPrice);
+
+            // Calculate percentage difference from TP and SL
+            const tpDiff = Math.abs((currentPrice - takeProfitPrice) / takeProfitPrice) * 100;
+            const slDiff = Math.abs((currentPrice - stopLossPrice) / stopLossPrice) * 100;
+
+            // Determine close reason (0.5% tolerance)
+            let closeReason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL";
+            if (tpDiff < 0.5) {
+              closeReason = "TAKE_PROFIT";
+              console.log(`💰 Position closed by Take Profit at ${currentPrice} (TP: ${takeProfitPrice})`);
+            } else if (slDiff < 0.5) {
+              closeReason = "STOP_LOSS";
+              console.log(`⚠️  Position closed by Stop Loss at ${currentPrice} (SL: ${stopLossPrice})`);
+            } else {
+              closeReason = "MANUAL";
+              console.log(`👤 Position closed manually at ${currentPrice}`);
+            }
+
+            // Determine close side (opposite of position side)
+            const closeSide = dbPos.side === "LONG" ? "SELL" : "BUY";
+            const positionSize = parseFloat(dbPos.currentSize);
+            const totalValue = positionSize * currentPrice;
+
+            // Record closing trade for trade history
+            const tradeData = {
+              positionId: dbPos.id,
+              tradeType: closeReason,
+              side: closeSide,
+              symbol: dbPos.symbol,
+              price: currentPrice.toString(),
+              size: positionSize.toString(),
+              costUsd: totalValue.toString(),
+              leverage: null,
+              asterOrderId: null,
+              status: "executed" as const,
+            };
+
+            await storage.createTrade(tradeData);
+
+            // Mark as closed
+            await positionManager.closePosition(
+              dbPos.id,
+              closeReason,
+              pnlData.unrealizedPnl
+            );
+
+            console.log(
+              `✅ Position ${dbPos.symbol} synced as closed - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`
+            );
+          }
+        }
+        // Position size changed (partial close or DCA)
+        else if (Math.abs(Math.abs(exchangeSize) - parseFloat(dbPos.currentSize)) > 0.0001) {
+          console.log(
+            `🔄 Position size changed on exchange: ${dbPos.symbol} (DB: ${dbPos.currentSize}, Exchange: ${Math.abs(exchangeSize)})`
+          );
+
+          // Update position size in database
+          await storage.updatePosition(dbPos.id, {
+            currentSize: Math.abs(exchangeSize).toString(),
+          });
+        }
+      }
+    } catch (error: any) {
+      console.error("Error syncing with exchange:", error.message);
+    }
+  }
+
+  /**
+   * Get monitor status
+   */
+  getStatus(): {
+    isMonitoring: boolean;
+    intervalMs: number;
+  } {
+    return {
+      isMonitoring: this.isMonitoring,
+      intervalMs: this.checkIntervalMs,
+    };
+  }
+
+  /**
+   * Update TP/SL orders for all positions based on current entry prices
+   * This runs every 30 seconds to adjust TP/SL after DCA entries
+   */
+  private async updateTpSlOrders(): Promise<void> {
+    try {
+      const openPositions = await storage.getOpenPositions();
+
+      if (openPositions.length === 0) {
+        return;
+      }
+
+      // Get all strategy configs to recalculate TP/SL
+      const allConfigs = await storage.getAssetStrategyConfigs();
+
+      for (const position of openPositions) {
+        try {
+          // Find strategy config for this symbol
+          const strategyConfig = allConfigs.find(c => c.symbol === position.symbol);
+          if (!strategyConfig) {
+            continue;
+          }
+
+          const entryPrice = parseFloat(position.entryPrice);
+          const currentSize = parseFloat(position.currentSize);
+          const side = position.side as "LONG" | "SHORT";
+
+          const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+          const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+          // Calculate new TP/SL based on current entry price
+          let newTakeProfitPrice: number;
+          let newStopLossPrice: number;
+
+          if (side === "LONG") {
+            newTakeProfitPrice = entryPrice * (1 + tpPercent / 100);
+            newStopLossPrice = entryPrice * (1 - slPercent / 100);
+          } else {
+            newTakeProfitPrice = entryPrice * (1 - tpPercent / 100);
+            newStopLossPrice = entryPrice * (1 + slPercent / 100);
+          }
+
+          // Check if TP/SL prices have changed significantly (more than 0.1%)
+          const currentTP = parseFloat(position.takeProfitPrice);
+          const currentSL = parseFloat(position.stopLossPrice);
+          const tpChange = Math.abs((newTakeProfitPrice - currentTP) / currentTP) * 100;
+          const slChange = Math.abs((newStopLossPrice - currentSL) / currentSL) * 100;
+
+          // Only update if prices changed by more than 0.1%
+          if (tpChange > 0.1 || slChange > 0.1) {
+            console.log(`🔄 Updating TP/SL for ${position.symbol} due to price change (TP: ${tpChange.toFixed(2)}%, SL: ${slChange.toFixed(2)}%)`);
+
+            // Cancel old TP/SL orders
+            if (position.takeProfitOrderId || position.stopLossOrderId) {
+              await orderExecutor.cancelTpSlOrders(
+                position.symbol,
+                position.takeProfitOrderId ?? undefined,
+                position.stopLossOrderId ?? undefined
+              );
+            }
+
+            // Place new TP/SL orders with updated prices
+            const result = await orderExecutor.placeTpSlOrders(
+              position.symbol,
+              side,
+              currentSize,
+              newTakeProfitPrice,
+              newStopLossPrice
+            );
+
+            // Update position in database
+            await storage.updatePosition(position.id, {
+              takeProfitPrice: newTakeProfitPrice.toString(),
+              stopLossPrice: newStopLossPrice.toString(),
+              takeProfitOrderId: result.takeProfitOrderId,
+              stopLossOrderId: result.stopLossOrderId,
+            });
+
+            console.log(`✅ Updated TP/SL for ${position.symbol}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
+          }
+        } catch (error: any) {
+          console.error(`❌ Failed to update TP/SL for ${position.symbol}:`, error.message);
+        }
+      }
+    } catch (error: any) {
+      console.error("Error updating TP/SL orders:", error);
+    }
+  }
+}
+
+export const positionMonitor = new PositionMonitor();

@@ -1,10 +1,18 @@
 import { StatsCard } from "@/components/StatsCard";
 import { LiquidationFeed } from "@/components/LiquidationFeed";
 import { ApiKeyForm } from "@/components/ApiKeyForm";
-import { DollarSign, Wallet, TrendingUp, Activity } from "lucide-react";
+import { AssetSelector } from "@/components/AssetSelector";
+import { TradingControls } from "@/components/trading/TradingControls";
+import { StrategyConfig } from "@/components/trading/StrategyConfig";
+import { ActivePositions } from "@/components/trading/ActivePositions";
+import { TradeHistory } from "@/components/trading/TradeHistory";
+import { DollarSign, Wallet, TrendingUp, Activity, Trophy, TrendingDown } from "lucide-react";
 import { useAccount, useCredentials } from "@/hooks/use-account";
 import { useLiquidations } from "@/hooks/use-liquidations";
+import { useEnabledAssets } from "@/hooks/use-trading-assets";
+import { usePerformance } from "@/hooks/use-performance";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import type { InsertApiCredential } from "@shared/schema";
@@ -15,6 +23,8 @@ export default function Dashboard() {
   const { data: credentials, isLoading: credentialsLoading } = useCredentials();
   const { data: account, isLoading: accountLoading, error: accountError } = useAccount();
   const { liquidations, isConnected, isLoading: liquidationsLoading } = useLiquidations();
+  const { data: enabledAssets } = useEnabledAssets();
+  const { data: performance } = usePerformance();
   const { toast } = useToast();
   const [isSaving, setIsSaving] = useState(false);
   const queryClient = useQueryClient();
@@ -117,11 +127,14 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-semibold mb-2">Dashboard</h1>
-        <p className="text-muted-foreground">
-          Monitor your trading performance and live liquidations on Aster DEX
-        </p>
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 className="text-3xl font-semibold mb-2">Dashboard</h1>
+          <p className="text-muted-foreground">
+            Monitor your trading performance and live liquidations on Aster DEX
+          </p>
+        </div>
+        <TradingControls />
       </div>
 
       {accountError ? (
@@ -134,13 +147,13 @@ export default function Dashboard() {
           </CardHeader>
         </Card>
       ) : accountLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...Array(4)].map((_, i) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[...Array(6)].map((_, i) => (
             <Skeleton key={i} className="h-32 w-full" />
           ))}
         </div>
       ) : account ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <StatsCard
             title="Total Balance"
             value={formatCurrency(account.totalBalance)}
@@ -165,66 +178,46 @@ export default function Dashboard() {
             value={account.positions.length.toString()}
             icon={Activity}
           />
+          <StatsCard
+            title="Total Wins"
+            value={performance?.totalWins.toString() ?? "0"}
+            change={
+              performance?.winRate
+                ? {
+                    value: `${performance.winRate.toFixed(0)}% Win Rate`,
+                    isPositive: true,
+                  }
+                : undefined
+            }
+            icon={Trophy}
+          />
+          <StatsCard
+            title="Total Losses"
+            value={performance?.totalLosses.toString() ?? "0"}
+            change={
+              performance?.totalRealizedPnl !== undefined
+                ? {
+                    value: formatCurrency(performance.totalRealizedPnl.toString()),
+                    isPositive: performance.totalRealizedPnl >= 0,
+                  }
+                : undefined
+            }
+            icon={TrendingDown}
+          />
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {account && account.positions.length > 0 && (
-          <div className="lg:col-span-2">
-            <Card>
-              <CardHeader>
-                <CardTitle>Open Positions</CardTitle>
-                <CardDescription>Your current active positions</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-3">
-                  {account.positions.map((position, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="font-semibold font-mono">{position.symbol}</p>
-                          <span
-                            className={`text-xs px-2 py-0.5 rounded ${
-                              position.side === "LONG"
-                                ? "bg-green-500/20 text-green-500"
-                                : "bg-red-500/20 text-red-500"
-                            }`}
-                          >
-                            {position.side}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {position.leverage}x
-                          </span>
-                        </div>
-                        <p className="text-sm text-muted-foreground mt-1">
-                          Amount: {position.amount} | Entry: ${position.entryPrice}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p
-                          className={`font-semibold ${
-                            parseFloat(position.pnl) >= 0
-                              ? "text-green-500"
-                              : "text-red-500"
-                          }`}
-                        >
-                          {formatPnl(position.pnl)}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          Mark: ${position.markPrice}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        )}
-        <div className={account?.positions.length ? "lg:col-span-1" : "lg:col-span-3"}>
+      {/* Trading Tabs */}
+      <Tabs defaultValue="liquidations" className="space-y-4">
+        <TabsList className="grid w-full grid-cols-2 lg:grid-cols-5">
+          <TabsTrigger value="liquidations">Liquidations</TabsTrigger>
+          <TabsTrigger value="assets">Asset Selection</TabsTrigger>
+          <TabsTrigger value="strategy">Strategy Config</TabsTrigger>
+          <TabsTrigger value="positions">Active Positions</TabsTrigger>
+          <TabsTrigger value="history">Trade History</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="liquidations" className="space-y-4">
           <LiquidationFeed
             events={liquidations.map((l) => ({
               id: l.id || String(l.timestamp),
@@ -236,9 +229,26 @@ export default function Dashboard() {
             }))}
             isLoading={liquidationsLoading}
             isConnected={isConnected}
+            enabledAssets={enabledAssets}
           />
-        </div>
-      </div>
+        </TabsContent>
+
+        <TabsContent value="assets" className="space-y-4">
+          <AssetSelector />
+        </TabsContent>
+
+        <TabsContent value="strategy" className="space-y-4">
+          <StrategyConfig />
+        </TabsContent>
+
+        <TabsContent value="positions" className="space-y-4">
+          <ActivePositions />
+        </TabsContent>
+
+        <TabsContent value="history" className="space-y-4">
+          <TradeHistory />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

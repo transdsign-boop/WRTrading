@@ -23,29 +23,85 @@ export const liquidationEvents = pgTable("liquidation_events", {
   exchange: text("exchange").notNull().default("aster"),
 });
 
+// Trading configuration - single row with global settings
+export const tradingConfig = pgTable("trading_config", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  enabled: boolean("enabled").notNull().default(false),
+  hedgeModeEnabled: boolean("hedge_mode_enabled").notNull().default(false),
+  maxConcurrentPositions: integer("max_concurrent_positions").notNull().default(5),
+  maxCapitalPerAssetPercent: decimal("max_capital_per_asset_percent", { precision: 5, scale: 2 }).notNull().default("25"), // 25% of available balance per asset
+  emergencyStopLossPercent: decimal("emergency_stop_loss_percent", { precision: 5, scale: 2 }).notNull().default("10"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Per-asset strategy configuration
+export const assetStrategyConfig = pgTable("asset_strategy_config", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  symbol: text("symbol").notNull().unique(),
+  enabled: boolean("enabled").notNull().default(false),
+  takeProfitPercent: decimal("take_profit_percent", { precision: 5, scale: 2 }).notNull().default("2"),
+  stopLossPercent: decimal("stop_loss_percent", { precision: 5, scale: 2 }).notNull().default("1"),
+  leverage: integer("leverage").notNull().default(5),
+  marginType: text("margin_type").notNull().default("isolated"), // 'cross' or 'isolated'
+  minLiquidationPercentile: integer("min_liquidation_percentile").notNull().default(75), // 75 = top 25%
+  basePositionSizePercent: decimal("base_position_size_percent", { precision: 5, scale: 2 }).notNull().default("2"), // 2% of available balance
+  dcaMultiplier: decimal("dca_multiplier", { precision: 5, scale: 2 }).notNull().default("1.5"),
+  maxPositionSizePercent: decimal("max_position_size_percent", { precision: 5, scale: 2 }).notNull().default("20"), // 20% of available balance
+  cooldownSeconds: integer("cooldown_seconds").notNull().default(60),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Active positions tracking
+export const positions = pgTable("positions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  symbol: text("symbol").notNull(),
+  side: text("side").notNull(), // 'LONG' or 'SHORT'
+  entryPrice: decimal("entry_price", { precision: 20, scale: 8 }).notNull(),
+  currentPrice: decimal("current_price", { precision: 20, scale: 8 }),
+  currentSize: decimal("current_size", { precision: 20, scale: 8 }).notNull(),
+  totalCostUsd: decimal("total_cost_usd", { precision: 20, scale: 2 }).notNull(),
+  leverage: integer("leverage").notNull(),
+  marginType: text("margin_type").notNull(),
+  takeProfitPrice: decimal("take_profit_price", { precision: 20, scale: 8 }).notNull(),
+  stopLossPrice: decimal("stop_loss_price", { precision: 20, scale: 8 }).notNull(),
+  unrealizedPnl: decimal("unrealized_pnl", { precision: 20, scale: 2 }).default("0"),
+  realizedPnl: decimal("realized_pnl", { precision: 20, scale: 2 }).default("0"),
+  status: text("status").notNull().default("OPEN"), // 'OPEN', 'CLOSING', 'CLOSED'
+  asterPositionId: text("aster_position_id"), // ID from Aster DEX
+  takeProfitOrderId: text("take_profit_order_id"), // TP order ID from exchange
+  stopLossOrderId: text("stop_loss_order_id"), // SL order ID from exchange
+  closeReason: text("close_reason"), // 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL', 'EMERGENCY'
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  closedAt: timestamp("closed_at"),
+});
+
+// Trade execution history
 export const trades = pgTable("trades", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  pair: text("pair").notNull(),
-  side: text("side").notNull(),
-  amount: decimal("amount", { precision: 20, scale: 8 }).notNull(),
+  positionId: varchar("position_id").references(() => positions.id),
+  tradeType: text("trade_type").notNull(), // 'ENTRY', 'DCA', 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL_CLOSE'
+  side: text("side").notNull(), // 'BUY' or 'SELL'
+  symbol: text("symbol").notNull(),
   price: decimal("price", { precision: 20, scale: 8 }).notNull(),
-  status: text("status").notNull().default("pending"),
-  pnl: decimal("pnl", { precision: 20, scale: 8 }),
+  size: decimal("size", { precision: 20, scale: 8 }).notNull(),
+  costUsd: decimal("cost_usd", { precision: 20, scale: 2 }).notNull(),
+  leverage: integer("leverage"),
   liquidationEventId: varchar("liquidation_event_id").references(() => liquidationEvents.id),
+  asterOrderId: text("aster_order_id"), // Order ID from Aster DEX
+  status: text("status").notNull().default("pending"), // 'pending', 'executed', 'failed'
+  errorMessage: text("error_message"),
   executedAt: timestamp("executed_at").notNull().defaultNow(),
 });
 
-export const positions = pgTable("positions", {
+export const tradingAssets = pgTable("trading_assets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  pair: text("pair").notNull(),
-  side: text("side").notNull(),
-  amount: decimal("amount", { precision: 20, scale: 8 }).notNull(),
-  entryPrice: decimal("entry_price", { precision: 20, scale: 8 }).notNull(),
-  currentPrice: decimal("current_price", { precision: 20, scale: 8 }),
-  unrealizedPnl: decimal("unrealized_pnl", { precision: 20, scale: 8 }),
-  isOpen: boolean("is_open").notNull().default(true),
-  openedAt: timestamp("opened_at").notNull().defaultNow(),
-  closedAt: timestamp("closed_at"),
+  symbol: text("symbol").notNull().unique(),
+  isEnabled: boolean("is_enabled").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
 export const insertApiCredentialSchema = createInsertSchema(apiCredentials).omit({
@@ -59,15 +115,34 @@ export const insertLiquidationEventSchema = createInsertSchema(liquidationEvents
   timestamp: true,
 });
 
+export const insertTradingConfigSchema = createInsertSchema(tradingConfig).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertAssetStrategyConfigSchema = createInsertSchema(assetStrategyConfig).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertPositionSchema = createInsertSchema(positions).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+  closedAt: true,
+});
+
 export const insertTradeSchema = createInsertSchema(trades).omit({
   id: true,
   executedAt: true,
 });
 
-export const insertPositionSchema = createInsertSchema(positions).omit({
+export const insertTradingAssetSchema = createInsertSchema(tradingAssets).omit({
   id: true,
-  openedAt: true,
-  closedAt: true,
+  createdAt: true,
+  updatedAt: true,
 });
 
 export type InsertApiCredential = z.infer<typeof insertApiCredentialSchema>;
@@ -76,8 +151,17 @@ export type ApiCredential = typeof apiCredentials.$inferSelect;
 export type InsertLiquidationEvent = z.infer<typeof insertLiquidationEventSchema>;
 export type LiquidationEvent = typeof liquidationEvents.$inferSelect;
 
-export type InsertTrade = z.infer<typeof insertTradeSchema>;
-export type Trade = typeof trades.$inferSelect;
+export type InsertTradingConfig = z.infer<typeof insertTradingConfigSchema>;
+export type TradingConfig = typeof tradingConfig.$inferSelect;
+
+export type InsertAssetStrategyConfig = z.infer<typeof insertAssetStrategyConfigSchema>;
+export type AssetStrategyConfig = typeof assetStrategyConfig.$inferSelect;
 
 export type InsertPosition = z.infer<typeof insertPositionSchema>;
 export type Position = typeof positions.$inferSelect;
+
+export type InsertTrade = z.infer<typeof insertTradeSchema>;
+export type Trade = typeof trades.$inferSelect;
+
+export type InsertTradingAsset = z.infer<typeof insertTradingAssetSchema>;
+export type TradingAsset = typeof tradingAssets.$inferSelect;

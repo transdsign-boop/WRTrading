@@ -138,6 +138,108 @@ export class AsterClient {
     }
   }
 
+  async setLeverage(symbol: string, leverage: number): Promise<{
+    leverage: number;
+    maxNotionalValue: string;
+    symbol: string;
+  }> {
+    return this.makeRequest("/fapi/v1/leverage", { symbol, leverage }, "POST");
+  }
+
+  async setMarginType(symbol: string, marginType: "ISOLATED" | "CROSSED"): Promise<{
+    code: number;
+    msg: string;
+  }> {
+    return this.makeRequest("/fapi/v1/marginType", { symbol, marginType }, "POST");
+  }
+
+  async getPositionMode(): Promise<{ dualSidePosition: boolean }> {
+    return this.makeRequest("/fapi/v1/positionSide/dual");
+  }
+
+  async setPositionMode(dualSidePosition: boolean): Promise<{
+    code: number;
+    msg: string;
+  }> {
+    return this.makeRequest("/fapi/v1/positionSide/dual", { dualSidePosition: dualSidePosition ? "true" : "false" }, "POST");
+  }
+
+  async placeOrder(params: {
+    symbol: string;
+    side: "BUY" | "SELL";
+    type: "LIMIT" | "MARKET" | "STOP" | "STOP_MARKET" | "TAKE_PROFIT" | "TAKE_PROFIT_MARKET";
+    quantity: string;
+    price?: string;
+    stopPrice?: string;
+    timeInForce?: "GTC" | "IOC" | "FOK";
+    positionSide?: "BOTH" | "LONG" | "SHORT";
+    reduceOnly?: boolean;
+  }): Promise<{
+    orderId: number;
+    symbol: string;
+    status: string;
+    clientOrderId: string;
+    price: string;
+    avgPrice: string;
+    origQty: string;
+    executedQty: string;
+    cumQty: string;
+    type: string;
+    side: string;
+    updateTime: number;
+  }> {
+    return this.makeRequest("/fapi/v1/order", params, "POST");
+  }
+
+  async getAllOrders(params: { symbol: string; orderId?: number; startTime?: number; endTime?: number; limit?: number }): Promise<any[]> {
+    return this.makeRequest("/fapi/v1/allOrders", params, "GET");
+  }
+
+  async cancelOrder(params: { symbol: string; orderId: number }): Promise<{
+    clientOrderId: string;
+    cumQty: string;
+    executedQty: string;
+    orderId: number;
+    origQty: string;
+    price: string;
+    status: string;
+    symbol: string;
+    timeInForce: string;
+    type: string;
+  }> {
+    return this.makeRequest("/fapi/v1/order", params, "DELETE");
+  }
+
+  async getCurrentPrice(symbol: string): Promise<{ price: string; symbol: string }> {
+    return this.makeRequest(`/fapi/v1/ticker/price`, { symbol });
+  }
+
+  async getExchangeInfo(): Promise<{
+    symbols: Array<{
+      symbol: string;
+      quantityPrecision: number;
+      pricePrecision: number;
+      baseAsset: string;
+      quoteAsset: string;
+      filters: Array<{
+        filterType: string;
+        minQty?: string;
+        maxQty?: string;
+        stepSize?: string;
+        tickSize?: string;
+        minPrice?: string;
+        maxPrice?: string;
+      }>;
+    }>;
+  }> {
+    // Exchange info doesn't require authentication
+    const response = await fetch(`${this.baseUrl}/fapi/v1/exchangeInfo`);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch exchange info: ${response.status}`);
+    }
+    return response.json();
+  }
+
   async getUserDataStreamKey(): Promise<{ listenKey: string }> {
     return this.makeRequest("/fapi/v1/userDataStream", {}, "POST");
   }

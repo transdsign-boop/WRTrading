@@ -3,9 +3,22 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Zap, Database, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { Zap, Database, RefreshCw, TrendingUp } from "lucide-react";
+import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
+
+interface Percentiles {
+  p10: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p90: number;
+  p95: number;
+  p99: number;
+  min: number;
+  max: number;
+  count: number;
+}
 
 interface LiquidationEvent {
   id: string;
@@ -21,11 +34,104 @@ interface LiquidationFeedProps {
   isLoading?: boolean;
   isConnected?: boolean;
   onRefresh?: () => void;
+  enabledAssets?: string[];
 }
 
-export function LiquidationFeed({ events, isLoading, isConnected, onRefresh }: LiquidationFeedProps) {
+export function LiquidationFeed({ events, isLoading, isConnected, onRefresh, enabledAssets = [] }: LiquidationFeedProps) {
   const [isFetching, setIsFetching] = useState(false);
+  const [percentiles, setPercentiles] = useState<Percentiles | null>(null);
   const { toast } = useToast();
+
+  // Fetch percentiles on mount and every 5 minutes
+  useEffect(() => {
+    const fetchPercentiles = async () => {
+      try {
+        const response = await fetch("/api/liquidations/percentiles");
+        if (response.ok) {
+          const data = await response.json();
+          setPercentiles(data);
+        }
+      } catch (error) {
+        console.error("Failed to fetch percentiles:", error);
+      }
+    };
+
+    fetchPercentiles();
+    const interval = setInterval(fetchPercentiles, 5 * 60 * 1000); // Every 5 minutes
+
+    return () => clearInterval(interval);
+  }, []);
+
+  // Calculate exact percentile for a liquidation using interpolation
+  const getPercentile = (amount: string, price: string): { percentile: number; label: string; color: string } | null => {
+    if (!percentiles) return null;
+
+    const value = parseFloat(amount) * parseFloat(price);
+    if (isNaN(value)) return null;
+
+    let percentile: number;
+    let color: string;
+
+    // Calculate exact percentile by interpolating between known percentiles
+    if (value >= percentiles.p99) {
+      // Between p99 and max
+      const range = percentiles.max - percentiles.p99;
+      const position = value - percentiles.p99;
+      percentile = range > 0 ? Math.min(99 + (position / range), 100) : 99;
+      color = "destructive";
+    } else if (value >= percentiles.p95) {
+      // Between p95 and p99
+      const range = percentiles.p99 - percentiles.p95;
+      const position = value - percentiles.p95;
+      percentile = range > 0 ? 95 + (position / range) * 4 : 95;
+      color = "destructive";
+    } else if (value >= percentiles.p90) {
+      // Between p90 and p95
+      const range = percentiles.p95 - percentiles.p90;
+      const position = value - percentiles.p90;
+      percentile = range > 0 ? 90 + (position / range) * 5 : 90;
+      color = "default";
+    } else if (value >= percentiles.p75) {
+      // Between p75 and p90
+      const range = percentiles.p90 - percentiles.p75;
+      const position = value - percentiles.p75;
+      percentile = range > 0 ? 75 + (position / range) * 15 : 75;
+      color = "default";
+    } else if (value >= percentiles.p50) {
+      // Between p50 and p75
+      const range = percentiles.p75 - percentiles.p50;
+      const position = value - percentiles.p50;
+      percentile = range > 0 ? 50 + (position / range) * 25 : 50;
+      color = "secondary";
+    } else if (value >= percentiles.p25) {
+      // Between p25 and p50
+      const range = percentiles.p50 - percentiles.p25;
+      const position = value - percentiles.p25;
+      percentile = range > 0 ? 25 + (position / range) * 25 : 25;
+      color = "outline";
+    } else if (value >= percentiles.p10) {
+      // Between p10 and p25
+      const range = percentiles.p25 - percentiles.p10;
+      const position = value - percentiles.p10;
+      percentile = range > 0 ? 10 + (position / range) * 15 : 10;
+      color = "outline";
+    } else {
+      // Between min and p10
+      const range = percentiles.p10 - percentiles.min;
+      const position = value - percentiles.min;
+      percentile = range > 0 ? (position / range) * 10 : 0;
+      color = "outline";
+    }
+
+    // Round to 1 decimal place
+    percentile = Math.round(percentile * 10) / 10;
+
+    return {
+      percentile,
+      label: `${percentile.toFixed(1)}%`,
+      color,
+    };
+  };
 
   const handleFetchHistorical = async () => {
     setIsFetching(true);
@@ -211,39 +317,78 @@ export function LiquidationFeed({ events, isLoading, isConnected, onRefresh }: L
                 </p>
               </div>
             ) : (
-              events.map((event) => (
-                <div
-                  key={event.id}
-                  className="flex items-center justify-between p-3 rounded-lg bg-muted/50 hover-elevate"
-                  data-testid={`liquidation-${event.id}`}
-                >
-                  <div className="flex items-center gap-3 flex-1">
-                    <div className="p-2 bg-primary/10 rounded-lg">
-                      <Zap className="h-4 w-4 text-primary" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="font-semibold font-mono text-sm">
-                          {event.pair}
-                        </p>
-                        <Badge
-                          variant={event.side === "long" ? "default" : "secondary"}
-                          className="text-xs"
-                        >
-                          {event.side}
-                        </Badge>
+              events.map((event) => {
+                const isEnabledForTrading = enabledAssets.includes(event.pair);
+                const percentileData = getPercentile(event.amount, event.price);
+                const usdValue = parseFloat(event.amount) * parseFloat(event.price);
+
+                return (
+                  <div
+                    key={event.id}
+                    className={`flex items-center justify-between p-3 rounded-lg transition-all ${
+                      isEnabledForTrading
+                        ? "bg-primary/10 border-2 border-primary/30 shadow-sm hover:shadow-md hover:border-primary/50"
+                        : "bg-muted/50 border-2 border-transparent hover:bg-muted/70"
+                    }`}
+                    data-testid={`liquidation-${event.id}`}
+                  >
+                    <div className="flex items-center gap-3 flex-1">
+                      <div className={`p-2 rounded-lg ${
+                        isEnabledForTrading ? "bg-primary/20" : "bg-primary/10"
+                      }`}>
+                        {isEnabledForTrading ? (
+                          <TrendingUp className="h-4 w-4 text-primary" />
+                        ) : (
+                          <Zap className="h-4 w-4 text-primary" />
+                        )}
                       </div>
-                      <p className="text-xs text-muted-foreground font-mono mt-0.5">
-                        {event.amount} @ ${event.price}
-                      </p>
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className={`font-semibold font-mono text-sm ${
+                            isEnabledForTrading ? "text-primary" : ""
+                          }`}>
+                            {event.pair}
+                          </p>
+                          <Badge
+                            variant={event.side === "long" ? "default" : "secondary"}
+                            className="text-xs"
+                          >
+                            {event.side}
+                          </Badge>
+                          {isEnabledForTrading && (
+                            <Badge
+                              variant="default"
+                              className="text-xs bg-primary"
+                            >
+                              Trading
+                            </Badge>
+                          )}
+                          {percentileData && (
+                            <Badge
+                              variant={percentileData.color as any}
+                              className="text-xs font-bold"
+                            >
+                              {percentileData.label}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                          {event.amount} @ ${event.price}
+                        </p>
+                        {!isNaN(usdValue) && (
+                          <p className="text-xs text-muted-foreground font-mono">
+                            ≈ ${usdValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-xs text-muted-foreground text-right">
+                      <p className="font-mono">{new Date(event.timestamp).toLocaleDateString()}</p>
+                      <p className="font-mono">{new Date(event.timestamp).toLocaleTimeString()}</p>
                     </div>
                   </div>
-                  <div className="text-xs text-muted-foreground text-right">
-                    <p className="font-mono">{new Date(event.timestamp).toLocaleDateString()}</p>
-                    <p className="font-mono">{new Date(event.timestamp).toLocaleTimeString()}</p>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </ScrollArea>

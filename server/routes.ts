@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { AsterClient } from "./aster-client";
 import { insertApiCredentialSchema } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
+import { tradingEngine } from "./trading/trading-engine";
 
 // Store active Aster client instance and WebSocket connections
 let asterClient: AsterClient | null = null;
@@ -22,13 +23,16 @@ async function initializeAsterClient() {
         apiSecret: activeCredential.apiSecret,
       });
 
+      // Initialize trading engine with Aster client
+      await tradingEngine.initialize(asterClient);
+
       // Start liquidation stream
       liquidationWs = asterClient.createLiquidationStream(
         (liquidation) => {
           console.log(`📊 Liquidation received: ${liquidation.symbol} ${liquidation.side} ${liquidation.originalQuantity} @ ${liquidation.price}`);
           console.log(`   Broadcasting to ${connectedClients.size} connected clients`);
 
-          // Store to database with proper timestamp
+          // Store to database with proper timestamp (store ALL liquidations)
           storage.createLiquidationEvent({
             pair: liquidation.symbol,
             side: liquidation.side,
@@ -36,6 +40,9 @@ async function initializeAsterClient() {
             price: liquidation.price,
             exchange: "aster",
             timestamp: new Date(liquidation.orderTradeTime),
+          }).then(async (storedEvent) => {
+            // Process liquidation through trading engine
+            await tradingEngine.processLiquidation(storedEvent);
           }).catch(console.error);
 
           // Broadcast to connected clients
@@ -60,6 +67,9 @@ async function initializeAsterClient() {
           console.error("Liquidation stream error:", error);
         }
       );
+
+      // Start trading engine if enabled
+      await tradingEngine.start();
 
       console.log("Aster client initialized from stored credentials");
     }
@@ -126,6 +136,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Initialize the Aster client with new credentials
       asterClient = testClient;
 
+      // Initialize trading engine with new Aster client
+      await tradingEngine.initialize(asterClient);
+
       // Backfill historical liquidations
       try {
         console.log("Fetching historical liquidations from Aster DEX...");
@@ -168,13 +181,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Start liquidation stream
       liquidationWs = asterClient.createLiquidationStream(
         (liquidation) => {
-          // Store in database
+          // Store in database (store ALL liquidations)
           storage.createLiquidationEvent({
             pair: liquidation.symbol,
             side: liquidation.side,
             amount: liquidation.originalQuantity,
             price: liquidation.price,
             exchange: "aster",
+            timestamp: new Date(liquidation.orderTradeTime),
+          }).then(async (storedEvent) => {
+            // Process liquidation through trading engine
+            await tradingEngine.processLiquidation(storedEvent);
           }).catch(console.error);
 
           // Broadcast to connected clients
@@ -190,6 +207,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.error("Liquidation stream error:", error);
         }
       );
+
+      // Start trading engine if enabled
+      await tradingEngine.start();
 
       res.json({
         success: true,
@@ -289,6 +309,68 @@ export async function registerRoutes(app: Express): Promise<Server> {
         oldest: allLiquidations[allLiquidations.length - 1] || null,
       });
     } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/liquidations/counts-by-asset - Get liquidation counts grouped by asset
+  app.get("/api/liquidations/counts-by-asset", async (req, res) => {
+    try {
+      // Fetch ALL liquidations (no limit) to get accurate counts
+      const allLiquidations = await storage.getLiquidationEvents();
+
+      // Group by pair and count
+      const counts: Record<string, number> = {};
+      allLiquidations.forEach((liq) => {
+        counts[liq.pair] = (counts[liq.pair] || 0) + 1;
+      });
+
+      res.json(counts);
+    } catch (error: any) {
+      console.error("Error fetching liquidation counts:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/liquidations/percentiles - Get percentile data for liquidation sizes
+  app.get("/api/liquidations/percentiles", async (req, res) => {
+    try {
+      // Fetch last 10,000 liquidations
+      const recentLiquidations = await storage.getLiquidationEvents(10000);
+
+      // Calculate USD value for each liquidation (amount * price)
+      const values = recentLiquidations.map((liq) => {
+        const amount = parseFloat(liq.amount);
+        const price = parseFloat(liq.price);
+        return amount * price;
+      }).filter(v => !isNaN(v) && v > 0).sort((a, b) => a - b);
+
+      if (values.length === 0) {
+        return res.json({ percentiles: {}, count: 0 });
+      }
+
+      // Calculate percentiles
+      const getPercentile = (p: number) => {
+        const index = Math.ceil((p / 100) * values.length) - 1;
+        return values[Math.max(0, index)];
+      };
+
+      const percentiles = {
+        p10: getPercentile(10),
+        p25: getPercentile(25),
+        p50: getPercentile(50),
+        p75: getPercentile(75),
+        p90: getPercentile(90),
+        p95: getPercentile(95),
+        p99: getPercentile(99),
+        min: values[0],
+        max: values[values.length - 1],
+        count: values.length,
+      };
+
+      res.json(percentiles);
+    } catch (error: any) {
+      console.error("Error calculating percentiles:", error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -460,6 +542,514 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({
         message: error.message || "Failed to seed liquidations",
       });
+    }
+  });
+
+  // GET /api/trading-assets - Get all trading assets
+  app.get("/api/trading-assets", async (req, res) => {
+    try {
+      const assets = await storage.getTradingAssets();
+      res.json(assets);
+    } catch (error: any) {
+      console.error("Error fetching trading assets:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading-assets/enabled - Get enabled assets only
+  app.get("/api/trading-assets/enabled", async (req, res) => {
+    try {
+      const enabledSymbols = await storage.getEnabledAssets();
+      res.json(enabledSymbols);
+    } catch (error: any) {
+      console.error("Error fetching enabled assets:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading-assets - Upsert trading asset
+  app.post("/api/trading-assets", async (req, res) => {
+    try {
+      const { symbol, isEnabled } = req.body;
+
+      if (!symbol) {
+        return res.status(400).json({ message: "Symbol is required" });
+      }
+
+      const asset = await storage.upsertTradingAsset({
+        symbol: symbol.toUpperCase(),
+        isEnabled: isEnabled ?? true,
+      });
+
+      res.json(asset);
+    } catch (error: any) {
+      console.error("Error upserting trading asset:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // PATCH /api/trading-assets/:symbol - Update trading asset
+  app.patch("/api/trading-assets/:symbol", async (req, res) => {
+    try {
+      const { symbol } = req.params;
+      const { isEnabled } = req.body;
+
+      const asset = await storage.updateTradingAsset(symbol.toUpperCase(), {
+        isEnabled,
+      });
+
+      if (!asset) {
+        return res.status(404).json({ message: "Asset not found" });
+      }
+
+      res.json(asset);
+    } catch (error: any) {
+      console.error("Error updating trading asset:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ============================================================
+  // TRADING SYSTEM API ENDPOINTS
+  // ============================================================
+
+  // GET /api/trading/config - Get global trading configuration
+  app.get("/api/trading/config", async (req, res) => {
+    try {
+      const config = await storage.getTradingConfig();
+      res.json(config || null);
+    } catch (error: any) {
+      console.error("Error fetching trading config:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // PUT /api/trading/config - Update global trading configuration
+  app.put("/api/trading/config", async (req, res) => {
+    try {
+      const config = await storage.upsertTradingConfig(req.body);
+
+      // If hedge mode is being changed, update it on Aster DEX
+      if (req.body.hedgeModeEnabled !== undefined) {
+        const { AsterClient } = await import("./aster-client");
+        const credentials = await storage.getApiCredentials();
+        if (credentials.length > 0) {
+          try {
+            const client = new AsterClient(credentials[0]);
+            await client.setPositionMode(req.body.hedgeModeEnabled);
+            console.log(`✅ Hedge mode ${req.body.hedgeModeEnabled ? 'enabled' : 'disabled'} on Aster DEX`);
+          } catch (error: any) {
+            console.warn("⚠️  Failed to set hedge mode on exchange:", error.message);
+            // Don't fail the request - config is still saved locally
+          }
+        }
+      }
+
+      res.json(config);
+    } catch (error: any) {
+      console.error("Error updating trading config:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/strategies - Get all asset strategy configurations
+  app.get("/api/trading/strategies", async (req, res) => {
+    try {
+      const strategies = await storage.getAssetStrategyConfigs();
+      res.json(strategies);
+    } catch (error: any) {
+      console.error("Error fetching strategies:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/strategies/enabled - Get enabled strategies only
+  app.get("/api/trading/strategies/enabled", async (req, res) => {
+    try {
+      const strategies = await storage.getEnabledStrategyConfigs();
+      res.json(strategies);
+    } catch (error: any) {
+      console.error("Error fetching enabled strategies:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/strategies/:symbol - Get specific asset strategy
+  app.get("/api/trading/strategies/:symbol", async (req, res) => {
+    try {
+      const { symbol } = req.params;
+      const strategy = await storage.getAssetStrategyConfig(symbol.toUpperCase());
+
+      if (!strategy) {
+        return res.status(404).json({ message: "Strategy not found" });
+      }
+
+      res.json(strategy);
+    } catch (error: any) {
+      console.error("Error fetching strategy:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/strategies - Create/update asset strategy
+  app.post("/api/trading/strategies", async (req, res) => {
+    try {
+      const strategy = await storage.upsertAssetStrategyConfig({
+        ...req.body,
+        symbol: req.body.symbol.toUpperCase(),
+      });
+      res.json(strategy);
+    } catch (error: any) {
+      console.error("Error creating/updating strategy:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // PUT /api/trading/strategies/:symbol - Update asset strategy
+  app.put("/api/trading/strategies/:symbol", async (req, res) => {
+    try {
+      const { symbol } = req.params;
+      const strategy = await storage.updateAssetStrategyConfig(
+        symbol.toUpperCase(),
+        req.body
+      );
+
+      if (!strategy) {
+        return res.status(404).json({ message: "Strategy not found" });
+      }
+
+      res.json(strategy);
+    } catch (error: any) {
+      console.error("Error updating strategy:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/positions - Get all positions directly from exchange
+  app.get("/api/trading/positions", async (req, res) => {
+    try {
+      const { status } = req.query;
+
+      // For open positions, fetch directly from exchange
+      if (status === "OPEN") {
+        const { AsterClient } = await import("./aster-client");
+        const credentials = await storage.getApiCredentials();
+
+        if (credentials.length === 0) {
+          return res.json([]);
+        }
+
+        const client = new AsterClient(credentials[0]);
+        const exchangePositions = await client.getPositions();
+
+        // Filter out positions with zero size
+        const activePositions = exchangePositions.filter(p => parseFloat(p.positionAmt) !== 0);
+
+        // Get all strategy configs to calculate TP/SL
+        const allConfigs = await storage.getAssetStrategyConfigs();
+
+        // Map exchange positions to our format
+        const mappedPositions = activePositions.map((p) => {
+          const positionAmt = parseFloat(p.positionAmt);
+          const entryPrice = parseFloat(p.entryPrice);
+          const markPrice = parseFloat(p.markPrice);
+          const unrealizedPnl = parseFloat(p.unRealizedProfit);
+          const leverage = parseFloat(p.leverage);
+
+          // Determine side based on position amount
+          const side = positionAmt > 0 ? "LONG" : "SHORT";
+          const absSize = Math.abs(positionAmt);
+
+          // Find strategy config for this symbol
+          const strategyConfig = allConfigs.find(c => c.symbol === p.symbol);
+
+          // Calculate TP/SL based on strategy config
+          let takeProfitPrice: number;
+          let stopLossPrice: number;
+
+          if (strategyConfig) {
+            const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+            const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+            if (side === "LONG") {
+              takeProfitPrice = entryPrice * (1 + tpPercent / 100);
+              stopLossPrice = entryPrice * (1 - slPercent / 100);
+            } else {
+              takeProfitPrice = entryPrice * (1 - tpPercent / 100);
+              stopLossPrice = entryPrice * (1 + slPercent / 100);
+            }
+          } else {
+            // Fallback if no strategy config found
+            takeProfitPrice = side === "LONG" ? entryPrice * 1.25 : entryPrice * 0.75;
+            stopLossPrice = side === "LONG" ? entryPrice * 0.80 : entryPrice * 1.20;
+          }
+
+          return {
+            id: `exchange-${p.symbol}`, // Temporary ID for display
+            symbol: p.symbol,
+            side,
+            entryPrice: entryPrice.toString(),
+            currentPrice: markPrice.toString(),
+            currentSize: absSize.toString(),
+            totalCostUsd: (absSize * entryPrice / leverage).toString(),
+            leverage: parseInt(p.leverage),
+            marginType: "isolated", // Default, exchange doesn't specify
+            takeProfitPrice: takeProfitPrice.toString(),
+            stopLossPrice: stopLossPrice.toString(),
+            unrealizedPnl: unrealizedPnl.toString(),
+            status: "OPEN",
+            liquidationPrice: p.liquidationPrice,
+            createdAt: new Date().toISOString(), // Exchange doesn't provide this
+            updatedAt: new Date().toISOString(),
+          };
+        });
+
+        res.json(mappedPositions);
+      } else {
+        // For closed positions, get from database
+        const positions = await storage.getClosedPositions();
+        res.json(positions);
+      }
+    } catch (error: any) {
+      console.error("Error fetching positions:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/positions/:id - Get specific position with P&L
+  app.get("/api/trading/positions/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const position = await storage.getPosition(id);
+
+      if (!position) {
+        return res.status(404).json({ message: "Position not found" });
+      }
+
+      res.json(position);
+    } catch (error: any) {
+      console.error("Error fetching position:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/positions/:id/close - Manually close position
+  app.post("/api/trading/positions/:id/close", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { positionMonitor } = await import("./trading/position-monitor");
+
+      const result = await positionMonitor.manualClosePosition(id);
+
+      if (!result.success) {
+        return res.status(400).json({ message: result.message });
+      }
+
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error closing position:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/positions/close-all - Close all positions
+  app.post("/api/trading/positions/close-all", async (req, res) => {
+    try {
+      const { positionMonitor } = await import("./trading/position-monitor");
+      const result = await positionMonitor.manualCloseAll();
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error closing all positions:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/positions/ensure-tpsl - Ensure all positions have TP/SL orders
+  app.post("/api/trading/positions/ensure-tpsl", async (req, res) => {
+    try {
+      const { positionMonitor } = await import("./trading/position-monitor");
+      const result = await positionMonitor.ensureAllPositionsHaveTpSl();
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error ensuring TP/SL orders:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/trades - Get all trades
+  app.get("/api/trading/trades", async (req, res) => {
+    try {
+      const { type, limit, positionStatus } = req.query;
+
+      let trades;
+      if (type) {
+        trades = await storage.getTradesByType(
+          type as string,
+          limit ? parseInt(limit as string) : undefined
+        );
+      } else {
+        trades = await storage.getTrades(
+          limit ? parseInt(limit as string) : undefined
+        );
+      }
+
+      // Filter trades by position status if requested
+      if (positionStatus && trades) {
+        const allPositions = await storage.getPositions();
+        const filteredPositionIds = allPositions
+          .filter((p) => p.status === positionStatus)
+          .map((p) => p.id);
+
+        trades = trades.filter((t) =>
+          t.positionId && filteredPositionIds.includes(t.positionId)
+        );
+      }
+
+      res.json(trades);
+    } catch (error: any) {
+      console.error("Error fetching trades:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/trades/position/:positionId - Get trades for specific position
+  app.get("/api/trading/trades/position/:positionId", async (req, res) => {
+    try {
+      const { positionId } = req.params;
+      const trades = await storage.getTradesByPosition(positionId);
+      res.json(trades);
+    } catch (error: any) {
+      console.error("Error fetching position trades:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/stats - Get stats for OPEN positions
+  app.get("/api/trading/stats", async (req, res) => {
+    try {
+      const openPositions = await storage.getOpenPositions();
+
+      let totalCapitalDeployed = 0;
+      let totalUnrealizedPnl = 0;
+      let winningPositions = 0;
+      let losingPositions = 0;
+
+      for (const position of openPositions) {
+        const cost = parseFloat(position.totalCostUsd);
+        const pnl = parseFloat(position.unrealizedPnl || "0");
+
+        totalCapitalDeployed += cost;
+        totalUnrealizedPnl += pnl;
+
+        if (pnl > 0) {
+          winningPositions++;
+        } else if (pnl < 0) {
+          losingPositions++;
+        }
+      }
+
+      res.json({
+        totalOpenPositions: openPositions.length,
+        totalCapitalDeployed,
+        totalUnrealizedPnl,
+        winningPositions,
+        losingPositions,
+      });
+    } catch (error: any) {
+      console.error("Error fetching stats:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/performance - Get trading performance stats
+  app.get("/api/trading/performance", async (req, res) => {
+    try {
+      const closedPositions = await storage.getClosedPositions();
+
+      let totalWins = 0;
+      let totalLosses = 0;
+      let totalProfit = 0;
+      let totalLoss = 0;
+      let totalRealizedPnl = 0;
+
+      for (const position of closedPositions) {
+        const realizedPnl = parseFloat(position.realizedPnl || "0");
+        totalRealizedPnl += realizedPnl;
+
+        if (realizedPnl > 0) {
+          totalWins++;
+          totalProfit += realizedPnl;
+        } else if (realizedPnl < 0) {
+          totalLosses++;
+          totalLoss += Math.abs(realizedPnl);
+        }
+      }
+
+      const totalTrades = totalWins + totalLosses;
+      const winRate = totalTrades > 0 ? (totalWins / totalTrades) * 100 : 0;
+      const avgWin = totalWins > 0 ? totalProfit / totalWins : 0;
+      const avgLoss = totalLosses > 0 ? totalLoss / totalLosses : 0;
+      const profitFactor = totalLoss > 0 ? totalProfit / totalLoss : totalProfit > 0 ? Infinity : 0;
+
+      res.json({
+        totalTrades,
+        totalWins,
+        totalLosses,
+        winRate,
+        totalProfit,
+        totalLoss,
+        totalRealizedPnl,
+        avgWin,
+        avgLoss,
+        profitFactor,
+      });
+    } catch (error: any) {
+      console.error("Error fetching performance:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/status - Get trading engine status
+  app.get("/api/trading/status", async (req, res) => {
+    try {
+      const status = await tradingEngine.getStatus();
+      res.json(status);
+    } catch (error: any) {
+      console.error("Error fetching trading status:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/start - Start trading engine
+  app.post("/api/trading/start", async (req, res) => {
+    try {
+      await tradingEngine.start();
+      res.json({ success: true, message: "Trading engine started" });
+    } catch (error: any) {
+      console.error("Error starting trading engine:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/stop - Stop trading engine
+  app.post("/api/trading/stop", async (req, res) => {
+    try {
+      tradingEngine.stop();
+      res.json({ success: true, message: "Trading engine stopped" });
+    } catch (error: any) {
+      console.error("Error stopping trading engine:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/emergency-stop - Emergency stop all trading
+  app.post("/api/trading/emergency-stop", async (req, res) => {
+    try {
+      await tradingEngine.emergencyStop();
+      res.json({ success: true, message: "Emergency stop executed" });
+    } catch (error: any) {
+      console.error("Error executing emergency stop:", error);
+      res.status(500).json({ message: error.message });
     }
   });
 

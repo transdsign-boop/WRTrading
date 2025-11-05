@@ -1,0 +1,223 @@
+import type { LiquidationEvent, AssetStrategyConfig } from "@shared/schema";
+import type { TradingSignal } from "./types";
+import { storage } from "../storage";
+
+export class SignalGenerator {
+  private percentileCache: Map<string, { p50: number; timestamp: number }> = new Map();
+  private readonly CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
+  /**
+   * Analyze liquidation event and generate trading signal
+   */
+  async generateSignal(
+    liquidation: LiquidationEvent,
+    strategyConfig: AssetStrategyConfig,
+    availableBalance: number,
+    percentileData?: { p50: number }
+  ): Promise<TradingSignal | null> {
+    const symbol = liquidation.pair;
+    const liquidationPrice = parseFloat(liquidation.price);
+    const liquidationAmount = parseFloat(liquidation.amount);
+    const liquidationSizeUsd = liquidationAmount * liquidationPrice;
+
+    // Determine trading side (opposite of liquidation)
+    const tradingSide = this.determineTradingSide(liquidation.side);
+
+    // Calculate percentile
+    const percentile = await this.calculatePercentile(liquidationSizeUsd, percentileData);
+
+    // Calculate position size using DCA strategy with available balance
+    const positionSizeUsd = this.calculatePositionSize(
+      liquidationSizeUsd,
+      percentile,
+      availableBalance,
+      strategyConfig
+    );
+
+    if (positionSizeUsd <= 0) {
+      return null;
+    }
+
+    // Calculate TP and SL prices
+    const { takeProfitPrice, stopLossPrice } = this.calculateTpSlPrices(
+      liquidationPrice,
+      tradingSide,
+      parseFloat(strategyConfig.takeProfitPercent),
+      parseFloat(strategyConfig.stopLossPercent)
+    );
+
+    return {
+      symbol,
+      side: tradingSide,
+      entryPrice: liquidationPrice,
+      size: positionSizeUsd,
+      leverage: strategyConfig.leverage,
+      marginType: strategyConfig.marginType as "cross" | "isolated",
+      takeProfitPrice,
+      stopLossPrice,
+      liquidationEvent: liquidation,
+      strategyConfig,
+      liquidationSizeUsd,
+      percentile,
+      timestamp: new Date(),
+    };
+  }
+
+  /**
+   * Determine trading side - opposite of liquidation
+   * SELL liquidation (longs liquidated) → Go LONG
+   * BUY liquidation (shorts liquidated) → Go SHORT
+   */
+  private determineTradingSide(liquidationSide: string): "LONG" | "SHORT" {
+    const normalizedSide = liquidationSide.toUpperCase();
+
+    // Map liquidation side to trading side
+    if (normalizedSide === "SELL" || normalizedSide === "SHORT") {
+      return "LONG"; // Longs got liquidated, we go long (counter-trade)
+    } else {
+      return "SHORT"; // Shorts got liquidated, we go short (counter-trade)
+    }
+  }
+
+  /**
+   * Calculate position size using DCA strategy
+   * Larger liquidations = larger position sizes
+   * Position sizes are now based on % of available balance
+   */
+  private calculatePositionSize(
+    liquidationSizeUsd: number,
+    percentile: number,
+    availableBalance: number,
+    config: AssetStrategyConfig
+  ): number {
+    const basePercent = parseFloat(config.basePositionSizePercent);
+    const dcaMultiplier = parseFloat(config.dcaMultiplier);
+    const maxPercent = parseFloat(config.maxPositionSizePercent);
+
+    // Calculate percentile-based multiplier
+    // Percentile 50 = 1x, Percentile 90 = 1.8x, Percentile 99 = 2x
+    const percentileMultiplier = Math.max(0.5, Math.min(2, percentile / 50));
+
+    // Calculate position size as % of available balance
+    const baseSize = (availableBalance * basePercent) / 100;
+    const maxSize = (availableBalance * maxPercent) / 100;
+
+    // Apply DCA multiplier and percentile multiplier
+    let positionSize = baseSize * percentileMultiplier * dcaMultiplier;
+
+    // Cap at max size
+    positionSize = Math.min(positionSize, maxSize);
+
+    // Ensure minimum $5 notional (Aster DEX requirement)
+    const MIN_NOTIONAL = 5.0;
+    positionSize = Math.max(MIN_NOTIONAL, positionSize);
+
+    return positionSize;
+  }
+
+  /**
+   * Calculate TP and SL prices based on entry and percentages
+   */
+  private calculateTpSlPrices(
+    entryPrice: number,
+    side: "LONG" | "SHORT",
+    takeProfitPercent: number,
+    stopLossPercent: number
+  ): { takeProfitPrice: number; stopLossPrice: number } {
+    if (side === "LONG") {
+      // Long: TP above entry, SL below entry
+      const takeProfitPrice = entryPrice * (1 + takeProfitPercent / 100);
+      const stopLossPrice = entryPrice * (1 - stopLossPercent / 100);
+      return { takeProfitPrice, stopLossPrice };
+    } else {
+      // Short: TP below entry, SL above entry
+      const takeProfitPrice = entryPrice * (1 - takeProfitPercent / 100);
+      const stopLossPrice = entryPrice * (1 + stopLossPercent / 100);
+      return { takeProfitPrice, stopLossPrice };
+    }
+  }
+
+  /**
+   * Calculate percentile of liquidation size
+   */
+  private async calculatePercentile(
+    liquidationSizeUsd: number,
+    percentileData?: { p50: number }
+  ): Promise<number> {
+    // Use provided percentile data or fetch from cache
+    let medianValue = percentileData?.p50;
+
+    if (!medianValue) {
+      const cached = this.percentileCache.get("global");
+      const now = Date.now();
+
+      if (cached && now - cached.timestamp < this.CACHE_TTL) {
+        medianValue = cached.p50;
+      } else {
+        // Fetch recent liquidations to calculate median
+        const recentLiquidations = await storage.getLiquidationEvents(1000);
+        const values = recentLiquidations
+          .map((l) => parseFloat(l.amount) * parseFloat(l.price))
+          .filter((v) => !isNaN(v) && v > 0)
+          .sort((a, b) => a - b);
+
+        if (values.length > 0) {
+          medianValue = values[Math.floor(values.length / 2)];
+          this.percentileCache.set("global", { p50: medianValue, timestamp: now });
+        } else {
+          medianValue = 100; // Default fallback
+        }
+      }
+    }
+
+    // Rough percentile calculation (relative to median)
+    const ratio = liquidationSizeUsd / medianValue;
+
+    if (ratio >= 100) return 99;
+    if (ratio >= 20) return 95;
+    if (ratio >= 10) return 90;
+    if (ratio >= 4) return 75;
+    if (ratio >= 2) return 60;
+    if (ratio >= 1) return 50;
+    return 25;
+  }
+
+  /**
+   * Calculate DCA size for existing position
+   */
+  async calculateDcaSize(
+    existingPosition: { totalCostUsd: string; currentSize: string },
+    liquidationSizeUsd: number,
+    percentile: number,
+    availableBalance: number,
+    config: AssetStrategyConfig
+  ): Promise<number> {
+    const currentTotalCost = parseFloat(existingPosition.totalCostUsd);
+    const maxPercent = parseFloat(config.maxPositionSizePercent);
+    const maxSize = (availableBalance * maxPercent) / 100;
+
+    // Calculate how much room we have left
+    const remainingRoom = maxSize - currentTotalCost;
+
+    if (remainingRoom <= 0) {
+      return 0; // Already at max
+    }
+
+    // Calculate new position size
+    const newSize = this.calculatePositionSize(liquidationSizeUsd, percentile, availableBalance, config);
+
+    // Calculate final DCA size (minimum of new size or remaining room)
+    const dcaSize = Math.min(newSize, remainingRoom);
+
+    // Ensure DCA size meets minimum $5 notional requirement
+    // If we can't add at least $5, skip DCA entirely
+    const MIN_NOTIONAL = 5.0;
+    if (dcaSize < MIN_NOTIONAL) {
+      return 0; // Can't DCA with less than $5
+    }
+
+    return dcaSize;
+  }
+}
+
+export const signalGenerator = new SignalGenerator();

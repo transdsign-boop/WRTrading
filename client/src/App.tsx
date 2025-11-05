@@ -9,6 +9,7 @@ import { BottomNav } from "@/components/BottomNav";
 import { ConnectionStatus } from "@/components/ConnectionStatus";
 import Dashboard from "@/pages/Dashboard";
 import Settings from "@/pages/Settings";
+import Trading from "@/pages/Trading";
 import NotFound from "@/pages/not-found";
 import { useLiquidations } from "@/hooks/use-liquidations";
 
@@ -17,12 +18,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Dashboard} />
       <Route path="/settings" component={Settings} />
-      <Route path="/trades" component={() => (
-        <div className="text-center py-12">
-          <h2 className="text-2xl font-semibold mb-2">Trades</h2>
-          <p className="text-muted-foreground">Detailed trade history coming soon</p>
-        </div>
-      )} />
+      <Route path="/trades" component={Trading} />
       <Route path="/analytics" component={() => (
         <div className="text-center py-12">
           <h2 className="text-2xl font-semibold mb-2">Analytics</h2>

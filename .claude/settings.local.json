@@ -22,7 +22,12 @@
       "Bash(kill:*)",
       "Bash(netstat:*)",
       "Bash(ss:*)",
-      "Bash(curl:*)"
+      "Bash(curl:*)",
+      "Bash(cat:*)",
+      "Bash(npm run type-check:*)",
+      "Bash(killall:*)",
+      "Bash(ps:*)",
+      "Bash(timeout 3 tail:*)"
     ],
     "deny": [],
     "ask": []

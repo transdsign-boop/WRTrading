@@ -52,6 +52,9 @@ export default function Stats() {
   const profitFactor = performance?.profitFactor ?? 0;
   const totalPnl = account ? parseFloat(account.totalPnl) : 0;
   const profitPercentage = account?.profitPercentage ?? 0;
+  const gains = account && tradingConfig?.initialBalance
+    ? parseFloat(account.totalBalance) - parseFloat(tradingConfig.initialBalance)
+    : 0;
 
   return (
     <div className="space-y-24">
@@ -98,8 +101,8 @@ export default function Stats() {
               </div>
               <div>
                 <div className="text-xs text-zinc-500 mb-1">Gains</div>
-                <div className={`text-sm font-light ${totalPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
-                  {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
+                <div className={`text-sm font-light ${gains >= 0 ? "text-lime-400" : "text-red-500"}`}>
+                  {gains >= 0 ? "+" : ""}${gains.toFixed(2)}
                 </div>
               </div>
             </div>

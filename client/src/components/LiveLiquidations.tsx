@@ -21,6 +21,8 @@ export function LiveLiquidations() {
   const [visibleLiquidations, setVisibleLiquidations] = useState<Liquidation[]>([]);
   const [fadingOut, setFadingOut] = useState<Set<string>>(new Set());
   const [showModal, setShowModal] = useState(false);
+  const [dragStart, setDragStart] = useState<number | null>(null);
+  const [dragY, setDragY] = useState(0);
 
   // Calculate percentile for a liquidation based on all liquidations
   const calculatePercentile = (sizeUsd: number): number => {
@@ -66,11 +68,14 @@ export function LiveLiquidations() {
     setVisibleLiquidations(latest);
   }, [liquidations]);
 
-  // Auto-remove after 8 seconds with fade out
+  // Auto-remove after 8 seconds (or 4 seconds for non-tracked assets) with fade out
   useEffect(() => {
     if (visibleLiquidations.length > 0) {
+      const oldest = visibleLiquidations[visibleLiquidations.length - 1];
+      const delay = oldest?.isTrackedAsset ? 8000 : 4000;
+
       const timer = setTimeout(() => {
-        const oldestId = visibleLiquidations[visibleLiquidations.length - 1]?.id;
+        const oldestId = oldest?.id;
         if (oldestId) {
           // Start fade out animation
           setFadingOut((prev) => new Set(prev).add(oldestId));
@@ -85,7 +90,7 @@ export function LiveLiquidations() {
             });
           }, 500); // Match animation duration
         }
-      }, 8000);
+      }, delay);
       return () => clearTimeout(timer);
     }
   }, [visibleLiquidations]);
@@ -157,17 +162,34 @@ export function LiveLiquidations() {
         })}
       </div>
 
-      {/* Historical Liquidations Button */}
-      <button
-        onClick={() => setShowModal(true)}
-        className="fixed bottom-8 right-8 z-40 p-3 bg-zinc-900/80 backdrop-blur-sm border border-zinc-800/40 rounded-full hover:border-zinc-700 hover:bg-zinc-900 transition-all group"
-        title="View historical liquidations"
+      {/* Pull-up Tab */}
+      <div
+        className="fixed bottom-2 left-1/2 -translate-x-1/2 z-40 cursor-pointer"
+        onMouseDown={(e) => {
+          setDragStart(e.clientY);
+          setShowModal(true);
+        }}
+        onTouchStart={(e) => {
+          setDragStart(e.touches[0].clientY);
+          setShowModal(true);
+        }}
       >
-        <History className="w-5 h-5 text-zinc-600 group-hover:text-zinc-400 transition-colors" />
-      </button>
+        <div className="w-16 h-1 bg-cyan-400/60 rounded-full pull-up-bar-pulse" />
+      </div>
 
       {/* Historical Modal */}
-      {showModal && <HistoricalModal onClose={() => setShowModal(false)} />}
+      {showModal && (
+        <HistoricalModal
+          onClose={() => {
+            setShowModal(false);
+            setDragY(0);
+          }}
+          dragStart={dragStart}
+          setDragStart={setDragStart}
+          dragY={dragY}
+          setDragY={setDragY}
+        />
+      )}
 
       <style>{`
         @keyframes fadeIn {
@@ -202,6 +224,15 @@ export function LiveLiquidations() {
           }
         }
 
+        @keyframes barPulse {
+          0%, 100% {
+            opacity: 0.6;
+          }
+          50% {
+            opacity: 1;
+          }
+        }
+
         .animate-fade-in {
           animation: fadeIn 0.5s ease-out both;
         }
@@ -222,12 +253,83 @@ export function LiveLiquidations() {
           background-size: 200% 100%;
           animation: borderRotate 2s linear infinite;
         }
+
+        .pull-up-bar-pulse {
+          animation: barPulse 2s ease-in-out infinite;
+        }
       `}</style>
     </>
   );
 }
 
-function HistoricalModal({ onClose }: { onClose: () => void }) {
+interface Trade {
+  id: string;
+  positionId: string | null;
+  tradeType: string;
+  side: string;
+  symbol: string;
+  price: string;
+  size: string;
+  costUsd: string;
+  leverage: number | null;
+  status: string;
+  executedAt: string;
+}
+
+interface HistoricalModalProps {
+  onClose: () => void;
+  dragStart: number | null;
+  setDragStart: (value: number | null) => void;
+  dragY: number;
+  setDragY: (value: number) => void;
+}
+
+function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: HistoricalModalProps) {
+  const [activeTab, setActiveTab] = useState<"liquidations" | "trades">("liquidations");
+
+  // Initialize to 80% height on mount
+  useEffect(() => {
+    setDragY(window.innerHeight * 0.8);
+  }, []);
+
+  const handleMouseMove = (e: MouseEvent) => {
+    if (dragStart !== null) {
+      const delta = dragStart - e.clientY;
+      setDragY(Math.max(0, delta));
+    }
+  };
+
+  const handleTouchMove = (e: TouchEvent) => {
+    if (dragStart !== null) {
+      const delta = dragStart - e.touches[0].clientY;
+      setDragY(Math.max(0, delta));
+    }
+  };
+
+  const handleDragEnd = () => {
+    if (dragY < window.innerHeight * 0.3) {
+      onClose();
+    } else {
+      setDragY(window.innerHeight * 0.8);
+    }
+    setDragStart(null);
+  };
+
+  useEffect(() => {
+    if (dragStart !== null) {
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleDragEnd);
+      window.addEventListener('touchmove', handleTouchMove);
+      window.addEventListener('touchend', handleDragEnd);
+      return () => {
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', handleDragEnd);
+        window.removeEventListener('touchmove', handleTouchMove);
+        window.removeEventListener('touchend', handleDragEnd);
+      };
+    }
+  }, [dragStart, dragY]);
+
   const { data: historical = [], isLoading, error } = useQuery<any[]>({
     queryKey: ["historical-liquidations"],
     queryFn: async () => {
@@ -238,6 +340,16 @@ function HistoricalModal({ onClose }: { onClose: () => void }) {
       return data;
     },
     refetchInterval: 2000, // Refetch every 2 seconds to stay in sync
+  });
+
+  const { data: trades = [], isLoading: isLoadingTrades, error: tradesError } = useQuery<Trade[]>({
+    queryKey: ["historical-trades"],
+    queryFn: async () => {
+      const res = await fetch("/api/trading/trades?limit=100");
+      if (!res.ok) throw new Error("Failed to fetch trades");
+      return res.json();
+    },
+    refetchInterval: 2000,
   });
 
   // Calculate percentile for a liquidation based on all historical liquidations
@@ -262,12 +374,55 @@ function HistoricalModal({ onClose }: { onClose: () => void }) {
     return Math.max(1, Math.min(100, percentile));
   };
 
+  const modalHeight = dragY > 0 ? dragY : window.innerHeight * 0.8;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-8 bg-black/80 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-4xl max-h-[80vh] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+    <>
+      {/* Backdrop */}
+      <div
+        className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm transition-opacity"
+        onClick={onClose}
+        style={{ opacity: dragY > 0 ? Math.min(dragY / (window.innerHeight * 0.8), 1) : 1 }}
+      />
+
+      {/* Modal */}
+      <div
+        className="fixed bottom-0 left-0 right-0 z-[60] bg-zinc-900 border-t border-zinc-800 rounded-t-3xl overflow-hidden"
+        style={{
+          height: `${modalHeight}px`,
+          transition: dragStart !== null ? 'none' : 'height 0.3s ease-out',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Drag Handle */}
+        <div
+          className="flex justify-center py-4 cursor-grab active:cursor-grabbing"
+          onMouseDown={(e) => setDragStart(e.clientY)}
+          onTouchStart={(e) => setDragStart(e.touches[0].clientY)}
+        >
+          <div className="w-12 h-1 bg-zinc-700 rounded-full" />
+        </div>
+
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-zinc-800">
-          <h2 className="text-lg font-light tracking-wide">Historical Liquidations ({historical.length})</h2>
+        <div className="flex items-center justify-between px-6 pb-4 border-b border-zinc-800">
+          <div className="flex items-center gap-6">
+            <button
+              onClick={() => setActiveTab("liquidations")}
+              className={`text-lg font-light tracking-wide transition-colors ${
+                activeTab === "liquidations" ? "text-white" : "text-zinc-600 hover:text-zinc-400"
+              }`}
+            >
+              Liquidations ({historical.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("trades")}
+              className={`text-lg font-light tracking-wide transition-colors ${
+                activeTab === "trades" ? "text-white" : "text-zinc-600 hover:text-zinc-400"
+              }`}
+            >
+              Trades ({trades.length})
+            </button>
+          </div>
           <button
             onClick={onClose}
             className="text-zinc-500 hover:text-white transition-colors"
@@ -277,61 +432,131 @@ function HistoricalModal({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Content */}
-        <div className="overflow-y-auto max-h-[calc(80vh-80px)] p-6 space-y-3">
-          {isLoading && (
-            <div className="text-center py-12 text-zinc-600">
-              Loading...
-            </div>
-          )}
+        <div className="overflow-y-auto p-6 space-y-3" style={{ height: 'calc(100% - 120px)' }}>
+          {activeTab === "liquidations" && (
+            <>
+              {isLoading && (
+                <div className="text-center py-12 text-zinc-600">
+                  Loading...
+                </div>
+              )}
 
-          {error && (
-            <div className="text-center py-12 text-red-500">
-              Error loading liquidations
-            </div>
-          )}
+              {error && (
+                <div className="text-center py-12 text-red-500">
+                  Error loading liquidations
+                </div>
+              )}
 
-          {!isLoading && !error && historical.map((liq) => {
-            const sizeUsd = parseFloat(liq.amount) * parseFloat(liq.price);
-            const percentile = calculatePercentile(sizeUsd);
-            return (
-              <div
-                key={liq.id}
-                className="flex items-center justify-between py-3 border-b border-zinc-800/50 last:border-0"
-              >
-                <div className="flex items-center gap-4">
-                  <div className="text-sm font-light w-16">
-                    {liq.pair.replace("USDT", "")}
-                  </div>
+              {!isLoading && !error && historical.map((liq) => {
+                const sizeUsd = parseFloat(liq.amount) * parseFloat(liq.price);
+                const percentile = calculatePercentile(sizeUsd);
+                return (
                   <div
-                    className={`text-xs px-2 py-1 rounded ${
-                      liq.side === "LONG"
-                        ? "bg-lime-500/10 text-lime-400"
-                        : "bg-red-500/10 text-red-500"
-                    }`}
+                    key={liq.id}
+                    className="flex items-center justify-between py-3 border-b border-zinc-800/50 last:border-0"
                   >
-                    {liq.side}
-                  </div>
-                </div>
+                    <div className="flex items-center gap-4">
+                      <div className="text-sm font-light w-16">
+                        {liq.pair.replace("USDT", "")}
+                      </div>
+                      <div
+                        className={`text-xs px-2 py-1 rounded ${
+                          liq.side === "LONG"
+                            ? "bg-lime-500/10 text-lime-400"
+                            : "bg-red-500/10 text-red-500"
+                        }`}
+                      >
+                        {liq.side}
+                      </div>
+                    </div>
 
-                <div className="flex items-center gap-6 text-xs text-zinc-500">
-                  <div className="flex flex-col items-center">
-                    <span className="text-sm text-white">{percentile}</span>
-                    <span className="text-[10px] text-zinc-700 uppercase">percentile</span>
+                    <div className="flex items-center gap-6 text-xs text-zinc-500">
+                      <div className="flex flex-col items-center">
+                        <span className="text-sm text-white">{percentile}</span>
+                        <span className="text-[10px] text-zinc-700 uppercase">percentile</span>
+                      </div>
+                      <span className="w-24 text-right">${sizeUsd.toFixed(2)}</span>
+                      <span className="w-20 text-right">{new Date(liq.timestamp).toLocaleTimeString()}</span>
+                    </div>
                   </div>
-                  <span className="w-24 text-right">${sizeUsd.toFixed(2)}</span>
-                  <span className="w-20 text-right">{new Date(liq.timestamp).toLocaleTimeString()}</span>
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
 
-          {!isLoading && !error && historical.length === 0 && (
-            <div className="text-center py-12 text-zinc-600">
-              No liquidations recorded
-            </div>
+              {!isLoading && !error && historical.length === 0 && (
+                <div className="text-center py-12 text-zinc-600">
+                  No liquidations recorded
+                </div>
+              )}
+            </>
+          )}
+
+          {activeTab === "trades" && (
+            <>
+              {isLoadingTrades && (
+                <div className="text-center py-12 text-zinc-600">
+                  Loading...
+                </div>
+              )}
+
+              {tradesError && (
+                <div className="text-center py-12 text-red-500">
+                  Error loading trades
+                </div>
+              )}
+
+              {!isLoadingTrades && !tradesError && trades.map((trade) => {
+                const isEntry = trade.tradeType === "ENTRY" || trade.tradeType === "DCA";
+                return (
+                  <div
+                    key={trade.id}
+                    className="flex items-center justify-between py-3 border-b border-zinc-800/50 last:border-0"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="text-sm font-light w-16">
+                        {trade.symbol.replace("USDT", "")}
+                      </div>
+                      <div
+                        className={`text-xs px-2 py-1 rounded ${
+                          trade.tradeType === "ENTRY"
+                            ? "bg-lime-500/10 text-lime-400"
+                            : trade.tradeType === "DCA"
+                            ? "bg-blue-500/10 text-blue-400"
+                            : trade.tradeType === "TAKE_PROFIT"
+                            ? "bg-lime-500/10 text-lime-400"
+                            : "bg-red-500/10 text-red-500"
+                        }`}
+                      >
+                        {trade.tradeType.replace("_", " ")}
+                      </div>
+                      <div
+                        className={`text-xs px-2 py-1 rounded ${
+                          trade.side === "BUY"
+                            ? "bg-lime-500/10 text-lime-400"
+                            : "bg-red-500/10 text-red-500"
+                        }`}
+                      >
+                        {trade.side}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-6 text-xs text-zinc-500">
+                      <span className="w-24 text-right">${parseFloat(trade.price).toFixed(2)}</span>
+                      <span className="w-24 text-right">${parseFloat(trade.costUsd).toFixed(2)}</span>
+                      <span className="w-20 text-right">{new Date(trade.executedAt).toLocaleTimeString()}</span>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {!isLoadingTrades && !tradesError && trades.length === 0 && (
+                <div className="text-center py-12 text-zinc-600">
+                  No trades recorded
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
-    </div>
+    </>
   );
 }

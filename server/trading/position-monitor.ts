@@ -8,9 +8,11 @@ import type { AsterClient } from "../aster-client";
 export class PositionMonitor {
   private monitorInterval: NodeJS.Timeout | null = null;
   private tpSlUpdateInterval: NodeJS.Timeout | null = null;
+  private orphanedOrderCleanupInterval: NodeJS.Timeout | null = null;
   private isMonitoring = false;
   private checkIntervalMs = 10000; // 10 seconds
   private tpSlUpdateIntervalMs = 30000; // 30 seconds for TP/SL updates
+  private orphanedOrderCleanupIntervalMs = 30000; // 30 seconds for orphaned order cleanup
   private asterClient: AsterClient | null = null;
 
   setAsterClient(client: AsterClient): void {
@@ -31,10 +33,12 @@ export class PositionMonitor {
 
     console.log(`🔍 Starting position monitor (interval: ${intervalMs}ms)`);
     console.log(`🔄 Starting TP/SL update monitor (interval: ${this.tpSlUpdateIntervalMs}ms)`);
+    console.log(`🧹 Starting orphaned order cleanup (interval: ${this.orphanedOrderCleanupIntervalMs}ms)`);
 
     // Run immediately
     this.checkPositions();
     this.updateTpSlOrders();
+    this.cleanupOrphanedOrders();
 
     // Then run on interval
     this.monitorInterval = setInterval(() => {
@@ -45,6 +49,11 @@ export class PositionMonitor {
     this.tpSlUpdateInterval = setInterval(() => {
       this.updateTpSlOrders();
     }, this.tpSlUpdateIntervalMs);
+
+    // Separate interval for orphaned order cleanup (every 30 seconds)
+    this.orphanedOrderCleanupInterval = setInterval(() => {
+      this.cleanupOrphanedOrders();
+    }, this.orphanedOrderCleanupIntervalMs);
   }
 
   /**
@@ -59,6 +68,11 @@ export class PositionMonitor {
     if (this.tpSlUpdateInterval) {
       clearInterval(this.tpSlUpdateInterval);
       this.tpSlUpdateInterval = null;
+    }
+
+    if (this.orphanedOrderCleanupInterval) {
+      clearInterval(this.orphanedOrderCleanupInterval);
+      this.orphanedOrderCleanupInterval = null;
     }
 
     this.isMonitoring = false;
@@ -749,6 +763,107 @@ export class PositionMonitor {
       }
     } catch (error: any) {
       console.error("Error updating TP/SL orders:", error);
+    }
+  }
+
+  /**
+   * Clean up orphaned orders (orders that don't belong to any open position)
+   * Runs every 30 seconds to keep the exchange clean
+   */
+  private async cleanupOrphanedOrders(): Promise<void> {
+    if (!this.asterClient) {
+      return;
+    }
+
+    try {
+      // Get all open positions from database
+      const openPositions = await storage.getOpenPositions();
+
+      if (openPositions.length === 0) {
+        // No open positions, so cancel ALL TP/SL orders
+        console.log('🧹 No open positions - checking for orphaned orders to clean up...');
+
+        // Get unique symbols from recent positions to check
+        const recentPositions = await storage.getPositions(20);
+        const symbolsToCheck = new Set(recentPositions.map(p => p.symbol));
+
+        let totalCanceled = 0;
+        for (const symbol of symbolsToCheck) {
+          try {
+            const orders = await this.asterClient.getOpenOrders(symbol);
+            const tpSlOrders = orders.filter(order =>
+              order.type === "TAKE_PROFIT" ||
+              order.type === "STOP_MARKET" ||
+              order.type === "STOP" ||
+              (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")))
+            );
+
+            for (const order of tpSlOrders) {
+              try {
+                await this.asterClient.cancelOrder({ symbol, orderId: order.orderId });
+                console.log(`   ✅ Canceled orphaned order: ${symbol} ${order.type} #${order.orderId}`);
+                totalCanceled++;
+              } catch (error: any) {
+                console.warn(`   ⚠️  Failed to cancel order #${order.orderId}: ${error.message}`);
+              }
+            }
+          } catch (error: any) {
+            console.error(`   ❌ Failed to get orders for ${symbol}: ${error.message}`);
+          }
+        }
+
+        if (totalCanceled > 0) {
+          console.log(`🧹 Cleanup complete: canceled ${totalCanceled} orphaned order(s)`);
+        }
+        return;
+      }
+
+      // Collect all valid order IDs from open positions
+      const validOrderIds = new Set<string>();
+      for (const pos of openPositions) {
+        if (pos.takeProfitOrderId) validOrderIds.add(pos.takeProfitOrderId);
+        if (pos.stopLossOrderId) validOrderIds.add(pos.stopLossOrderId);
+      }
+
+      // Get unique symbols from open positions
+      const symbols = new Set(openPositions.map(p => p.symbol));
+
+      let totalCanceled = 0;
+      for (const symbol of symbols) {
+        try {
+          const orders = await this.asterClient.getOpenOrders(symbol);
+
+          // Filter for TP/SL type orders
+          const tpSlOrders = orders.filter(order =>
+            order.type === "TAKE_PROFIT" ||
+            order.type === "STOP_MARKET" ||
+            order.type === "STOP" ||
+            (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")))
+          );
+
+          // Cancel orders that aren't in our valid set
+          for (const order of tpSlOrders) {
+            const orderIdStr = order.orderId.toString();
+            if (!validOrderIds.has(orderIdStr)) {
+              try {
+                await this.asterClient.cancelOrder({ symbol, orderId: order.orderId });
+                console.log(`🧹 Canceled orphaned order: ${symbol} ${order.type} #${order.orderId}`);
+                totalCanceled++;
+              } catch (error: any) {
+                console.warn(`⚠️  Failed to cancel orphaned order #${order.orderId}: ${error.message}`);
+              }
+            }
+          }
+        } catch (error: any) {
+          console.error(`❌ Failed to cleanup orders for ${symbol}: ${error.message}`);
+        }
+      }
+
+      if (totalCanceled > 0) {
+        console.log(`✅ Orphaned order cleanup: canceled ${totalCanceled} order(s)`);
+      }
+    } catch (error: any) {
+      console.error("Error cleaning up orphaned orders:", error.message);
     }
   }
 }

@@ -168,15 +168,10 @@ function CompactTradingControls() {
     <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 sm:gap-3 px-4">
       {/* Status Indicator */}
       <div className="flex items-center gap-1 sm:gap-2">
-        <div className={`w-2 h-2 rounded-full transition-colors ${isActive ? "bg-lime-400 animate-pulse" : "bg-zinc-700"}`} />
+        <div className={`w-3 h-1.5 rounded-sm transition-colors ${isActive ? "bg-lime-400 animate-pulse" : "bg-zinc-700"}`} />
         <span className="text-[10px] sm:text-xs text-zinc-600 tracking-wide">
           {isActive ? "ACTIVE" : "INACTIVE"}
         </span>
-        {status && status.openPositions > 0 && (
-          <span className="text-[10px] sm:text-xs text-zinc-700 ml-1">
-            · {status.openPositions}
-          </span>
-        )}
       </div>
 
       {/* Control Buttons */}

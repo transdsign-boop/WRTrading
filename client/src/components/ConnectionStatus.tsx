@@ -14,7 +14,7 @@ export function ConnectionStatus({ isConnected }: ConnectionStatusProps) {
     >
       {isConnected ? (
         <>
-          <div className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
+          <div className="h-2 w-2 rounded-full bg-green-500 animate-pulse connection-indicator" />
           <Wifi className="h-3 w-3" />
           <span className="text-xs font-medium">Connected</span>
         </>

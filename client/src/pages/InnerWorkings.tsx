@@ -84,8 +84,8 @@ export default function InnerWorkings() {
             onClick={() => setActiveSection(section.id)}
             className={`pb-4 text-sm font-light tracking-wide transition-all duration-300 ${
               activeSection === section.id
-                ? "text-white border-b-2 border-white"
-                : "text-zinc-500 hover:text-zinc-300"
+                ? "text-black dark:text-white border-b-2 border-black dark:border-white"
+                : "text-zinc-500 hover:text-zinc-300 dark:text-zinc-500 dark:hover:text-zinc-300"
             }`}
           >
             {section.label}

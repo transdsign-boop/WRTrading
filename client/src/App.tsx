@@ -173,7 +173,7 @@ function CompactTradingControls() {
     <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 sm:gap-3 px-4">
       {/* Status Indicator */}
       <div className="flex items-center gap-1 sm:gap-2">
-        <div className={`w-3 h-1.5 rounded-sm transition-colors ${isActive ? "bg-lime-400 animate-pulse" : "bg-zinc-700 dark:bg-zinc-700 light:bg-zinc-300"}`} />
+        <div className={`w-3 h-1.5 rounded-sm transition-colors ${isActive ? "bg-lime-400 animate-pulse trading-status-indicator" : "bg-zinc-700 dark:bg-zinc-700 light:bg-zinc-300"}`} />
         <span className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-500 tracking-wide">
           {isActive ? "ACTIVE" : "INACTIVE"}
         </span>
@@ -249,7 +249,8 @@ function CompactTradingControls() {
             <AlertDialogTrigger asChild>
               <button
                 disabled={emergencyStopMutation.isPending}
-                className="flex items-center gap-1 text-xs text-zinc-700 hover:text-red-500 transition-colors disabled:opacity-50 dark:text-zinc-700 dark:hover:text-red-500 light:text-zinc-400 light:hover:text-red-500"
+                className="flex items-center gap-1 text-xs transition-colors disabled:opacity-50"
+                style={{ color: '#DC143C' }}
               >
                 <AlertTriangle className="w-3 h-3" />
               </button>

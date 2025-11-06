@@ -119,6 +119,7 @@ export default function Stats() {
       <section className="flex flex-col items-center space-y-6 md:space-y-8">
         <div className="relative w-36 h-36 md:w-48 md:h-48">
           <svg className="w-full h-full transform -rotate-90" viewBox="0 0 192 192">
+            {/* Background circle */}
             <circle
               cx="96"
               cy="96"
@@ -127,6 +128,7 @@ export default function Stats() {
               stroke="rgb(39, 39, 42)"
               strokeWidth="8"
             />
+            {/* Progress arc */}
             <circle
               cx="96"
               cy="96"
@@ -137,7 +139,14 @@ export default function Stats() {
               strokeDasharray={`${2 * Math.PI * 88}`}
               strokeDashoffset={`${2 * Math.PI * 88 * (1 - winRate / 100)}`}
               className="transition-all duration-1000 winrate-gauge"
-              strokeLinecap="round"
+            />
+            {/* White marker at the end */}
+            <circle
+              cx={96 + 88 * Math.cos((winRate / 100) * 2 * Math.PI)}
+              cy={96 + 88 * Math.sin((winRate / 100) * 2 * Math.PI)}
+              r="4"
+              fill="white"
+              className="transition-all duration-1000 winrate-gauge-marker"
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">

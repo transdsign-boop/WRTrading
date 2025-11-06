@@ -174,7 +174,7 @@ export function LiveLiquidations() {
           setShowModal(true);
         }}
       >
-        <div className="w-16 h-1 bg-cyan-400/60 rounded-full pull-up-bar-pulse" />
+        <div className="w-16 h-1 bg-cyan-400/60 rounded-full pull-up-bar-pulse historical-indicator" />
       </div>
 
       {/* Historical Modal */}

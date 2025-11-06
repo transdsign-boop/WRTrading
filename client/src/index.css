@@ -39,9 +39,9 @@
   --input: 0 0% 20%;
   --ring: 0 0% 40%;
 
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-serif: ui-serif, Georgia, serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
+  --font-sans: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: 'Space Grotesk', ui-serif, Georgia, serif;
+  --font-mono: 'Fira Code', 'JetBrains Mono', 'Courier New', monospace;
 }
 
 /* Light Theme - Maximum Contrast White */
@@ -81,9 +81,9 @@
   --input: 0 0% 80%;
   --ring: 0 0% 50%;
 
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-serif: ui-serif, Georgia, serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
+  --font-sans: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: 'Space Grotesk', ui-serif, Georgia, serif;
+  --font-mono: 'Fira Code', 'JetBrains Mono', 'Courier New', monospace;
 }
 
 /* Default to dark */
@@ -123,9 +123,9 @@
   --input: 0 0% 20%;
   --ring: 0 0% 40%;
 
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-serif: ui-serif, Georgia, serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
+  --font-sans: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: 'Space Grotesk', ui-serif, Georgia, serif;
+  --font-mono: 'Fira Code', 'JetBrains Mono', 'Courier New', monospace;
 }
 
 @layer base {
@@ -135,7 +135,7 @@
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    letter-spacing: 0.01em;
   }
 
   /* Smooth scrolling */
@@ -237,15 +237,15 @@
       background-color: white !important;
     }
 
-    /* Stats page progress bars → transparent fills */
+    /* Stats page progress bars → dark gray fills */
     .stats-progress-fill.bg-lime-400 {
-      background-color: transparent !important;
+      background-color: rgb(64, 64, 64) !important;
     }
     .stats-progress-fill.bg-red-500 {
-      background-color: transparent !important;
+      background-color: rgb(64, 64, 64) !important;
     }
 
-    /* Stats page progress markers → white */
+    /* Stats page progress markers → bright white */
     .stats-progress-marker.bg-lime-400 {
       background-color: white !important;
     }
@@ -289,6 +289,131 @@
     /* Exception: Keep HEDGED badge lime color */
     .hedged-badge.text-lime-400 {
       color: rgb(163, 230, 53) !important;
+    }
+
+    /* Win rate circular gauge → dark gray stroke in dark mode */
+    .winrate-gauge {
+      stroke: rgb(64, 64, 64) !important;
+    }
+
+    /* Win rate circular gauge marker → white stroke in dark mode */
+    .winrate-gauge-marker {
+      stroke: white !important;
+    }
+
+    /* Connection status indicator → white in dark mode */
+    .connection-indicator {
+      background-color: white !important;
+    }
+
+    /* Trading status indicator → white in dark mode */
+    .trading-status-indicator {
+      background-color: white !important;
+    }
+
+    /* Historical pull-up bar → white in dark mode */
+    .historical-indicator {
+      background-color: white !important;
+      opacity: 0.6;
+    }
+
+    /* Blue badges for DCA and historical trades → white text in dark mode */
+    .bg-blue-500\/10 {
+      background-color: rgba(255, 255, 255, 0.1) !important;
+    }
+    .text-blue-400 {
+      color: white !important;
+    }
+
+    /* Error log colors → white/dark gray in dark mode */
+    /* Yellow warnings → white */
+    .warning-log-card {
+      background-color: rgba(255, 255, 255, 0.1) !important;
+      border-color: rgba(255, 255, 255, 0.2) !important;
+    }
+    .warning-log-label {
+      color: white !important;
+    }
+    .warning-log-count {
+      color: white !important;
+    }
+    .text-yellow-400 {
+      color: white !important;
+    }
+    .text-yellow-500 {
+      color: white !important;
+    }
+    .bg-yellow-500\/10 {
+      background-color: rgba(255, 255, 255, 0.1) !important;
+    }
+    .border-yellow-500\/20 {
+      border-color: rgba(255, 255, 255, 0.2) !important;
+    }
+
+    /* Blue info → white */
+    .info-log-card {
+      background-color: rgba(255, 255, 255, 0.1) !important;
+      border-color: rgba(255, 255, 255, 0.2) !important;
+    }
+    .info-log-label {
+      color: white !important;
+    }
+    .info-log-count {
+      color: white !important;
+    }
+    .text-blue-500 {
+      color: white !important;
+    }
+    .border-blue-500\/20 {
+      border-color: rgba(255, 255, 255, 0.2) !important;
+    }
+
+    /* Red errors → dark gray background, white text */
+    .error-log-card {
+      background-color: rgba(64, 64, 64, 0.3) !important;
+      border-color: rgba(64, 64, 64, 0.5) !important;
+    }
+    .error-log-label {
+      color: white !important;
+    }
+    .error-log-count {
+      color: white !important;
+    }
+
+    /* Badge borders */
+    .log-category-badge {
+      border-color: rgba(255, 255, 255, 0.2) !important;
+    }
+    .log-symbol-badge {
+      border-color: rgba(255, 255, 255, 0.2) !important;
+    }
+
+    /* Error log icons */
+    .error-log-icon {
+      color: white !important;
+    }
+    .warning-log-icon {
+      color: white !important;
+    }
+    .info-log-icon {
+      color: white !important;
+    }
+
+    /* Error log badges */
+    .error-log-badge {
+      background-color: rgba(64, 64, 64, 0.3) !important;
+      border-color: rgba(64, 64, 64, 0.5) !important;
+      color: white !important;
+    }
+    .warning-log-badge {
+      background-color: rgba(255, 255, 255, 0.1) !important;
+      border-color: rgba(255, 255, 255, 0.2) !important;
+      color: white !important;
+    }
+    .info-log-badge {
+      background-color: rgba(255, 255, 255, 0.1) !important;
+      border-color: rgba(255, 255, 255, 0.2) !important;
+      color: white !important;
     }
   }
 
@@ -418,9 +543,123 @@
       border-radius: 0.25rem !important;
     }
 
-    /* Win rate gauge → black stroke in light mode */
+    /* Stats page progress bars → black fills in light mode */
+    .stats-progress-fill.bg-lime-400 {
+      background-color: black !important;
+    }
+    .stats-progress-fill.bg-red-500 {
+      background-color: black !important;
+    }
+
+    /* Stats page progress markers → white in light mode */
+    .stats-progress-marker.bg-lime-400 {
+      background-color: white !important;
+    }
+    .stats-progress-marker.bg-red-500 {
+      background-color: white !important;
+    }
+
+    /* Win rate circular gauge → black stroke in light mode */
     .winrate-gauge {
       stroke: black !important;
+    }
+
+    /* Win rate circular gauge marker → white stroke in light mode */
+    .winrate-gauge-marker {
+      stroke: white !important;
+    }
+
+    /* Connection status indicator → black in light mode */
+    .connection-indicator {
+      background-color: black !important;
+    }
+
+    /* Trading status indicator → black in light mode */
+    .trading-status-indicator {
+      background-color: black !important;
+    }
+
+    /* Historical pull-up bar → black in light mode */
+    .historical-indicator {
+      background-color: black !important;
+      opacity: 0.6;
+    }
+
+    /* Blue badges for DCA and historical trades → black text in light mode */
+    .bg-blue-500\/10 {
+      background-color: rgba(0, 0, 0, 0.1) !important;
+    }
+    .text-blue-400 {
+      color: black !important;
+    }
+
+    /* Error log colors → black in light mode */
+    /* Yellow warnings → black */
+    .warning-log-card {
+      background-color: rgba(0, 0, 0, 0.1) !important;
+      border-color: rgba(0, 0, 0, 0.2) !important;
+    }
+    .warning-log-label {
+      color: black !important;
+    }
+    .warning-log-count {
+      color: black !important;
+    }
+    .text-yellow-400 {
+      color: black !important;
+    }
+    .text-yellow-500 {
+      color: black !important;
+    }
+    .bg-yellow-500\/10 {
+      background-color: rgba(0, 0, 0, 0.1) !important;
+    }
+    .border-yellow-500\/20 {
+      border-color: rgba(0, 0, 0, 0.2) !important;
+    }
+
+    /* Blue info → black */
+    .info-log-card {
+      background-color: rgba(0, 0, 0, 0.1) !important;
+      border-color: rgba(0, 0, 0, 0.2) !important;
+    }
+    .info-log-label {
+      color: black !important;
+    }
+    .info-log-count {
+      color: black !important;
+    }
+    .text-blue-500 {
+      color: black !important;
+    }
+    .border-blue-500\/20 {
+      border-color: rgba(0, 0, 0, 0.2) !important;
+    }
+
+    /* Red errors → white text on black background */
+    .error-log-card {
+      background-color: rgba(0, 0, 0, 0.1) !important;
+      border-color: rgba(0, 0, 0, 0.2) !important;
+    }
+    .error-log-label {
+      color: white !important;
+      background-color: black !important;
+      padding: 0.125rem 0.25rem !important;
+      border-radius: 0.25rem !important;
+    }
+    .error-log-count {
+      color: white !important;
+      background-color: black !important;
+      padding: 0.125rem 0.25rem !important;
+      border-radius: 0.25rem !important;
+    }
+
+    /* Badge borders */
+    .log-category-badge {
+      border-color: rgba(0, 0, 0, 0.2) !important;
+    }
+    .log-symbol-badge {
+      border-color: rgba(0, 0, 0, 0.2) !important;
     }
   }
 }

@@ -4,12 +4,22 @@ import { ApiKeyForm } from "@/components/ApiKeyForm";
 import { ConnectionStatus } from "@/components/ConnectionStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InsertApiCredential } from "@shared/schema";
+
+interface Credential {
+  id: string;
+  name: string;
+  exchange: string;
+  isActive: boolean;
+  createdAt: string;
+  apiKeyPreview: string;
+}
 
 export default function InnerWorkings() {
   const [activeSection, setActiveSection] = useState<"assets" | "strategy" | "settings">("assets");
-  const [isConnected, setIsConnected] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const queryClient = useQueryClient();
 
   const sections = [
     { id: "assets" as const, label: "Asset Selection" },
@@ -17,15 +27,51 @@ export default function InnerWorkings() {
     { id: "settings" as const, label: "Settings" },
   ];
 
+  // Fetch existing credentials
+  const { data: credentials = [] } = useQuery<Credential[]>({
+    queryKey: ["credentials"],
+    queryFn: async () => {
+      const response = await fetch("/api/credentials");
+      if (!response.ok) throw new Error("Failed to fetch credentials");
+      return response.json();
+    },
+  });
+
+  // Check if connected (has active credentials)
+  const isConnected = credentials.some(c => c.isActive);
+
   const handleSubmit = async (data: InsertApiCredential) => {
     console.log("Saving API credentials:", data);
     setIsLoading(true);
 
-    setTimeout(() => {
+    try {
+      const response = await fetch("/api/credentials", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(data),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to save credentials");
+      }
+
+      const result = await response.json();
+      console.log("Credentials saved successfully:", result);
+
+      // Refresh credentials list
+      queryClient.invalidateQueries({ queryKey: ["credentials"] });
+      queryClient.invalidateQueries({ queryKey: ["account"] });
+
+      alert("Credentials saved and validated successfully!");
+    } catch (error: any) {
+      console.error("Error saving credentials:", error);
+      alert(`Failed to save credentials: ${error.message}`);
+    } finally {
       setIsLoading(false);
-      setIsConnected(true);
-      console.log("Credentials saved successfully");
-    }, 1000);
+    }
   };
 
   return (
@@ -84,6 +130,48 @@ export default function InnerWorkings() {
                 <ConnectionStatus isConnected={isConnected} />
               </CardContent>
             </Card>
+
+            {credentials.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Stored Credentials</CardTitle>
+                  <CardDescription>
+                    Your saved API credentials
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-3">
+                    {credentials.map((cred) => (
+                      <div
+                        key={cred.id}
+                        className="flex items-center justify-between p-3 border border-zinc-800 dark:border-zinc-800 light:border-zinc-400 rounded-lg"
+                      >
+                        <div className="space-y-1">
+                          <div className="font-medium text-zinc-200 dark:text-zinc-200 light:text-zinc-950">{cred.name}</div>
+                          <div className="text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-600 font-mono">
+                            {cred.apiKeyPreview}
+                          </div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">
+                            Added {new Date(cred.createdAt).toLocaleDateString()}
+                          </div>
+                        </div>
+                        <div>
+                          {cred.isActive ? (
+                            <span className="text-xs px-2 py-1 rounded-full bg-lime-500/10 text-lime-400 border border-lime-500/20">
+                              Active
+                            </span>
+                          ) : (
+                            <span className="text-xs px-2 py-1 rounded-full bg-zinc-500/10 text-zinc-500 border border-zinc-500/20">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
 
             <ApiKeyForm onSubmit={handleSubmit} isLoading={isLoading} />
 

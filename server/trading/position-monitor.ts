@@ -4,16 +4,18 @@ import { riskManager } from "./risk-manager";
 import { storage } from "../storage";
 import type { PositionWithPnL } from "./types";
 import type { AsterClient } from "../aster-client";
+import { errorLogger } from "../error-logger";
 
 export class PositionMonitor {
   private monitorInterval: NodeJS.Timeout | null = null;
   private tpSlUpdateInterval: NodeJS.Timeout | null = null;
   private orphanedOrderCleanupInterval: NodeJS.Timeout | null = null;
   private isMonitoring = false;
-  private checkIntervalMs = 10000; // 10 seconds
+  private checkIntervalMs = 5000; // 5 seconds - CRITICAL: Must be fast to prevent DB/exchange drift
   private tpSlUpdateIntervalMs = 30000; // 30 seconds for TP/SL updates
   private orphanedOrderCleanupIntervalMs = 30000; // 30 seconds for orphaned order cleanup
   private asterClient: AsterClient | null = null;
+  private isSyncing = false; // Prevent concurrent syncs
 
   setAsterClient(client: AsterClient): void {
     this.asterClient = client;
@@ -22,7 +24,7 @@ export class PositionMonitor {
   /**
    * Start monitoring positions
    */
-  start(intervalMs: number = 10000): void {
+  start(intervalMs: number = 5000): void {
     if (this.isMonitoring) {
       console.log("Position monitor already running");
       return;
@@ -31,11 +33,15 @@ export class PositionMonitor {
     this.checkIntervalMs = intervalMs;
     this.isMonitoring = true;
 
-    console.log(`🔍 Starting position monitor (interval: ${intervalMs}ms)`);
+    console.log(`🔍 Starting position monitor (interval: ${intervalMs}ms) - CRITICAL SYNC`);
     console.log(`🔄 Starting TP/SL update monitor (interval: ${this.tpSlUpdateIntervalMs}ms)`);
     console.log(`🧹 Starting orphaned order cleanup (interval: ${this.orphanedOrderCleanupIntervalMs}ms)`);
 
-    // Run immediately
+    // Run startup reconciliation immediately
+    console.log(`🔧 Running startup reconciliation to ensure DB matches exchange...`);
+    this.reconcileWithExchange();
+
+    // Run monitoring tasks immediately
     this.checkPositions();
     this.updateTpSlOrders();
     this.cleanupOrphanedOrders();
@@ -134,6 +140,7 @@ export class PositionMonitor {
       }
     } catch (error: any) {
       console.error("Error in position monitor:", error);
+      errorLogger.logError("POSITION_MONITOR", "Error in position monitor", error.message);
     }
   }
 
@@ -352,6 +359,7 @@ export class PositionMonitor {
       );
     } catch (error: any) {
       console.error(`Error closing position ${position.id}:`, error);
+      errorLogger.logError("POSITION_MONITOR", "Error closing position", error.message, position.symbol, position.id);
     }
   }
 
@@ -408,6 +416,9 @@ export class PositionMonitor {
       }
 
       await this.closePositionWithReason(position, "MANUAL");
+
+      // CRITICAL: Force immediate sync after manual close
+      await this.forceSyncWithExchange();
 
       return {
         success: true,
@@ -486,12 +497,118 @@ export class PositionMonitor {
   }
 
   /**
+   * Force immediate sync with exchange (call after trades)
+   */
+  async forceSyncWithExchange(): Promise<void> {
+    console.log("🔄 Force syncing database with exchange...");
+    await this.syncWithExchange();
+  }
+
+  /**
+   * Reconcile database with exchange on startup
+   * Creates missing DB records for exchange positions
+   */
+  private async reconcileWithExchange(): Promise<void> {
+    if (!this.asterClient) {
+      return;
+    }
+
+    try {
+      console.log("🔧 RECONCILIATION: Checking for exchange positions missing from database...");
+
+      const exchangePositions = await this.asterClient.getPositions();
+      const dbPositions = await storage.getOpenPositions();
+
+      // Create a map of DB positions by symbol+side
+      const dbPositionMap = new Map<string, any>();
+      for (const dbPos of dbPositions) {
+        const key = `${dbPos.symbol}-${dbPos.side}`;
+        dbPositionMap.set(key, dbPos);
+      }
+
+      // Check each exchange position for missing DB record
+      let created = 0;
+      for (const exPos of exchangePositions) {
+        const size = parseFloat(exPos.positionAmt);
+        if (Math.abs(size) < 0.0001) continue;
+
+        const side = size > 0 ? "LONG" : "SHORT";
+        const key = `${exPos.symbol}-${side}`;
+
+        if (!dbPositionMap.has(key)) {
+          console.log(`⚠️  RECONCILIATION: Found exchange position without DB record!`);
+          console.log(`   Creating DB record for ${exPos.symbol} ${side}`);
+
+          // Get strategy config for this symbol
+          const configs = await storage.getAssetStrategyConfigs();
+          const config = configs.find(c => c.symbol === exPos.symbol);
+
+          const entryPrice = parseFloat(exPos.entryPrice);
+          const tpPercent = config ? parseFloat(config.takeProfitPercent) : 2;
+          const slPercent = config ? parseFloat(config.stopLossPercent) : 1;
+
+          // Calculate TP/SL prices
+          const tpPrice = side === "LONG"
+            ? entryPrice * (1 + tpPercent / 100)
+            : entryPrice * (1 - tpPercent / 100);
+          const slPrice = side === "LONG"
+            ? entryPrice * (1 - slPercent / 100)
+            : entryPrice * (1 + slPercent / 100);
+
+          // Create position record
+          await storage.createPosition({
+            symbol: exPos.symbol,
+            side,
+            entryPrice: exPos.entryPrice,
+            currentPrice: exPos.markPrice,
+            currentSize: Math.abs(size).toString(),
+            totalCostUsd: (Math.abs(size) * entryPrice / parseInt(exPos.leverage)).toString(),
+            leverage: parseInt(exPos.leverage),
+            marginType: "isolated",
+            takeProfitPrice: tpPrice.toString(),
+            stopLossPrice: slPrice.toString(),
+            unrealizedPnl: exPos.unRealizedProfit,
+            realizedPnl: "0",
+            status: "OPEN",
+            asterPositionId: null,
+            takeProfitOrderId: null,
+            stopLossOrderId: null,
+          });
+
+          created++;
+          console.log(`✅ Created DB record for ${exPos.symbol} ${side}`);
+        }
+      }
+
+      if (created > 0) {
+        console.log(`🔧 RECONCILIATION COMPLETE: Created ${created} missing position records`);
+      } else {
+        console.log(`✅ RECONCILIATION COMPLETE: All exchange positions have DB records`);
+      }
+
+      // Now run normal sync to handle closures
+      await this.syncWithExchange();
+
+    } catch (error: any) {
+      console.error("Error in reconciliation:", error.message);
+      errorLogger.logError("POSITION_MONITOR", "Error in reconciliation", error.message);
+    }
+  }
+
+  /**
    * Sync positions with exchange - detect manual closes
    */
   private async syncWithExchange(): Promise<void> {
     if (!this.asterClient) {
       return;
     }
+
+    // Prevent concurrent syncs
+    if (this.isSyncing) {
+      return;
+    }
+
+    this.isSyncing = true;
 
     try {
       // Get all positions from exchange
@@ -522,7 +639,22 @@ export class PositionMonitor {
 
         // Position no longer exists on exchange (closed manually or by TP/SL)
         if (!exchangePos || exchangePos.size < 0.0001) {
-          console.log(`🔄 Detected closed position on exchange: ${dbPos.symbol}`);
+          // Double-check by querying the exchange directly for this specific position
+          // This prevents false positives from temporary API issues
+          const verifyPositions = await this.asterClient.getPositions();
+          const verifyPos = verifyPositions.find(p => {
+            const size = parseFloat(p.positionAmt);
+            const side = size > 0 ? "LONG" : size < 0 ? "SHORT" : null;
+            return p.symbol === dbPos.symbol && side === dbPos.side && Math.abs(size) > 0.0001;
+          });
+
+          // If position actually exists on exchange, skip closing
+          if (verifyPos) {
+            console.log(`✅ Position ${dbPos.symbol} ${dbPos.side} still exists on exchange (false alarm)`);
+            continue;
+          }
+
+          console.log(`🔄 Detected closed position on exchange: ${dbPos.symbol} ${dbPos.side}`);
 
           // Get final P&L from position
           const currentPrice = await orderExecutor.getCurrentPrice(dbPos.symbol);
@@ -597,6 +729,9 @@ export class PositionMonitor {
       }
     } catch (error: any) {
       console.error("Error syncing with exchange:", error.message);
+      errorLogger.logError("POSITION_MONITOR", "Error syncing with exchange", error.message);
+    } finally {
+      this.isSyncing = false;
     }
   }
 
@@ -759,10 +894,12 @@ export class PositionMonitor {
           }
         } catch (error: any) {
           console.error(`❌ Failed to update TP/SL for ${position.symbol}:`, error.message);
+          errorLogger.logError("POSITION_MONITOR", "Failed to update TP/SL orders", error.message, position.symbol, position.id);
         }
       }
     } catch (error: any) {
       console.error("Error updating TP/SL orders:", error);
+      errorLogger.logError("POSITION_MONITOR", "Error updating TP/SL orders", error.message);
     }
   }
 

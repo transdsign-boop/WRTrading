@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Play, Square, AlertTriangle, RefreshCw } from "lucide-react";
+import { Play, Square, AlertTriangle, RefreshCw, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   AlertDialog,
@@ -14,6 +15,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { ErrorLogDialog } from "@/components/ErrorLogDialog";
 
 interface TradingStatus {
   isRunning: boolean;
@@ -29,6 +31,7 @@ interface TradingStatus {
 export function TradingControls() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [showErrorLog, setShowErrorLog] = useState(false);
 
   const { data: status, isLoading } = useQuery<TradingStatus>({
     queryKey: ["trading-status"],
@@ -152,6 +155,15 @@ export function TradingControls() {
         </Button>
       )}
 
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => setShowErrorLog(true)}
+      >
+        <FileText className="h-4 w-4 mr-2" />
+        Error Logs
+      </Button>
+
       <AlertDialog>
         <AlertDialogTrigger asChild>
           <Button
@@ -182,6 +194,8 @@ export function TradingControls() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ErrorLogDialog open={showErrorLog} onOpenChange={setShowErrorLog} />
     </div>
   );
 }

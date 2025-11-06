@@ -2,6 +2,7 @@ import type { TradingSignal, OrderRequest, OrderResult } from "./types";
 import type { AsterClient } from "../aster-client";
 import { storage } from "../storage";
 import type { InsertTrade } from "@shared/schema";
+import { errorLogger } from "../error-logger";
 
 export class OrderExecutor {
   private asterClient: AsterClient | null = null;
@@ -230,6 +231,7 @@ export class OrderExecutor {
           );
         } catch (error: any) {
           console.error("⚠️  Failed to place TP/SL orders:", error.message);
+          errorLogger.logWarning("ORDER_EXECUTOR", "Failed to place TP/SL orders", error.message, signal.symbol);
           // Continue anyway - position monitor will handle manual closure if needed
         }
       }
@@ -259,6 +261,7 @@ export class OrderExecutor {
       };
     } catch (error: any) {
       console.error("Error executing signal:", error);
+      errorLogger.logError("ORDER_EXECUTOR", "Error executing signal", error.message, signal?.symbol);
       return {
         success: false,
         error: error.message,
@@ -323,6 +326,7 @@ export class OrderExecutor {
       return orderResult;
     } catch (error: any) {
       console.error("Error closing position:", error);
+      errorLogger.logError("ORDER_EXECUTOR", "Error closing position", error.message, symbol, positionId);
       return {
         success: false,
         error: error.message,
@@ -381,8 +385,68 @@ export class OrderExecutor {
 
     const response = await this.asterClient.placeOrder(orderParams);
 
+    // If order is immediately filled, use that data
+    if (response.status === "FILLED") {
+      return {
+        success: true,
+        orderId: response.orderId.toString(),
+        executedPrice: parseFloat(response.avgPrice || response.price),
+        executedSize: parseFloat(response.executedQty || response.origQty),
+        timestamp: new Date(response.updateTime),
+      };
+    }
+
+    // For MARKET orders or NEW orders, poll for fill data
+    // MARKET orders should fill within seconds
+    if (request.orderType === "MARKET" || response.status === "NEW") {
+      console.log(`⏳ Order ${response.orderId} placed, waiting for fill...`);
+
+      const maxAttempts = 10;
+      const pollDelayMs = 500; // 500ms between checks
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, pollDelayMs));
+
+        try {
+          // Query the order status
+          const allOrders = await this.asterClient.getAllOrders({
+            symbol: request.symbol,
+            orderId: response.orderId,
+            limit: 1
+          });
+
+          if (allOrders.length > 0) {
+            const orderStatus = allOrders[0];
+
+            if (orderStatus.status === "FILLED") {
+              console.log(`✅ Order ${response.orderId} filled: ${orderStatus.executedQty} @ ${orderStatus.avgPrice}`);
+              return {
+                success: true,
+                orderId: response.orderId.toString(),
+                executedPrice: parseFloat(orderStatus.avgPrice),
+                executedSize: parseFloat(orderStatus.executedQty),
+                timestamp: new Date(orderStatus.updateTime),
+              };
+            } else if (orderStatus.status === "CANCELED" || orderStatus.status === "REJECTED" || orderStatus.status === "EXPIRED") {
+              const errorMsg = `Order ${orderStatus.status}: ${response.orderId}`;
+              errorLogger.logError("ORDER_EXECUTOR", `Order ${orderStatus.status}`, errorMsg, request.symbol);
+              throw new Error(errorMsg);
+            }
+          }
+        } catch (error: any) {
+          console.warn(`Attempt ${attempt} to check order status failed:`, error.message);
+        }
+      }
+
+      // If we couldn't get fill data after polling, throw error
+      const timeoutError = `Order ${response.orderId} did not fill within expected time`;
+      errorLogger.logError("ORDER_EXECUTOR", "Order fill timeout", timeoutError, request.symbol);
+      throw new Error(timeoutError);
+    }
+
+    // For other order types (shouldn't happen), return what we have
     return {
-      success: response.status === "FILLED" || response.status === "NEW",
+      success: response.status === "NEW",
       orderId: response.orderId.toString(),
       executedPrice: parseFloat(response.avgPrice || response.price),
       executedSize: parseFloat(response.executedQty || response.origQty),

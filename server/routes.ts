@@ -5,6 +5,7 @@ import { AsterClient } from "./aster-client";
 import { insertApiCredentialSchema } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngine } from "./trading/trading-engine";
+import { errorLogger } from "./error-logger";
 
 // Store active Aster client instance and WebSocket connections
 let asterClient: AsterClient | null = null;
@@ -770,86 +771,52 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // GET /api/trading/positions - Get all positions directly from exchange
+  // GET /api/trading/positions - Get positions from database
   app.get("/api/trading/positions", async (req, res) => {
     try {
       const { status } = req.query;
 
-      // For open positions, fetch directly from exchange
+      // For open positions, get from database and update with current exchange data
       if (status === "OPEN") {
-        const { AsterClient } = await import("./aster-client");
-        const credentials = await storage.getApiCredentials();
+        const dbPositions = await storage.getOpenPositions();
 
-        if (credentials.length === 0) {
-          return res.json([]);
+        // Try to fetch current prices from exchange to update positions
+        try {
+          const { AsterClient } = await import("./aster-client");
+          const credentials = await storage.getApiCredentials();
+
+          if (credentials.length > 0) {
+            const client = new AsterClient(credentials[0]);
+            const exchangePositions = await client.getPositions();
+
+            // Update each DB position with current price from exchange
+            const updatedPositions = dbPositions.map((dbPos) => {
+              const exchangePos = exchangePositions.find(
+                (ep) => ep.symbol === dbPos.symbol &&
+                ((parseFloat(ep.positionAmt) > 0 && dbPos.side === "LONG") ||
+                 (parseFloat(ep.positionAmt) < 0 && dbPos.side === "SHORT"))
+              );
+
+              if (exchangePos) {
+                return {
+                  ...dbPos,
+                  currentPrice: exchangePos.markPrice,
+                  unrealizedPnl: exchangePos.unRealizedProfit,
+                  liquidationPrice: exchangePos.liquidationPrice,
+                };
+              }
+
+              return dbPos;
+            });
+
+            return res.json(updatedPositions);
+          }
+        } catch (error) {
+          console.error("Failed to fetch exchange prices:", error);
+          // If exchange fetch fails, just return DB positions
         }
 
-        const client = new AsterClient(credentials[0]);
-        const exchangePositions = await client.getPositions();
-
-        // Filter out positions with zero size
-        const activePositions = exchangePositions.filter(p => parseFloat(p.positionAmt) !== 0);
-
-        // Get all strategy configs to calculate TP/SL
-        const allConfigs = await storage.getAssetStrategyConfigs();
-
-        // Map exchange positions to our format
-        const mappedPositions = activePositions.map((p) => {
-          const positionAmt = parseFloat(p.positionAmt);
-          const entryPrice = parseFloat(p.entryPrice);
-          const markPrice = parseFloat(p.markPrice);
-          const unrealizedPnl = parseFloat(p.unRealizedProfit);
-          const leverage = parseFloat(p.leverage);
-
-          // Determine side based on position amount
-          const side = positionAmt > 0 ? "LONG" : "SHORT";
-          const absSize = Math.abs(positionAmt);
-
-          // Find strategy config for this symbol
-          const strategyConfig = allConfigs.find(c => c.symbol === p.symbol);
-
-          // Calculate TP/SL based on strategy config
-          let takeProfitPrice: number;
-          let stopLossPrice: number;
-
-          if (strategyConfig) {
-            const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
-            const slPercent = parseFloat(strategyConfig.stopLossPercent);
-
-            if (side === "LONG") {
-              takeProfitPrice = entryPrice * (1 + tpPercent / 100);
-              stopLossPrice = entryPrice * (1 - slPercent / 100);
-            } else {
-              takeProfitPrice = entryPrice * (1 - tpPercent / 100);
-              stopLossPrice = entryPrice * (1 + slPercent / 100);
-            }
-          } else {
-            // Fallback if no strategy config found
-            takeProfitPrice = side === "LONG" ? entryPrice * 1.25 : entryPrice * 0.75;
-            stopLossPrice = side === "LONG" ? entryPrice * 0.80 : entryPrice * 1.20;
-          }
-
-          return {
-            id: `exchange-${p.symbol}`, // Temporary ID for display
-            symbol: p.symbol,
-            side,
-            entryPrice: entryPrice.toString(),
-            currentPrice: markPrice.toString(),
-            currentSize: absSize.toString(),
-            totalCostUsd: (absSize * entryPrice / leverage).toString(),
-            leverage: parseInt(p.leverage),
-            marginType: "isolated", // Default, exchange doesn't specify
-            takeProfitPrice: takeProfitPrice.toString(),
-            stopLossPrice: stopLossPrice.toString(),
-            unrealizedPnl: unrealizedPnl.toString(),
-            status: "OPEN",
-            liquidationPrice: p.liquidationPrice,
-            createdAt: new Date().toISOString(), // Exchange doesn't provide this
-            updatedAt: new Date().toISOString(),
-          };
-        });
-
-        res.json(mappedPositions);
+        res.json(dbPositions);
       } else {
         // For closed positions, get from database
         const positions = await storage.getClosedPositions();
@@ -1061,6 +1028,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(status);
     } catch (error: any) {
       console.error("Error fetching trading status:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/error-logs - Get error logs
+  app.get("/api/trading/error-logs", async (req, res) => {
+    try {
+      const { level, category, symbol, limit, since } = req.query;
+
+      const filter: any = {};
+      if (level) filter.level = level as string;
+      if (category) filter.category = category as string;
+      if (symbol) filter.symbol = symbol as string;
+      if (limit) filter.limit = parseInt(limit as string);
+      if (since) filter.since = new Date(since as string);
+
+      const logs = errorLogger.getLogs(filter);
+      const counts = errorLogger.getLogsCounts();
+
+      res.json({ logs, counts });
+    } catch (error: any) {
+      console.error("Error fetching error logs:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/error-logs/clear - Clear error logs
+  app.post("/api/trading/error-logs/clear", async (req, res) => {
+    try {
+      errorLogger.clearLogs();
+      res.json({ success: true, message: "Error logs cleared" });
+    } catch (error: any) {
+      console.error("Error clearing error logs:", error);
       res.status(500).json({ message: error.message });
     }
   });

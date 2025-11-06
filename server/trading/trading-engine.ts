@@ -6,10 +6,17 @@ import { orderExecutor } from "./order-executor";
 import { positionMonitor } from "./position-monitor";
 import { storage } from "../storage";
 import type { AsterClient } from "../aster-client";
+import { errorLogger } from "../error-logger";
 
 export class TradingEngine {
   private isRunning = false;
   private asterClient: AsterClient | null = null;
+
+  // CRITICAL: Prevent race conditions and duplicates
+  private processingLocks: Map<string, Promise<void>> = new Map();
+  private lastEntryTime: Map<string, number> = new Map();
+  private processedSignals: Set<string> = new Set();
+  private readonly MIN_ENTRY_SPACING_MS = 3000; // 3 seconds minimum between entries for same symbol
 
   /**
    * Initialize trading engine with Aster client
@@ -45,8 +52,10 @@ export class TradingEngine {
     try {
       await this.syncDatabaseWithExchange();
       console.log("✅ Initial sync completed");
+      errorLogger.logInfo("TRADING_ENGINE", "Initial database-exchange sync completed successfully");
     } catch (error: any) {
       console.error("⚠️  Initial sync failed:", error.message);
+      errorLogger.logError("SYNC", "Initial database-exchange sync failed", error.message);
       // Continue anyway - position monitor will keep trying
     }
 
@@ -70,6 +79,7 @@ export class TradingEngine {
   async syncDatabaseWithExchange(): Promise<void> {
     if (!this.asterClient) {
       console.error("❌ Cannot sync: Aster client not initialized");
+      errorLogger.logError("SYNC", "Cannot sync: Aster client not initialized");
       return;
     }
 
@@ -148,25 +158,71 @@ export class TradingEngine {
 
       if (orphanedCount > 0) {
         console.log(`   🔄 Synced ${syncedCount}/${orphanedCount} orphaned positions`);
+        errorLogger.logWarning("SYNC", `Synced ${syncedCount}/${orphanedCount} orphaned positions`);
       } else {
         console.log(`   ✅ All ${dbPositions.length} positions in sync with exchange`);
       }
     } catch (error: any) {
       console.error("Error syncing with exchange:", error.message);
+      errorLogger.logError("SYNC", "Error syncing database with exchange", error.message);
       throw error;
     }
   }
 
   /**
    * Process liquidation event - main entry point
+   * CRITICAL: Protected against race conditions and duplicates
    */
   async processLiquidation(liquidation: LiquidationEvent): Promise<void> {
     if (!this.isRunning) {
       return;
     }
 
+    const symbol = liquidation.pair;
+
+    // CRITICAL: Check if already processing this symbol - prevent race conditions
+    if (this.processingLocks.has(symbol)) {
+      console.log(`⏸️  Skipping ${symbol} - already processing another signal`);
+      errorLogger.logWarning("RACE_CONDITION", `Prevented race condition: ${symbol} already being processed`, undefined, symbol);
+      return;
+    }
+
+    // CRITICAL: Deduplicate signals using liquidation ID
+    const signalId = `${liquidation.id}-${liquidation.pair}-${liquidation.side}`;
+    if (this.processedSignals.has(signalId)) {
+      console.log(`⏸️  Skipping duplicate signal: ${signalId}`);
+      return;
+    }
+
+    // CRITICAL: Enforce minimum spacing between entries for same symbol
+    const lastEntry = this.lastEntryTime.get(symbol);
+    if (lastEntry) {
+      const timeSinceLastEntry = Date.now() - lastEntry;
+      if (timeSinceLastEntry < this.MIN_ENTRY_SPACING_MS) {
+        const waitTime = this.MIN_ENTRY_SPACING_MS - timeSinceLastEntry;
+        console.log(`⏸️  Spacing enforcement: ${symbol} too soon (${timeSinceLastEntry}ms ago), need ${waitTime}ms more`);
+        errorLogger.logInfo("SPACING", `Enforced entry spacing for ${symbol}: waiting ${waitTime}ms`, undefined, symbol);
+        return;
+      }
+    }
+
+    // Mark signal as processed
+    this.processedSignals.add(signalId);
+
+    // Clean up old processed signals (keep only last 1000)
+    if (this.processedSignals.size > 1000) {
+      const signalsArray = Array.from(this.processedSignals);
+      this.processedSignals = new Set(signalsArray.slice(-1000));
+    }
+
+    // Create processing lock for this symbol
+    let releaseLock: () => void;
+    const lockPromise = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    this.processingLocks.set(symbol, lockPromise);
+
     try {
-      const symbol = liquidation.pair;
 
       // 1. Get strategy config for this asset
       const strategyConfig = await storage.getAssetStrategyConfig(symbol);
@@ -184,6 +240,7 @@ export class TradingEngine {
       // 2. Get available balance from account
       if (!this.asterClient) {
         console.error("❌ Aster client not initialized");
+        errorLogger.logError("LIQUIDATION", "Cannot process liquidation: Aster client not initialized", undefined, symbol);
         return;
       }
 
@@ -239,6 +296,66 @@ export class TradingEngine {
         }
       }
 
+      // 3.5 CRITICAL: Verify against exchange to prevent phantom entries
+      // Database might be out of sync, always check exchange as source of truth
+      const { AsterClient } = await import("../aster-client");
+      const credentials = await storage.getApiCredentials();
+      if (credentials.length > 0) {
+        const client = new AsterClient(credentials[0]);
+        const exchangePositions = await client.getPositions();
+
+        // Check if position actually exists on exchange for this symbol+side
+        const exchangePos = exchangePositions.find(p => {
+          const size = parseFloat(p.positionAmt);
+          if (Math.abs(size) < 0.0001) return false;
+
+          const exchangeSide = size > 0 ? "LONG" : "SHORT";
+          return p.symbol === symbol && exchangeSide === signal.side;
+        });
+
+        if (exchangePos && !existingPosition) {
+          console.log(
+            `⚠️  CRITICAL: Position exists on exchange but not in DB! ${symbol} ${signal.side}`
+          );
+          console.log(
+            `   Exchange: size=${Math.abs(parseFloat(exchangePos.positionAmt))}, entry=$${exchangePos.entryPrice}`
+          );
+          console.log(
+            `   This would have been a phantom ENTRY causing wrong-side DCA!`
+          );
+          console.log(
+            `   Skipping signal to prevent bad trade. Position monitor will sync DB.`
+          );
+          errorLogger.logError(
+            "PHANTOM_ENTRY",
+            "Position exists on exchange but not in DB - prevented phantom entry",
+            `Exchange: size=${Math.abs(parseFloat(exchangePos.positionAmt))}, entry=$${exchangePos.entryPrice}`,
+            symbol
+          );
+          return;
+        }
+
+        if (!exchangePos && existingPosition) {
+          console.log(
+            `⚠️  Position exists in DB but not on exchange! ${symbol} ${signal.side}`
+          );
+          console.log(
+            `   Database is stale. Position monitor will clean this up.`
+          );
+          console.log(
+            `   Treating as new entry since exchange is source of truth.`
+          );
+          errorLogger.logWarning(
+            "STALE_DB",
+            "Position exists in DB but not on exchange - treating as new entry",
+            `DB position will be cleaned up by position monitor`,
+            symbol,
+            existingPosition.id
+          );
+          existingPosition = null;
+        }
+      }
+
       // 4. Run risk checks
       const riskCheck = await riskManager.checkSignal(signal);
 
@@ -258,10 +375,19 @@ export class TradingEngine {
         await this.executeNewPosition(signal);
       }
 
+      // 5.5. CRITICAL: Force immediate sync with exchange after trade
+      const { positionMonitor } = await import("./position-monitor");
+      await positionMonitor.forceSyncWithExchange();
+
       // 6. Record trade for cooldown
       riskManager.recordTrade(symbol);
     } catch (error: any) {
       console.error("Error processing liquidation:", error);
+      errorLogger.logError("LIQUIDATION", "Error processing liquidation", error.message);
+    } finally {
+      // CRITICAL: Always release the processing lock
+      releaseLock!();
+      this.processingLocks.delete(symbol);
     }
   }
 
@@ -277,6 +403,7 @@ export class TradingEngine {
 
       if (!orderResult.success) {
         console.error(`Failed to execute order: ${orderResult.error}`);
+        errorLogger.logError("ORDER_EXECUTION", "Failed to execute new position order", orderResult.error, signal.symbol);
         return;
       }
 
@@ -291,8 +418,13 @@ export class TradingEngine {
       console.log(
         `✅ Position opened: ${position.id} - ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`
       );
+      errorLogger.logInfo("POSITION", `Position opened: ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`, undefined, signal.symbol, position.id);
+
+      // CRITICAL: Update entry time for spacing enforcement (new positions only, not DCA)
+      this.lastEntryTime.set(signal.symbol, Date.now());
     } catch (error: any) {
       console.error("Error executing new position:", error);
+      errorLogger.logError("ORDER_EXECUTION", "Error executing new position", error.message, signal?.symbol);
     }
   }
 
@@ -366,6 +498,7 @@ export class TradingEngine {
 
       if (!orderResult.success) {
         console.error(`Failed to execute DCA: ${orderResult.error}`);
+        errorLogger.logError("DCA_EXECUTION", "Failed to execute DCA order", orderResult.error, signal.symbol, existingPosition.id);
         return;
       }
 
@@ -379,8 +512,10 @@ export class TradingEngine {
       console.log(
         `✅ DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`
       );
+      errorLogger.logInfo("DCA", `DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`, `Size: $${dcaSize.toFixed(2)}`, signal.symbol, existingPosition.id);
     } catch (error: any) {
       console.error("Error executing DCA:", error);
+      errorLogger.logError("DCA_EXECUTION", "Error executing DCA", error.message, signal?.symbol, existingPosition?.id);
     }
   }
 

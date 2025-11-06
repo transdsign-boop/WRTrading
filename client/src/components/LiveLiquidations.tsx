@@ -129,30 +129,30 @@ export function LiveLiquidations() {
                 opacity,
               }}
             >
-              <div className={`flex items-center gap-2 sm:gap-6 px-3 sm:px-6 py-3 bg-zinc-900/80 backdrop-blur-sm rounded-lg w-[90vw] max-w-[320px] sm:w-80 relative ${
-                liq.isActionable ? "border-animated" : "border border-zinc-800/40"
+              <div className={`flex items-center gap-2 sm:gap-6 px-3 sm:px-6 py-3 bg-zinc-900/80 dark:bg-zinc-900/80 light:bg-white/95 backdrop-blur-sm rounded-lg w-[90vw] max-w-[320px] sm:w-80 relative ${
+                liq.isActionable ? "border-animated" : "border border-zinc-800/40 dark:border-zinc-800/40 light:border-zinc-400"
               }`}>
                 {/* Asset */}
-                <div className="text-xs sm:text-lg font-light tracking-wide text-white w-10 sm:w-16 shrink-0">
+                <div className="text-xs sm:text-lg font-light tracking-wide text-white dark:text-white light:text-zinc-950 w-10 sm:w-16 shrink-0">
                   {liq.pair.replace("USDT", "")}
                 </div>
 
                 {/* Percentile - Prominent */}
                 <div className="flex flex-col items-center w-12 sm:w-20 shrink-0">
-                  <div className="text-lg sm:text-2xl font-extralight text-white">
+                  <div className="text-lg sm:text-2xl font-extralight text-white dark:text-white light:text-zinc-950">
                     {percentile}
                   </div>
-                  <div className="text-[8px] sm:text-[10px] text-zinc-600 tracking-wide uppercase">
+                  <div className="text-[8px] sm:text-[10px] text-zinc-600 dark:text-zinc-600 light:text-zinc-950 tracking-wide uppercase">
                     percentile
                   </div>
                 </div>
 
                 {/* Size */}
                 <div className="flex flex-col items-end flex-1 min-w-0">
-                  <div className="text-[11px] sm:text-sm font-light text-zinc-400 truncate w-full text-right">
+                  <div className="text-[11px] sm:text-sm font-light text-zinc-400 dark:text-zinc-400 light:text-zinc-950 truncate w-full text-right">
                     ${parseFloat(sizeUsd).toLocaleString()}
                   </div>
-                  <div className="text-[8px] sm:text-[10px] text-zinc-700 tracking-wide uppercase">
+                  <div className="text-[8px] sm:text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 tracking-wide uppercase">
                     size
                   </div>
                 </div>
@@ -387,7 +387,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
 
       {/* Modal */}
       <div
-        className="fixed bottom-0 left-0 right-0 z-[60] bg-zinc-900 border-t border-zinc-800 rounded-t-3xl overflow-hidden"
+        className="fixed bottom-0 left-0 right-0 z-[60] bg-zinc-900 dark:bg-zinc-900 light:bg-white border-t border-zinc-800 dark:border-zinc-800 light:border-zinc-400 rounded-t-3xl overflow-hidden"
         style={{
           height: `${modalHeight}px`,
           transition: dragStart !== null ? 'none' : 'height 0.3s ease-out',
@@ -400,16 +400,16 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
           onMouseDown={(e) => setDragStart(e.clientY)}
           onTouchStart={(e) => setDragStart(e.touches[0].clientY)}
         >
-          <div className="w-12 h-1 bg-zinc-700 rounded-full" />
+          <div className="w-12 h-1 bg-zinc-700 dark:bg-zinc-700 light:bg-zinc-400 rounded-full" />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-6 pb-4 border-b border-zinc-800">
+        <div className="flex items-center justify-between px-6 pb-4 border-b border-zinc-800 dark:border-zinc-800 light:border-zinc-400">
           <div className="flex items-center gap-6">
             <button
               onClick={() => setActiveTab("liquidations")}
               className={`text-lg font-light tracking-wide transition-colors ${
-                activeTab === "liquidations" ? "text-white" : "text-zinc-600 hover:text-zinc-400"
+                activeTab === "liquidations" ? "text-white dark:text-white light:text-zinc-950" : "text-zinc-600 dark:text-zinc-600 light:text-zinc-600 hover:text-zinc-400 dark:hover:text-zinc-400 light:hover:text-zinc-900"
               }`}
             >
               Liquidations ({historical.length})
@@ -417,7 +417,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
             <button
               onClick={() => setActiveTab("trades")}
               className={`text-lg font-light tracking-wide transition-colors ${
-                activeTab === "trades" ? "text-white" : "text-zinc-600 hover:text-zinc-400"
+                activeTab === "trades" ? "text-white dark:text-white light:text-zinc-950" : "text-zinc-600 dark:text-zinc-600 light:text-zinc-600 hover:text-zinc-400 dark:hover:text-zinc-400 light:hover:text-zinc-900"
               }`}
             >
               Trades ({trades.length})
@@ -425,7 +425,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
           </div>
           <button
             onClick={onClose}
-            className="text-zinc-500 hover:text-white transition-colors"
+            className="text-zinc-500 dark:text-zinc-500 light:text-zinc-600 hover:text-white dark:hover:text-white light:hover:text-zinc-950 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -436,7 +436,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
           {activeTab === "liquidations" && (
             <>
               {isLoading && (
-                <div className="text-center py-12 text-zinc-600">
+                <div className="text-center py-12 text-zinc-600 dark:text-zinc-600 light:text-zinc-900">
                   Loading...
                 </div>
               )}
@@ -453,10 +453,10 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                 return (
                   <div
                     key={liq.id}
-                    className="flex items-center justify-between py-3 border-b border-zinc-800/50 last:border-0"
+                    className="flex items-center justify-between py-3 border-b border-zinc-800/50 dark:border-zinc-800/50 light:border-zinc-300 last:border-0"
                   >
                     <div className="flex items-center gap-4">
-                      <div className="text-sm font-light w-16">
+                      <div className="text-sm font-light w-16 dark:text-white light:text-zinc-950">
                         {liq.pair.replace("USDT", "")}
                       </div>
                       <div
@@ -470,10 +470,10 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-6 text-xs text-zinc-500">
+                    <div className="flex items-center gap-6 text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950">
                       <div className="flex flex-col items-center">
-                        <span className="text-sm text-white">{percentile}</span>
-                        <span className="text-[10px] text-zinc-700 uppercase">percentile</span>
+                        <span className="text-sm text-white dark:text-white light:text-zinc-950">{percentile}</span>
+                        <span className="text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 uppercase">percentile</span>
                       </div>
                       <span className="w-24 text-right">${sizeUsd.toFixed(2)}</span>
                       <span className="w-20 text-right">{new Date(liq.timestamp).toLocaleTimeString()}</span>
@@ -483,7 +483,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
               })}
 
               {!isLoading && !error && historical.length === 0 && (
-                <div className="text-center py-12 text-zinc-600">
+                <div className="text-center py-12 text-zinc-600 dark:text-zinc-600 light:text-zinc-900">
                   No liquidations recorded
                 </div>
               )}
@@ -493,7 +493,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
           {activeTab === "trades" && (
             <>
               {isLoadingTrades && (
-                <div className="text-center py-12 text-zinc-600">
+                <div className="text-center py-12 text-zinc-600 dark:text-zinc-600 light:text-zinc-900">
                   Loading...
                 </div>
               )}
@@ -509,10 +509,10 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                 return (
                   <div
                     key={trade.id}
-                    className="flex items-center justify-between py-3 border-b border-zinc-800/50 last:border-0"
+                    className="flex items-center justify-between py-3 border-b border-zinc-800/50 dark:border-zinc-800/50 light:border-zinc-300 last:border-0"
                   >
                     <div className="flex items-center gap-4">
-                      <div className="text-sm font-light w-16">
+                      <div className="text-sm font-light w-16 dark:text-white light:text-zinc-950">
                         {trade.symbol.replace("USDT", "")}
                       </div>
                       <div
@@ -539,7 +539,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-6 text-xs text-zinc-500">
+                    <div className="flex items-center gap-6 text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950">
                       <span className="w-24 text-right">${parseFloat(trade.price).toFixed(2)}</span>
                       <span className="w-24 text-right">${parseFloat(trade.costUsd).toFixed(2)}</span>
                       <span className="w-20 text-right">{new Date(trade.executedAt).toLocaleTimeString()}</span>
@@ -549,7 +549,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
               })}
 
               {!isLoadingTrades && !tradesError && trades.length === 0 && (
-                <div className="text-center py-12 text-zinc-600">
+                <div className="text-center py-12 text-zinc-600 dark:text-zinc-600 light:text-zinc-900">
                   No trades recorded
                 </div>
               )}

@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAccount } from "@/hooks/use-account";
-import { ArrowUpRight, ArrowDownRight, Circle } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, Circle, X } from "lucide-react";
+import { useState } from "react";
 
 interface Position {
   id: string;
@@ -28,11 +29,14 @@ interface Trade {
 
 interface StrategyConfig {
   symbol: string;
-  maxDcaOrders: number;
+  takeProfitPercent: string;
+  stopLossPercent: string;
 }
 
 export default function Home() {
   const { data: account } = useAccount();
+  const queryClient = useQueryClient();
+  const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
 
   const { data: positions = [] } = useQuery<Position[]>({
     queryKey: ["trading-positions"],
@@ -64,8 +68,42 @@ export default function Home() {
     refetchInterval: 10000,
   });
 
+  const closePositionMutation = useMutation({
+    mutationFn: async (positionId: string) => {
+      const res = await fetch(`/api/trading/positions/${positionId}/close`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.message || "Failed to close position");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["trading-positions"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-trades-open"] });
+      setClosingPositionId(null);
+    },
+    onError: (error: Error) => {
+      console.error("Failed to close position:", error);
+      alert(`Failed to close position: ${error.message}`);
+      setClosingPositionId(null);
+    },
+  });
+
+  const handleClosePosition = (positionId: string, symbol: string, side: string) => {
+    if (confirm(`Close ${symbol} ${side} position?`)) {
+      setClosingPositionId(positionId);
+      closePositionMutation.mutate(positionId);
+    }
+  };
+
   const totalPnl = positions.reduce((sum, pos) => sum + parseFloat(pos.unrealizedPnl), 0);
   const isPnlPositive = totalPnl >= 0;
+
+  // Calculate percentage of account
+  const accountBalance = parseFloat(account?.totalBalance || "0");
+  const totalPnlAccountPercent = accountBalance > 0 ? (totalPnl / accountBalance) * 100 : 0;
 
   // Calculate long vs short exposure
   const longExposure = positions
@@ -86,13 +124,8 @@ export default function Home() {
     const positionTrades = allTrades.filter(
       (t) =>
         t.positionId === positionId &&
-        (t.tradeType === "ENTRY" || t.tradeType === "DCA") &&
-        parseFloat(t.size) > 0 &&
-        parseFloat(t.price) > 0
+        (t.tradeType === "ENTRY" || t.tradeType === "DCA")
     );
-
-    const config = strategyConfigs.find(c => c.symbol === symbol);
-    const maxDcas = config?.maxDcaOrders ?? 3;
 
     // Count DCA orders (exclude initial ENTRY)
     // If no trades found, assume just initial entry (dcaCount = 0)
@@ -107,7 +140,7 @@ export default function Home() {
       );
     }
 
-    return { dcaCount, maxDcas };
+    return { dcaCount };
   };
 
   // Group positions by symbol and identify hedged pairs
@@ -142,11 +175,14 @@ export default function Home() {
           </div>
         </div>
         <div className="space-y-1">
-          <div className="text-xs text-zinc-500 tracking-wide uppercase">
+          <div className={`text-lg ${isPnlPositive ? "text-lime-400/60" : "text-red-500/60"}`}>
+            {totalPnlAccountPercent >= 0 ? "+" : ""}{totalPnlAccountPercent.toFixed(2)}% of account
+          </div>
+          <div className="text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950 tracking-wide uppercase">
             {positions.length} Active {positions.length === 1 ? "Position" : "Positions"}
           </div>
           {account?.totalBalance && (
-            <div className="text-sm text-zinc-600">
+            <div className="text-sm text-zinc-600 dark:text-zinc-600 light:text-zinc-950">
               ${parseFloat(account.totalBalance).toFixed(2)} Balance
             </div>
           )}
@@ -157,7 +193,7 @@ export default function Home() {
       {positions.length > 0 && (
         <div className="max-w-2xl mx-auto space-y-3">
           {/* Visual Meter */}
-          <div className="relative h-2 bg-zinc-950 rounded-full overflow-hidden flex">
+          <div className="relative h-2 bg-zinc-950 dark:bg-zinc-950 light:bg-zinc-100 rounded-full overflow-hidden flex">
             {/* Long side */}
             <div
               className="bg-lime-400 transition-all duration-1000 relative overflow-hidden"
@@ -176,7 +212,7 @@ export default function Home() {
           </div>
 
           {/* Minimal Details */}
-          <div className="flex items-center justify-between text-[10px] text-zinc-700">
+          <div className="flex items-center justify-between text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-600">
             <div className="flex items-center gap-1.5">
               <ArrowUpRight className="w-3 h-3 text-lime-400/60" />
               <span>{longPercent.toFixed(0)}%</span>
@@ -192,7 +228,7 @@ export default function Home() {
 
       {/* Positions List */}
       {positions.length === 0 ? (
-        <div className="text-center py-20 text-zinc-600 text-sm">
+        <div className="text-center py-20 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 text-sm">
           No active positions
         </div>
       ) : (
@@ -212,7 +248,7 @@ export default function Home() {
               return (
                 <div
                   key={`${group.symbol}-hedged`}
-                  className="space-y-4 pb-6 border-b border-zinc-800/40 last:border-0"
+                  className="space-y-4 pb-6 border-b border-zinc-800/40 dark:border-zinc-800/40 light:border-zinc-400 last:border-0"
                 >
                   {/* Header - Symbol and Combined PnL */}
                   <div className="flex items-center justify-between">
@@ -239,32 +275,42 @@ export default function Home() {
                         <div className="flex items-center gap-2">
                           <ArrowUpRight className="w-4 h-4 text-lime-400" />
                           <span className="text-sm text-lime-400">LONG</span>
-                          <span className="text-xs text-zinc-600">{group.long.leverage}x</span>
+                          <span className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">{group.long.leverage}x</span>
                         </div>
-                        <div className={`text-lg font-light ${longPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
-                          {longPnl >= 0 ? "+" : ""}${longPnl.toFixed(2)}
+                        <div className="flex items-center gap-2">
+                          <div className={`text-lg font-light ${longPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
+                            {longPnl >= 0 ? "+" : ""}${longPnl.toFixed(2)}
+                          </div>
+                          <button
+                            onClick={() => handleClosePosition(group.long.id, group.long.symbol, "LONG")}
+                            disabled={closingPositionId === group.long.id}
+                            className="p-1 rounded hover:bg-red-500/10 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 hover:text-red-500 transition-colors disabled:opacity-50"
+                            title="Close long"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
                         </div>
                       </div>
-                      <div className="text-xs text-zinc-500">
-                        Entry: ${parseFloat(group.long.entryPrice).toFixed(2)} ·
-                        Current: ${parseFloat(group.long.currentPrice).toFixed(2)}
+                      <div className="text-xs text-zinc-400 dark:text-zinc-400 light:text-zinc-950">
+                        {parseFloat(group.long.currentSize).toFixed(4)} {group.long.symbol.replace("USDT", "")}
+                        <span className="text-zinc-600 dark:text-zinc-600 light:text-zinc-950 ml-1.5">
+                          (${(parseFloat(group.long.currentSize) * parseFloat(group.long.currentPrice)).toFixed(2)})
+                        </span>
                       </div>
                       {/* DCA Indicators for Long */}
-                      <div className="flex items-center gap-1 pt-2">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] text-zinc-600 dark:text-zinc-600 light:text-zinc-950">
+                          DCA {longDca.dcaCount}
+                        </span>
+                        {/* Initial entry dot */}
                         <Circle className="w-2 h-2 fill-lime-400 text-lime-400" />
-                        {Array.from({ length: longDca.maxDcas }).map((_, i) => (
+                        {/* DCA dots - only show actual DCAs */}
+                        {Array.from({ length: longDca.dcaCount }).map((_, i) => (
                           <Circle
                             key={i}
-                            className={`w-2 h-2 transition-all ${
-                              i < longDca.dcaCount
-                                ? "fill-lime-400 text-lime-400"
-                                : "fill-none text-zinc-800"
-                            }`}
+                            className="w-2 h-2 fill-lime-400 text-lime-400"
                           />
                         ))}
-                        <span className="text-[10px] text-zinc-600 ml-1">
-                          {longDca.dcaCount}/{longDca.maxDcas}
-                        </span>
                       </div>
                     </div>
 
@@ -274,32 +320,42 @@ export default function Home() {
                         <div className="flex items-center gap-2">
                           <ArrowDownRight className="w-4 h-4 text-red-500" />
                           <span className="text-sm text-red-500">SHORT</span>
-                          <span className="text-xs text-zinc-600">{group.short.leverage}x</span>
+                          <span className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">{group.short.leverage}x</span>
                         </div>
-                        <div className={`text-lg font-light ${shortPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
-                          {shortPnl >= 0 ? "+" : ""}${shortPnl.toFixed(2)}
+                        <div className="flex items-center gap-2">
+                          <div className={`text-lg font-light ${shortPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
+                            {shortPnl >= 0 ? "+" : ""}${shortPnl.toFixed(2)}
+                          </div>
+                          <button
+                            onClick={() => handleClosePosition(group.short.id, group.short.symbol, "SHORT")}
+                            disabled={closingPositionId === group.short.id}
+                            className="p-1 rounded hover:bg-red-500/10 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 hover:text-red-500 transition-colors disabled:opacity-50"
+                            title="Close short"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
                         </div>
                       </div>
-                      <div className="text-xs text-zinc-500">
-                        Entry: ${parseFloat(group.short.entryPrice).toFixed(2)} ·
-                        Current: ${parseFloat(group.short.currentPrice).toFixed(2)}
+                      <div className="text-xs text-zinc-400 dark:text-zinc-400 light:text-zinc-950">
+                        {parseFloat(group.short.currentSize).toFixed(4)} {group.short.symbol.replace("USDT", "")}
+                        <span className="text-zinc-600 dark:text-zinc-600 light:text-zinc-950 ml-1.5">
+                          (${(parseFloat(group.short.currentSize) * parseFloat(group.short.currentPrice)).toFixed(2)})
+                        </span>
                       </div>
                       {/* DCA Indicators for Short */}
-                      <div className="flex items-center gap-1 pt-2">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] text-zinc-600 dark:text-zinc-600 light:text-zinc-950">
+                          DCA {shortDca.dcaCount}
+                        </span>
+                        {/* Initial entry dot */}
                         <Circle className="w-2 h-2 fill-red-500 text-red-500" />
-                        {Array.from({ length: shortDca.maxDcas }).map((_, i) => (
+                        {/* DCA dots - only show actual DCAs */}
+                        {Array.from({ length: shortDca.dcaCount }).map((_, i) => (
                           <Circle
                             key={i}
-                            className={`w-2 h-2 transition-all ${
-                              i < shortDca.dcaCount
-                                ? "fill-red-500 text-red-500"
-                                : "fill-none text-zinc-800"
-                            }`}
+                            className="w-2 h-2 fill-red-500 text-red-500"
                           />
                         ))}
-                        <span className="text-[10px] text-zinc-600 ml-1">
-                          {shortDca.dcaCount}/{shortDca.maxDcas}
-                        </span>
                       </div>
                     </div>
                   </div>
@@ -314,12 +370,30 @@ export default function Home() {
               const pnlPercent = (pnl / (parseFloat(position.currentSize) * entryPrice)) * 100 * position.leverage;
               const isProfit = pnl >= 0;
               const priceChange = ((currentPrice - entryPrice) / entryPrice) * 100;
-              const { dcaCount, maxDcas } = getDcaInfo(position.id, position.symbol);
+              const { dcaCount } = getDcaInfo(position.id, position.symbol);
+
+              // Get strategy config for progress calculation
+              const config = strategyConfigs.find(c => c.symbol === position.symbol);
+              const tpPercent = parseFloat(config?.takeProfitPercent || "2");
+              const slPercent = parseFloat(config?.stopLossPercent || "1");
+
+              // Calculate SL and TP prices
+              let slPrice, tpPrice, progress;
+              if (position.side === "LONG") {
+                slPrice = entryPrice * (1 - slPercent / 100);
+                tpPrice = entryPrice * (1 + tpPercent / 100);
+                progress = ((currentPrice - slPrice) / (tpPrice - slPrice)) * 100;
+              } else {
+                slPrice = entryPrice * (1 + slPercent / 100);
+                tpPrice = entryPrice * (1 - tpPercent / 100);
+                progress = ((slPrice - currentPrice) / (slPrice - tpPrice)) * 100;
+              }
+              progress = Math.max(0, Math.min(100, progress)); // Clamp between 0-100
 
               return (
                 <div
                   key={position.id}
-                  className="space-y-4 pb-6 border-b border-zinc-800/40 last:border-0"
+                  className="space-y-4 pb-6 border-b border-zinc-800/40 dark:border-zinc-800/40 light:border-zinc-400 last:border-0"
                 >
                   {/* Top Row - Symbol, Side, PnL */}
                   <div className="flex items-center justify-between">
@@ -334,9 +408,17 @@ export default function Home() {
                       }`}>
                         {position.side}
                       </div>
-                      <div className="text-xs text-zinc-600">
+                      <div className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">
                         {position.leverage}x leverage
                       </div>
+                      <button
+                        onClick={() => handleClosePosition(position.id, position.symbol, position.side)}
+                        disabled={closingPositionId === position.id}
+                        className="ml-2 p-1.5 rounded-md hover:bg-red-500/10 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 hover:text-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        title="Close position"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </div>
 
                     <div className="text-right">
@@ -349,53 +431,73 @@ export default function Home() {
                     </div>
                   </div>
 
-                {/* Progress Bar */}
-                <div className="space-y-1.5">
-                  <div className="h-2.5 bg-zinc-900/50 rounded-full overflow-hidden relative">
-                    <div
-                      className={`h-full transition-all duration-1000 ${
-                        isProfit ? "bg-lime-400" : "bg-red-500"
-                      }`}
-                      style={{ width: `${Math.min(Math.abs(pnlPercent), 100)}%` }}
-                    />
+                  {/* Progress Bar - SL to TP */}
+                  <div className="space-y-1.5">
+                    <div className="h-1.5 bg-zinc-900/50 dark:bg-zinc-900/50 light:bg-zinc-300 rounded-full overflow-hidden relative">
+                      {/* Progress fill */}
+                      <div
+                        className={`h-full transition-all duration-1000 ${
+                          progress > 50 ? "bg-lime-400/40" : "bg-red-500/40"
+                        }`}
+                        style={{ width: `${progress}%` }}
+                      />
+                      {/* Current position marker */}
+                      <div
+                        className={`absolute top-0 h-full w-0.5 transition-all duration-1000 ${
+                          progress > 50 ? "bg-lime-400" : "bg-red-500"
+                        }`}
+                        style={{ left: `${progress}%` }}
+                      />
+                      {/* Entry marker (middle) */}
+                      <div
+                        className="absolute top-0 h-full w-0.5 bg-zinc-600"
+                        style={{
+                          left: `${position.side === "LONG"
+                            ? (slPercent / (slPercent + tpPercent)) * 100
+                            : (tpPercent / (slPercent + tpPercent)) * 100}%`
+                        }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-[10px] text-zinc-700">
+                      <span className="text-red-500/60">SL</span>
+                      <span className={progress > 50 ? "text-lime-400/60" : "text-red-500/60"}>
+                        {priceChange >= 0 ? "+" : ""}{priceChange.toFixed(2)}%
+                      </span>
+                      <span className="text-lime-400/60">TP</span>
+                    </div>
                   </div>
-                  <div className="flex justify-between text-xs text-zinc-600">
-                    <span>Price Movement</span>
-                    <span className={isProfit ? "text-lime-400" : "text-red-500"}>
-                      {priceChange >= 0 ? "+" : ""}{priceChange.toFixed(2)}%
+
+                {/* Position Size and DCA Indicators */}
+                <div className="space-y-2">
+                  <div className="text-sm text-zinc-400 dark:text-zinc-400 light:text-zinc-950">
+                    {parseFloat(position.currentSize).toFixed(4)} {position.symbol.replace("USDT", "")}
+                    <span className="text-zinc-600 dark:text-zinc-600 light:text-zinc-950 ml-2">
+                      (${(parseFloat(position.currentSize) * currentPrice).toFixed(2)})
                     </span>
                   </div>
-                </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">DCA {dcaCount}</span>
 
-                {/* DCA Indicators */}
-                <div className="space-y-2">
-                  <div className="text-xs text-zinc-500 uppercase tracking-wide">
-                    Entry Layers
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {/* Initial Entry */}
-                    <div className="flex items-center gap-1">
-                      <Circle className="w-2.5 h-2.5 fill-lime-400 text-lime-400" />
-                      <span className="text-xs text-zinc-600">Initial</span>
-                    </div>
+                    {/* Initial entry dot */}
+                    <Circle
+                      className={`w-2 h-2 ${
+                        position.side === "LONG"
+                          ? "fill-lime-400 text-lime-400"
+                          : "fill-red-500 text-red-500"
+                      }`}
+                    />
 
-                    {/* DCA Dots */}
-                    {Array.from({ length: maxDcas }).map((_, i) => (
-                      <div key={i} className="flex items-center gap-1">
-                        <Circle
-                          className={`w-2.5 h-2.5 transition-all ${
-                            i < dcaCount
-                              ? "fill-lime-400 text-lime-400"
-                              : "fill-none text-zinc-800"
-                          }`}
-                        />
-                        {i === 0 && <span className="text-xs text-zinc-700">DCA</span>}
-                      </div>
+                    {/* DCA dots - only show actual DCAs */}
+                    {Array.from({ length: dcaCount }).map((_, i) => (
+                      <Circle
+                        key={i}
+                        className={`w-2 h-2 ${
+                          position.side === "LONG"
+                            ? "fill-lime-400 text-lime-400"
+                            : "fill-red-500 text-red-500"
+                        }`}
+                      />
                     ))}
-
-                    <div className="ml-2 text-xs text-zinc-600">
-                      {dcaCount}/{maxDcas} layers used · {maxDcas - dcaCount} remaining
-                    </div>
                   </div>
                 </div>
               </div>

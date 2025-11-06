@@ -57,11 +57,11 @@ export default function Stats() {
     : 0;
 
   return (
-    <div className="space-y-24">
+    <div className="space-y-12 md:space-y-24">
       {/* Large PnL Display */}
-      <section className="space-y-8">
-        <div className="text-center space-y-6">
-          <div className={`text-7xl font-extralight tracking-tight ${totalPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
+      <section className="space-y-6 md:space-y-8">
+        <div className="text-center space-y-4 md:space-y-6">
+          <div className={`text-4xl md:text-7xl font-extralight tracking-tight ${totalPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
             {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
           </div>
           <div className="text-zinc-500 text-sm tracking-wide">
@@ -77,16 +77,21 @@ export default function Stats() {
               {profitPercentage >= 0 ? "+" : ""}{profitPercentage.toFixed(2)}%
             </span>
           </div>
-          <div className="h-1 bg-zinc-900 rounded-full overflow-hidden">
+          <div className="h-1 bg-zinc-900 rounded-full overflow-hidden relative">
             <div
-              className={`h-full transition-all duration-1000 ${profitPercentage >= 0 ? "bg-lime-400" : "bg-red-500"}`}
+              className={`h-full transition-all duration-1000 stats-progress-fill ${profitPercentage >= 0 ? "bg-lime-400" : "bg-red-500"}`}
               style={{ width: `${Math.min(Math.abs(profitPercentage), 100)}%` }}
+            />
+            {/* Progress marker */}
+            <div
+              className={`absolute top-0 h-full w-0.5 transition-all duration-1000 stats-progress-marker ${profitPercentage >= 0 ? "bg-lime-400" : "bg-red-500"}`}
+              style={{ left: `${Math.min(Math.abs(profitPercentage), 100)}%` }}
             />
           </div>
 
           {/* Capital Details */}
           {account && tradingConfig && (
-            <div className="grid grid-cols-3 gap-4 pt-4 text-center">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 text-center">
               <div>
                 <div className="text-xs text-zinc-500 mb-1">Starting Capital</div>
                 <div className="text-sm font-light text-zinc-300">
@@ -111,9 +116,9 @@ export default function Stats() {
       </section>
 
       {/* Win Rate Circle */}
-      <section className="flex flex-col items-center space-y-8">
-        <div className="relative w-48 h-48">
-          <svg className="w-full h-full transform -rotate-90">
+      <section className="flex flex-col items-center space-y-6 md:space-y-8">
+        <div className="relative w-36 h-36 md:w-48 md:h-48">
+          <svg className="w-full h-full transform -rotate-90" viewBox="0 0 192 192">
             <circle
               cx="96"
               cy="96"
@@ -131,12 +136,12 @@ export default function Stats() {
               strokeWidth="8"
               strokeDasharray={`${2 * Math.PI * 88}`}
               strokeDashoffset={`${2 * Math.PI * 88 * (1 - winRate / 100)}`}
-              className="transition-all duration-1000"
+              className="transition-all duration-1000 winrate-gauge"
               strokeLinecap="round"
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <div className="text-5xl font-extralight tracking-tight">{winRate.toFixed(0)}%</div>
+            <div className="text-3xl md:text-5xl font-extralight tracking-tight">{winRate.toFixed(0)}%</div>
             <div className="text-xs text-zinc-500 tracking-wide">Win Rate</div>
           </div>
         </div>
@@ -146,29 +151,34 @@ export default function Stats() {
       </section>
 
       {/* Win/Loss Visual Comparison */}
-      <section className="space-y-8">
+      <section className="space-y-6 md:space-y-8">
         <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
           Performance Breakdown
         </h2>
 
-        <div className="grid grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
           {/* Wins */}
           <div className="space-y-4">
             <div className="flex items-center gap-3">
               <TrendingUp className="w-5 h-5 text-lime-400" />
               <div className="text-xs text-zinc-500 tracking-wide">Wins</div>
             </div>
-            <div className="text-4xl font-extralight text-lime-400">{totalWins}</div>
+            <div className="text-3xl md:text-4xl font-extralight text-lime-400">{totalWins}</div>
             {performance?.avgWin !== undefined && (
               <div className="text-xs text-zinc-600">
                 ${performance.avgWin.toFixed(2)} avg
               </div>
             )}
             {/* Visual bar */}
-            <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
+            <div className="h-2 bg-zinc-900 rounded-full overflow-hidden relative">
               <div
-                className="h-full bg-lime-400 transition-all duration-1000"
+                className="h-full stats-progress-fill bg-lime-400 transition-all duration-1000"
                 style={{ width: `${totalTrades > 0 ? (totalWins / totalTrades) * 100 : 0}%` }}
+              />
+              {/* Progress marker */}
+              <div
+                className="absolute top-0 h-full w-0.5 stats-progress-marker bg-lime-400 transition-all duration-1000"
+                style={{ left: `${totalTrades > 0 ? (totalWins / totalTrades) * 100 : 0}%` }}
               />
             </div>
           </div>
@@ -179,17 +189,22 @@ export default function Stats() {
               <TrendingDown className="w-5 h-5 text-red-500" />
               <div className="text-xs text-zinc-500 tracking-wide">Losses</div>
             </div>
-            <div className="text-4xl font-extralight text-red-500">{totalLosses}</div>
+            <div className="text-3xl md:text-4xl font-extralight text-red-500">{totalLosses}</div>
             {performance?.avgLoss !== undefined && (
               <div className="text-xs text-zinc-600">
                 ${Math.abs(performance.avgLoss).toFixed(2)} avg
               </div>
             )}
             {/* Visual bar */}
-            <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
+            <div className="h-2 bg-zinc-900 rounded-full overflow-hidden relative">
               <div
-                className="h-full bg-red-500 transition-all duration-1000"
+                className="h-full stats-progress-fill bg-red-500 transition-all duration-1000"
                 style={{ width: `${totalTrades > 0 ? (totalLosses / totalTrades) * 100 : 0}%` }}
+              />
+              {/* Progress marker */}
+              <div
+                className="absolute top-0 h-full w-0.5 stats-progress-marker bg-red-500 transition-all duration-1000"
+                style={{ left: `${totalTrades > 0 ? (totalLosses / totalTrades) * 100 : 0}%` }}
               />
             </div>
           </div>
@@ -203,7 +218,7 @@ export default function Stats() {
         </h2>
 
         <div className="flex flex-col items-center space-y-4">
-          <div className="text-6xl font-extralight tracking-tight">
+          <div className="text-4xl md:text-6xl font-extralight tracking-tight">
             {profitFactor.toFixed(2)}
           </div>
           <div className="w-full max-w-md">
@@ -216,10 +231,17 @@ export default function Stats() {
               {/* Breakeven marker */}
               <div className="absolute left-1/3 top-0 bottom-0 w-px bg-zinc-700" />
               <div
-                className={`h-full transition-all duration-1000 ${
+                className={`h-full stats-progress-fill transition-all duration-1000 ${
                   profitFactor >= 1 ? "bg-lime-400" : "bg-red-500"
                 }`}
                 style={{ width: `${Math.min((profitFactor / 3) * 100, 100)}%` }}
+              />
+              {/* Progress marker */}
+              <div
+                className={`absolute top-0 h-full w-0.5 stats-progress-marker transition-all duration-1000 ${
+                  profitFactor >= 1 ? "bg-lime-400" : "bg-red-500"
+                }`}
+                style={{ left: `${Math.min((profitFactor / 3) * 100, 100)}%` }}
               />
             </div>
           </div>
@@ -232,14 +254,14 @@ export default function Stats() {
           Capital Status
         </h2>
 
-        <div className="grid grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
           <div className="text-center space-y-2">
             <div className="text-xs text-zinc-500 tracking-wide">Deployed</div>
-            <div className="text-3xl font-extralight">${stats?.totalCapitalDeployed.toFixed(0) ?? "0"}</div>
+            <div className="text-2xl md:text-3xl font-extralight">${stats?.totalCapitalDeployed.toFixed(0) ?? "0"}</div>
           </div>
           <div className="text-center space-y-2">
             <div className="text-xs text-zinc-500 tracking-wide">Available</div>
-            <div className="text-3xl font-extralight">
+            <div className="text-2xl md:text-3xl font-extralight">
               ${account ? parseFloat(account.availableBalance).toFixed(0) : "0"}
             </div>
           </div>

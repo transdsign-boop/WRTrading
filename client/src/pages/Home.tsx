@@ -166,16 +166,16 @@ export default function Home() {
   }));
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-8 md:space-y-12">
       {/* Large PnL Display */}
-      <div className="text-center space-y-4">
-        <div className="flex items-center justify-center gap-4">
-          <div className={`text-6xl font-extralight tracking-tight ${isPnlPositive ? "text-lime-400" : "text-red-500"}`}>
+      <div className="text-center space-y-3 md:space-y-4">
+        <div className="flex items-center justify-center gap-2 md:gap-4">
+          <div className={`text-4xl md:text-6xl font-extralight tracking-tight ${isPnlPositive ? "text-lime-400" : "text-red-500"}`}>
             {isPnlPositive ? "+" : ""}${totalPnl.toFixed(2)}
           </div>
         </div>
         <div className="space-y-1">
-          <div className={`text-lg ${isPnlPositive ? "text-lime-400/60" : "text-red-500/60"}`}>
+          <div className={`text-base md:text-lg ${isPnlPositive ? "text-lime-400/60" : "text-red-500/60"}`}>
             {totalPnlAccountPercent >= 0 ? "+" : ""}{totalPnlAccountPercent.toFixed(2)}% of account
           </div>
           <div className="text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950 tracking-wide uppercase">
@@ -196,7 +196,7 @@ export default function Home() {
           <div className="relative h-2 bg-zinc-950 dark:bg-zinc-950 light:bg-zinc-100 rounded-full overflow-hidden flex">
             {/* Long side */}
             <div
-              className="bg-lime-400 transition-all duration-1000 relative overflow-hidden"
+              className="hedge-bar-long bg-lime-400 transition-all duration-1000 relative overflow-hidden"
               style={{ width: `${longPercent}%` }}
             >
               <div className="absolute inset-0 bg-lime-400/40 animate-pulse" />
@@ -204,11 +204,17 @@ export default function Home() {
 
             {/* Short side */}
             <div
-              className="bg-red-500 transition-all duration-1000 relative overflow-hidden"
+              className="hedge-bar-short bg-red-500 transition-all duration-1000 relative overflow-hidden"
               style={{ width: `${shortPercent}%` }}
             >
               <div className="absolute inset-0 bg-red-500/40 animate-pulse" />
             </div>
+
+            {/* Balance marker - positioned at the boundary between long and short */}
+            <div
+              className="absolute top-0 h-full w-0.5 bg-white dark:bg-white light:bg-black transition-all duration-1000 pointer-events-none"
+              style={{ left: `${longPercent}%` }}
+            />
           </div>
 
           {/* Minimal Details */}
@@ -217,7 +223,7 @@ export default function Home() {
               <ArrowUpRight className="w-3 h-3 text-lime-400/60" />
               <span>{longPercent.toFixed(0)}%</span>
             </div>
-            <div className={`w-1.5 h-1.5 rounded-full ${hedgeBalance < 10 ? "bg-lime-400" : hedgeBalance < 25 ? "bg-yellow-500" : "bg-red-500"}`} />
+            <div className={`w-1.5 h-1.5 rounded-full hedge-indicator ${hedgeBalance < 10 ? "bg-lime-400" : hedgeBalance < 25 ? "bg-yellow-500" : "bg-red-500"}`} />
             <div className="flex items-center gap-1.5">
               <span>{shortPercent.toFixed(0)}%</span>
               <ArrowDownRight className="w-3 h-3 text-red-500/60" />
@@ -251,26 +257,26 @@ export default function Home() {
                   className="space-y-4 pb-6 border-b border-zinc-800/40 dark:border-zinc-800/40 light:border-zinc-400 last:border-0"
                 >
                   {/* Header - Symbol and Combined PnL */}
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <div className="text-3xl font-light tracking-tight">
+                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 md:gap-0">
+                    <div className="flex items-center gap-2 md:gap-4">
+                      <div className="text-2xl md:text-3xl font-light tracking-tight">
                         {group.symbol.replace("USDT", "")}
                       </div>
-                      <div className="text-xs px-2.5 py-0.5 rounded-full bg-yellow-500/10 text-yellow-400 border border-yellow-500/20">
+                      <div className="text-xs text-lime-400 hedged-badge">
                         HEDGED
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className={`text-4xl font-extralight ${isProfit ? "text-lime-400" : "text-red-500"}`}>
+                    <div className="text-left md:text-right">
+                      <div className={`text-2xl md:text-4xl font-extralight ${isProfit ? "text-lime-400" : "text-red-500"}`}>
                         {isProfit ? "+" : ""}${totalPnl.toFixed(2)}
                       </div>
                     </div>
                   </div>
 
                   {/* Long and Short Side by Side */}
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Long Side */}
-                    <div className="space-y-3 p-4 rounded-lg border border-lime-500/20">
+                    <div className="space-y-3 p-3 md:p-4 rounded-lg border border-lime-500/20">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <ArrowUpRight className="w-4 h-4 text-lime-400" />
@@ -315,7 +321,7 @@ export default function Home() {
                     </div>
 
                     {/* Short Side */}
-                    <div className="space-y-3 p-4 rounded-lg border border-red-500/20">
+                    <div className="space-y-3 p-3 md:p-4 rounded-lg border border-red-500/20">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <ArrowDownRight className="w-4 h-4 text-red-500" />
@@ -396,9 +402,9 @@ export default function Home() {
                   className="space-y-4 pb-6 border-b border-zinc-800/40 dark:border-zinc-800/40 light:border-zinc-400 last:border-0"
                 >
                   {/* Top Row - Symbol, Side, PnL */}
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <div className="text-3xl font-light tracking-tight">
+                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 md:gap-0">
+                    <div className="flex items-center gap-2 md:gap-4 flex-wrap">
+                      <div className="text-2xl md:text-3xl font-light tracking-tight">
                         {position.symbol.replace("USDT", "")}
                       </div>
                       <div className={`text-xs px-2.5 py-0.5 rounded-full ${
@@ -414,15 +420,15 @@ export default function Home() {
                       <button
                         onClick={() => handleClosePosition(position.id, position.symbol, position.side)}
                         disabled={closingPositionId === position.id}
-                        className="ml-2 p-1.5 rounded-md hover:bg-red-500/10 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 hover:text-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="ml-auto md:ml-2 p-1.5 rounded-md hover:bg-red-500/10 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 hover:text-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Close position"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
 
-                    <div className="text-right">
-                      <div className={`text-4xl font-extralight ${isProfit ? "text-lime-400" : "text-red-500"}`}>
+                    <div className="text-left md:text-right">
+                      <div className={`text-2xl md:text-4xl font-extralight ${isProfit ? "text-lime-400" : "text-red-500"}`}>
                         {isProfit ? "+" : ""}${pnl.toFixed(2)}
                       </div>
                       <div className={`text-sm mt-0.5 ${isProfit ? "text-lime-400/60" : "text-red-500/60"}`}>
@@ -436,14 +442,14 @@ export default function Home() {
                     <div className="h-1.5 bg-zinc-900/50 dark:bg-zinc-900/50 light:bg-zinc-300 rounded-full overflow-hidden relative">
                       {/* Progress fill */}
                       <div
-                        className={`h-full transition-all duration-1000 ${
+                        className={`h-full transition-all duration-1000 position-progress-fill ${
                           progress > 50 ? "bg-lime-400/40" : "bg-red-500/40"
                         }`}
                         style={{ width: `${progress}%` }}
                       />
                       {/* Current position marker */}
                       <div
-                        className={`absolute top-0 h-full w-0.5 transition-all duration-1000 ${
+                        className={`absolute top-0 h-full w-0.5 transition-all duration-1000 position-progress-marker ${
                           progress > 50 ? "bg-lime-400" : "bg-red-500"
                         }`}
                         style={{ left: `${progress}%` }}

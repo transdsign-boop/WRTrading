@@ -115,10 +115,7 @@ export class PositionMonitor {
           continue;
         }
 
-        // Check and ensure TP/SL orders exist
-        await this.ensureTpSlOrders(position);
-
-        // Check TP/SL conditions
+        // Check TP/SL conditions (monitoring only, orders are managed by 30s update cycle)
         await this.checkTpSlConditions(positionWithPnL);
       }
     } catch (error: any) {
@@ -178,13 +175,13 @@ export class PositionMonitor {
             takeProfitOrderId: tpOrders[0].orderId.toString(),
             stopLossOrderId: slOrders[0].orderId.toString(),
           });
-          console.log(`✅ Updated ${position.symbol} with existing TP/SL orders: TP=${tpOrders[0].orderId}, SL=${slOrders[0].orderId}`);
+          console.log(`✅ Updated ${position.symbol} ${position.side} with existing TP/SL orders: TP=${tpOrders[0].orderId}, SL=${slOrders[0].orderId}`);
         }
         return;
       }
 
       // If we don't have exactly 1 TP and 1 SL, reconcile
-      console.log(`⚠️  Position ${position.symbol} has ${tpOrders.length} TP and ${slOrders.length} SL orders - reconciling...`);
+      console.log(`⚠️  Position ${position.symbol} ${position.side} has ${tpOrders.length} TP and ${slOrders.length} SL orders on exchange - reconciling...`);
 
       // Fetch LIVE position from exchange to get actual entry price
       const exchangePositions = await this.asterClient.getPositions();
@@ -489,19 +486,28 @@ export class PositionMonitor {
       // Get our open positions from database
       const dbPositions = await storage.getOpenPositions();
 
-      // Create a map of exchange positions by symbol
-      const exchangePositionMap = new Map(
-        exchangePositions
-          .filter(p => Math.abs(parseFloat(p.positionAmt)) > 0.0001) // Only positions with size > 0
-          .map(p => [p.symbol, parseFloat(p.positionAmt)])
-      );
+      // Create a map of exchange positions by symbol+side (for hedge mode support)
+      const exchangePositionMap = new Map<string, { size: number; positionSide: string }>();
+
+      for (const p of exchangePositions) {
+        const size = parseFloat(p.positionAmt);
+        if (Math.abs(size) > 0.0001) {
+          const side = size > 0 ? "LONG" : "SHORT";
+          const key = `${p.symbol}-${side}`;
+          exchangePositionMap.set(key, {
+            size: Math.abs(size),
+            positionSide: p.positionSide || side,
+          });
+        }
+      }
 
       // Check each database position against exchange
       for (const dbPos of dbPositions) {
-        const exchangeSize = exchangePositionMap.get(dbPos.symbol);
+        const positionKey = `${dbPos.symbol}-${dbPos.side}`;
+        const exchangePos = exchangePositionMap.get(positionKey);
 
         // Position no longer exists on exchange (closed manually or by TP/SL)
-        if (exchangeSize === undefined || Math.abs(exchangeSize) < 0.0001) {
+        if (!exchangePos || exchangePos.size < 0.0001) {
           console.log(`🔄 Detected closed position on exchange: ${dbPos.symbol}`);
 
           // Get final P&L from position
@@ -564,14 +570,14 @@ export class PositionMonitor {
           }
         }
         // Position size changed (partial close or DCA)
-        else if (Math.abs(Math.abs(exchangeSize) - parseFloat(dbPos.currentSize)) > 0.0001) {
+        else if (Math.abs(exchangePos.size - parseFloat(dbPos.currentSize)) > 0.0001) {
           console.log(
-            `🔄 Position size changed on exchange: ${dbPos.symbol} (DB: ${dbPos.currentSize}, Exchange: ${Math.abs(exchangeSize)})`
+            `🔄 Position size changed on exchange: ${dbPos.symbol} ${dbPos.side} (DB: ${dbPos.currentSize}, Exchange: ${exchangePos.size})`
           );
 
           // Update position size in database
           await storage.updatePosition(dbPos.id, {
-            currentSize: Math.abs(exchangeSize).toString(),
+            currentSize: exchangePos.size.toString(),
           });
         }
       }
@@ -607,6 +613,15 @@ export class PositionMonitor {
 
       // Fetch LIVE positions from exchange to get actual entry prices
       const exchangePositions = await this.asterClient.getPositions();
+
+      // Fetch all open orders ONCE to verify TP/SL orders exist (more efficient than per-position fetches)
+      const allOpenOrdersBySymbol = new Map<string, any[]>();
+      const symbols = new Set(openPositions.map(p => p.symbol));
+
+      for (const symbol of symbols) {
+        const orders = await this.asterClient!.getOpenOrders(symbol);
+        allOpenOrdersBySymbol.set(symbol, orders);
+      }
 
       // Get all strategy configs to recalculate TP/SL
       const allConfigs = await storage.getAssetStrategyConfigs();
@@ -670,9 +685,41 @@ export class PositionMonitor {
           const dbEntryPrice = parseFloat(position.entryPrice);
           const entryPriceChange = Math.abs((liveEntryPrice - dbEntryPrice) / dbEntryPrice) * 100;
 
-          // Update if prices changed by more than 0.1% OR if entry price differs from exchange
-          if (tpChange > 0.1 || slChange > 0.1 || entryPriceChange > 0.01) {
-            console.log(`🔄 Updating TP/SL for ${position.symbol} - LIVE entry=$${liveEntryPrice.toFixed(4)} (DB entry=$${dbEntryPrice.toFixed(4)}), TP change: ${tpChange.toFixed(2)}%, SL change: ${slChange.toFixed(2)}%`);
+          // Check if TP/SL orders exist on exchange using cached order data
+          const symbolOrders = allOpenOrdersBySymbol.get(position.symbol) || [];
+          const positionOrders = symbolOrders.filter(order => {
+            const isTpSlType =
+              order.type === "TAKE_PROFIT" ||
+              order.type === "STOP_MARKET" ||
+              order.type === "STOP" ||
+              (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")));
+
+            // In hedge mode, match position side
+            if (order.positionSide && order.positionSide !== "BOTH") {
+              return isTpSlType && order.positionSide === position.side;
+            }
+
+            return isTpSlType;
+          });
+
+          const existingTpOrders = positionOrders.filter(order =>
+            order.type === "TAKE_PROFIT" ||
+            (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")))
+          );
+          const existingSlOrders = positionOrders.filter(order =>
+            order.type === "STOP_MARKET" ||
+            order.type === "STOP"
+          );
+
+          const hasCorrectOrders = existingTpOrders.length === 1 && existingSlOrders.length === 1;
+
+          // Update if prices changed by more than 0.5% OR entry price differs OR orders are missing/wrong
+          if (tpChange > 0.5 || slChange > 0.5 || entryPriceChange > 0.5 || !hasCorrectOrders) {
+            if (tpChange > 0.5 || slChange > 0.5 || entryPriceChange > 0.5) {
+              console.log(`🔄 Updating TP/SL for ${position.symbol} ${position.side} - LIVE entry=$${liveEntryPrice.toFixed(4)} (DB entry=$${dbEntryPrice.toFixed(4)}), TP change: ${tpChange.toFixed(2)}%, SL change: ${slChange.toFixed(2)}%`);
+            } else {
+              console.log(`🔄 Reconciling TP/SL for ${position.symbol} ${position.side} - has ${existingTpOrders.length} TP and ${existingSlOrders.length} SL orders (expected 1 each)`);
+            }
 
             // Use cleanup method to cancel ALL old TP/SL orders and place new ones
             // This ensures exactly 1 TP and 1 SL order
@@ -694,7 +741,7 @@ export class PositionMonitor {
               stopLossOrderId: result.stopLossOrderId,
             });
 
-            console.log(`✅ Updated TP/SL for ${position.symbol}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
+            console.log(`✅ Updated TP/SL for ${position.symbol} ${position.side}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
           }
         } catch (error: any) {
           console.error(`❌ Failed to update TP/SL for ${position.symbol}:`, error.message);

@@ -40,7 +40,17 @@ export class TradingEngine {
     this.isRunning = true;
     console.log("✅ Trading engine started");
 
-    // Start position monitor
+    // Perform initial sync with exchange on startup to catch any positions closed while system was down
+    console.log("🔄 Performing initial database-exchange sync...");
+    try {
+      await this.syncDatabaseWithExchange();
+      console.log("✅ Initial sync completed");
+    } catch (error: any) {
+      console.error("⚠️  Initial sync failed:", error.message);
+      // Continue anyway - position monitor will keep trying
+    }
+
+    // Start position monitor (will sync every 10 seconds)
     positionMonitor.start(10000); // Check every 10 seconds
   }
 
@@ -51,6 +61,100 @@ export class TradingEngine {
     this.isRunning = false;
     positionMonitor.stop();
     console.log("🛑 Trading engine stopped");
+  }
+
+  /**
+   * Sync database positions with exchange
+   * Closes any positions in DB that no longer exist on exchange
+   */
+  async syncDatabaseWithExchange(): Promise<void> {
+    if (!this.asterClient) {
+      console.error("❌ Cannot sync: Aster client not initialized");
+      return;
+    }
+
+    try {
+      // Get all positions from exchange
+      const exchangePositions = await this.asterClient.getPositions();
+
+      // Get our open positions from database
+      const dbPositions = await storage.getOpenPositions();
+
+      if (dbPositions.length === 0) {
+        console.log("   No open positions in database to sync");
+        return;
+      }
+
+      // Create a map of exchange positions by symbol+side (for hedge mode support)
+      const exchangePositionMap = new Map<string, number>();
+
+      for (const p of exchangePositions) {
+        const size = parseFloat(p.positionAmt);
+        if (Math.abs(size) > 0.0001) {
+          const side = size > 0 ? "LONG" : "SHORT";
+          const key = `${p.symbol}-${side}`;
+          exchangePositionMap.set(key, Math.abs(size));
+        }
+      }
+
+      let syncedCount = 0;
+      let orphanedCount = 0;
+
+      // Check each database position against exchange
+      for (const dbPos of dbPositions) {
+        const positionKey = `${dbPos.symbol}-${dbPos.side}`;
+        const exchangeSize = exchangePositionMap.get(positionKey);
+
+        // Position no longer exists on exchange (closed manually or by TP/SL)
+        if (!exchangeSize || exchangeSize < 0.0001) {
+          orphanedCount++;
+          console.log(`   ❌ Found orphaned: ${dbPos.symbol} ${dbPos.side}`);
+
+          // Get final P&L from position
+          const currentPrice = await orderExecutor.getCurrentPrice(dbPos.symbol);
+          if (currentPrice) {
+            const pnlData = positionManager.calculatePnL(dbPos, currentPrice);
+
+            // Mark as closed with MANUAL reason (we don't know if it was TP/SL)
+            await positionManager.closePosition(
+              dbPos.id,
+              "MANUAL",
+              pnlData.unrealizedPnl
+            );
+
+            // Record closing trade for history
+            const closeSide = dbPos.side === "LONG" ? "SELL" : "BUY";
+            const positionSize = parseFloat(dbPos.currentSize);
+            const totalValue = positionSize * currentPrice;
+
+            await storage.createTrade({
+              positionId: dbPos.id,
+              tradeType: "MANUAL",
+              side: closeSide,
+              symbol: dbPos.symbol,
+              price: currentPrice.toString(),
+              size: positionSize.toString(),
+              costUsd: totalValue.toString(),
+              leverage: null,
+              asterOrderId: null,
+              status: "executed" as const,
+            });
+
+            console.log(`   ✅ Closed in DB - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`);
+            syncedCount++;
+          }
+        }
+      }
+
+      if (orphanedCount > 0) {
+        console.log(`   🔄 Synced ${syncedCount}/${orphanedCount} orphaned positions`);
+      } else {
+        console.log(`   ✅ All ${dbPositions.length} positions in sync with exchange`);
+      }
+    } catch (error: any) {
+      console.error("Error syncing with exchange:", error.message);
+      throw error;
+    }
   }
 
   /**
@@ -300,6 +404,38 @@ export class TradingEngine {
       totalCapitalDeployed: stats.totalCapitalDeployed,
       positionMonitorStatus: positionMonitor.getStatus(),
     };
+  }
+
+  /**
+   * Calculate percentile for a liquidation (for display purposes)
+   */
+  async calculateLiquidationPercentile(sizeUsd: number): Promise<number> {
+    // Fetch up to 5000 recent liquidations for accurate percentile
+    const recentLiquidations = await storage.getLiquidationEvents(5000);
+    const values = recentLiquidations
+      .map((l) => parseFloat(l.amount) * parseFloat(l.price))
+      .filter((v) => !isNaN(v) && v > 0)
+      .sort((a, b) => a - b);
+
+    if (values.length === 0) {
+      return 50; // Default if no data
+    }
+
+    // Calculate actual percentile by finding position in sorted array
+    let position = 0;
+    for (let i = 0; i < values.length; i++) {
+      if (values[i] < sizeUsd) {
+        position = i + 1;
+      } else {
+        break;
+      }
+    }
+
+    // Calculate percentile (what % of values are below this one)
+    const percentile = Math.round((position / values.length) * 100);
+
+    // Return actual percentile (1-100)
+    return Math.max(1, Math.min(100, percentile));
   }
 
   /**

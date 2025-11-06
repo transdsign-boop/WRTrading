@@ -190,18 +190,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
             exchange: "aster",
             timestamp: new Date(liquidation.orderTradeTime),
           }).then(async (storedEvent) => {
+            // Calculate if this liquidation is actionable
+            const amount = parseFloat(liquidation.originalQuantity);
+            const price = parseFloat(liquidation.price);
+            const sizeUsd = amount * price;
+
+            // Check if this asset is enabled for trading
+            const enabledAssets = await storage.getEnabledAssets();
+            const isTrackedAsset = enabledAssets.includes(liquidation.symbol);
+
+            // Calculate percentile for all liquidations
+            const percentile = await tradingEngine.calculateLiquidationPercentile(sizeUsd);
+
+            // Check if meets trading threshold using backend percentile calculation
+            let isActionable = false;
+            if (isTrackedAsset) {
+              const assetConfig = await storage.getAssetStrategyConfig(liquidation.symbol);
+              if (assetConfig) {
+                isActionable = percentile >= assetConfig.minLiquidationPercentile;
+                console.log(`💎 ${liquidation.symbol} - Percentile: ${percentile}, Threshold: ${assetConfig.minLiquidationPercentile}, Actionable: ${isActionable}`);
+              }
+            }
+
+            // Broadcast to connected clients with actionable flag
+            broadcastLiquidation({
+              pair: liquidation.symbol,
+              side: liquidation.side.toLowerCase(),
+              amount: liquidation.originalQuantity,
+              price: liquidation.price,
+              sizeUsd: sizeUsd.toFixed(2),
+              percentile,
+              isTrackedAsset,
+              isActionable,
+              timestamp: new Date(liquidation.orderTradeTime),
+            });
+
             // Process liquidation through trading engine
             await tradingEngine.processLiquidation(storedEvent);
           }).catch(console.error);
-
-          // Broadcast to connected clients
-          broadcastLiquidation({
-            pair: liquidation.symbol,
-            side: liquidation.side.toLowerCase(),
-            amount: liquidation.originalQuantity,
-            price: liquidation.price,
-            timestamp: new Date(liquidation.orderTradeTime),
-          });
         },
         (error) => {
           console.error("Liquidation stream error:", error);

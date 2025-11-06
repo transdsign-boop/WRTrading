@@ -502,7 +502,7 @@ export class OrderExecutor {
     };
 
     // In hedge mode, TP/SL orders must match the position side (LONG or SHORT)
-    // positionSide implies reduceOnly behavior, so don't send both
+    // positionSide implies reduceOnly behavior, so don't send reduceOnly parameter
     if (hedgeModeEnabled) {
       tpOrderParams.positionSide = positionSide;
     } else {
@@ -525,7 +525,7 @@ export class OrderExecutor {
     };
 
     // In hedge mode, TP/SL orders must match the position side (LONG or SHORT)
-    // positionSide implies reduceOnly behavior, so don't send both
+    // positionSide implies reduceOnly behavior, so don't send reduceOnly parameter
     if (hedgeModeEnabled) {
       slOrderParams.positionSide = positionSide;
     } else {
@@ -598,21 +598,35 @@ export class OrderExecutor {
       throw new Error("Aster client not initialized");
     }
 
-    console.log(`🧹 Cleaning up ALL TP/SL orders for ${symbol} before placing new ones...`);
+    console.log(`🧹 Cleaning up TP/SL orders for ${symbol} ${positionSide}...`);
 
     try {
       // 1. Fetch ALL open orders for this symbol from exchange
       const openOrders = await this.asterClient.getOpenOrders(symbol);
 
-      // 2. Find ALL TP/SL orders (TAKE_PROFIT, STOP_MARKET, STOP types, and reduce-only LIMIT orders)
-      const tpSlOrders = openOrders.filter(
-        order =>
+      // Check if hedge mode is enabled
+      const tradingConfig = await storage.getTradingConfig();
+      const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
+
+      // 2. Find TP/SL orders FOR THIS POSITION SIDE ONLY (in hedge mode)
+      const tpSlOrders = openOrders.filter(order => {
+        const isTpSlType =
           order.type === "TAKE_PROFIT" ||
           order.type === "STOP_MARKET" ||
           order.type === "STOP" ||
           // LIMIT orders with reduceOnly or positionSide are TP/SL orders
-          (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")))
-      );
+          (order.type === "LIMIT" && ((order as any).reduceOnly === true || (order.positionSide && order.positionSide !== "BOTH")));
+
+        if (!isTpSlType) return false;
+
+        // In hedge mode, ONLY cancel orders that match this position's side
+        if (hedgeModeEnabled && order.positionSide && order.positionSide !== "BOTH") {
+          return order.positionSide === positionSide;
+        }
+
+        // In one-way mode, cancel all TP/SL orders for this symbol
+        return true;
+      });
 
       if (tpSlOrders.length > 0) {
         console.log(`   Found ${tpSlOrders.length} existing TP/SL order(s) to cancel`);

@@ -1,65 +1,66 @@
 import { Switch, Route, Link, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme-provider";
-import { ThemeToggle } from "@/components/ThemeToggle";
-import { BottomNav } from "@/components/BottomNav";
-import { ConnectionStatus } from "@/components/ConnectionStatus";
-import Dashboard from "@/pages/Dashboard";
-import Settings from "@/pages/Settings";
-import Trading from "@/pages/Trading";
+import Home from "@/pages/Home";
+import Stats from "@/pages/Stats";
+import InnerWorkings from "@/pages/InnerWorkings";
 import NotFound from "@/pages/not-found";
-import { useLiquidations } from "@/hooks/use-liquidations";
-import { Home, Activity, Settings as SettingsIcon, BarChart3 } from "lucide-react";
+import { LiveLiquidations } from "@/components/LiveLiquidations";
+import { PositionNotifications } from "@/components/PositionNotifications";
 import { cn } from "@/lib/utils";
+import { Play, Square, AlertTriangle } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 
 const navItems = [
-  { path: "/", icon: Home, label: "Dashboard" },
-  { path: "/trades", icon: Activity, label: "Trades" },
-  { path: "/analytics", icon: BarChart3, label: "Analytics" },
-  { path: "/settings", icon: SettingsIcon, label: "Settings" },
+  { path: "/", label: "Active Trades" },
+  { path: "/stats", label: "Stats" },
+  { path: "/inner-workings", label: "Inner Workings" },
 ];
 
 function Router() {
   return (
     <Switch>
-      <Route path="/" component={Dashboard} />
-      <Route path="/settings" component={Settings} />
-      <Route path="/trades" component={Trading} />
-      <Route path="/analytics" component={() => (
-        <div className="text-center py-12">
-          <h2 className="text-2xl font-semibold mb-2">Analytics</h2>
-          <p className="text-muted-foreground">Performance analytics coming soon</p>
-        </div>
-      )} />
+      <Route path="/" component={Home} />
+      <Route path="/stats" component={Stats} />
+      <Route path="/inner-workings" component={InnerWorkings} />
       <Route component={NotFound} />
     </Switch>
   );
 }
 
-function DesktopNav() {
+function FloatingNav() {
   const [location] = useLocation();
 
   return (
-    <nav className="hidden md:flex items-center gap-1">
+    <nav className="fixed top-4 sm:top-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 sm:gap-12 px-4">
       {navItems.map((item) => {
         const isActive = location === item.path;
-        const Icon = item.icon;
 
         return (
           <Link key={item.path} href={item.path}>
             <button
               className={cn(
-                "flex items-center gap-2 px-4 py-2 rounded-lg transition-colors text-sm font-medium",
+                "text-xs sm:text-sm font-light tracking-wide transition-all duration-300 whitespace-nowrap",
                 isActive
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
+                  ? "text-white scale-105"
+                  : "text-zinc-500 hover:text-zinc-300"
               )}
             >
-              <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
+              {item.label}
             </button>
           </Link>
         );
@@ -68,28 +69,204 @@ function DesktopNav() {
   );
 }
 
-function AppContent() {
-  const { isConnected } = useLiquidations();
+interface TradingStatus {
+  isRunning: boolean;
+  tradingEnabled: boolean;
+  openPositions: number;
+  totalCapitalDeployed: number;
+  positionMonitorStatus: {
+    isMonitoring: boolean;
+    intervalMs: number;
+  };
+}
+
+function CompactTradingControls() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const { data: status } = useQuery<TradingStatus>({
+    queryKey: ["trading-status"],
+    queryFn: async () => {
+      const res = await fetch("/api/trading/status");
+      if (!res.ok) throw new Error("Failed to fetch trading status");
+      return res.json();
+    },
+    refetchInterval: 5000,
+  });
+
+  const startMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/trading/start", { method: "POST" });
+      if (!res.ok) throw new Error("Failed to start trading");
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({
+        title: "Trading Started",
+        description: "Trading engine is now active",
+      });
+      queryClient.invalidateQueries({ queryKey: ["trading-status"] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const stopMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/trading/stop", { method: "POST" });
+      if (!res.ok) throw new Error("Failed to stop trading");
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({
+        title: "Trading Stopped",
+        description: "Trading engine has been stopped",
+      });
+      queryClient.invalidateQueries({ queryKey: ["trading-status"] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const emergencyStopMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/trading/emergency-stop", { method: "POST" });
+      if (!res.ok) throw new Error("Failed to execute emergency stop");
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({
+        title: "Emergency Stop Executed",
+        description: "All positions have been closed and trading is disabled",
+        variant: "destructive",
+      });
+      queryClient.invalidateQueries({ queryKey: ["trading-status"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-positions"] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const isActive = status?.isRunning && status?.tradingEnabled;
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-        <div className="container flex h-14 items-center justify-between px-4">
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg font-semibold">Aster Trade Pro</h1>
-            <div className="hidden md:block">
-              <ConnectionStatus isConnected={isConnected} />
-            </div>
-          </div>
-          <ThemeToggle />
-        </div>
-      </header>
+    <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 sm:gap-3 px-4">
+      {/* Status Indicator */}
+      <div className="flex items-center gap-1 sm:gap-2">
+        <div className={`w-2 h-2 rounded-full transition-colors ${isActive ? "bg-lime-400 animate-pulse" : "bg-zinc-700"}`} />
+        <span className="text-[10px] sm:text-xs text-zinc-600 tracking-wide">
+          {isActive ? "ACTIVE" : "INACTIVE"}
+        </span>
+        {status && status.openPositions > 0 && (
+          <span className="text-[10px] sm:text-xs text-zinc-700 ml-1">
+            · {status.openPositions}
+          </span>
+        )}
+      </div>
 
-      <main className="container px-4 py-6 pb-20 md:pb-6">
+      {/* Control Buttons */}
+      {!isActive ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              onClick={() => startMutation.mutate()}
+              disabled={startMutation.isPending}
+              className="flex items-center gap-1 text-xs text-zinc-500 hover:text-lime-400 transition-colors disabled:opacity-50"
+            >
+              <Play className="w-3 h-3" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>Start Trading</p>
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              onClick={() => stopMutation.mutate()}
+              disabled={stopMutation.isPending}
+              className="flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-50"
+            >
+              <Square className="w-3 h-3" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>Stop Trading</p>
+          </TooltipContent>
+        </Tooltip>
+      )}
+
+      {/* Emergency Stop */}
+      <AlertDialog>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <AlertDialogTrigger asChild>
+              <button
+                disabled={emergencyStopMutation.isPending}
+                className="flex items-center gap-1 text-xs text-zinc-700 hover:text-red-500 transition-colors disabled:opacity-50"
+              >
+                <AlertTriangle className="w-3 h-3" />
+              </button>
+            </AlertDialogTrigger>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>Emergency Stop - Close All Positions</p>
+          </TooltipContent>
+        </Tooltip>
+        <AlertDialogContent className="bg-zinc-900 border-zinc-800 mx-4">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will immediately close all open positions at market price and
+              disable trading. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => emergencyStopMutation.mutate()}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              Execute Emergency Stop
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function AppContent() {
+  return (
+    <div className="min-h-screen bg-black text-white overflow-hidden">
+      {/* Header blur backdrop */}
+      <div className="fixed top-0 left-0 right-0 h-32 bg-gradient-to-b from-black via-black/95 to-transparent backdrop-blur-md z-30 pointer-events-none" />
+
+      <FloatingNav />
+      <CompactTradingControls />
+
+      <main className="pt-40 pb-32 px-4 sm:px-8 max-w-7xl mx-auto relative z-10">
         <Router />
       </main>
 
-      <BottomNav />
+      <LiveLiquidations />
+      <PositionNotifications />
     </div>
   );
 }

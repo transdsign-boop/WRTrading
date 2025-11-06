@@ -6,6 +6,10 @@ export interface Liquidation {
   side: string;
   amount: string;
   price: string;
+  sizeUsd?: string;
+  percentile?: number;
+  isTrackedAsset?: boolean;
+  isActionable?: boolean;
   timestamp: Date;
 }
 
@@ -56,9 +60,14 @@ export function useLiquidations() {
             side: message.data.side,
             amount: message.data.amount,
             price: message.data.price,
+            sizeUsd: message.data.sizeUsd,
+            percentile: message.data.percentile,
+            isTrackedAsset: message.data.isTrackedAsset,
+            isActionable: message.data.isActionable,
             timestamp: new Date(message.data.timestamp),
           };
 
+          console.log(`📡 Liquidation received: ${newLiquidation.pair} - Actionable: ${newLiquidation.isActionable}`);
           setLiquidations((prev) => [newLiquidation, ...prev].slice(0, 200));
         }
       } catch (err) {

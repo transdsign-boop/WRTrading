@@ -144,42 +144,32 @@ export class SignalGenerator {
     liquidationSizeUsd: number,
     percentileData?: { p50: number }
   ): Promise<number> {
-    // Use provided percentile data or fetch from cache
-    let medianValue = percentileData?.p50;
+    // Fetch up to 5000 recent liquidations for accurate percentile
+    const recentLiquidations = await storage.getLiquidationEvents(5000);
+    const values = recentLiquidations
+      .map((l) => parseFloat(l.amount) * parseFloat(l.price))
+      .filter((v) => !isNaN(v) && v > 0)
+      .sort((a, b) => a - b);
 
-    if (!medianValue) {
-      const cached = this.percentileCache.get("global");
-      const now = Date.now();
+    if (values.length === 0) {
+      return 50; // Default if no data
+    }
 
-      if (cached && now - cached.timestamp < this.CACHE_TTL) {
-        medianValue = cached.p50;
+    // Calculate actual percentile by finding position in sorted array
+    let position = 0;
+    for (let i = 0; i < values.length; i++) {
+      if (values[i] < liquidationSizeUsd) {
+        position = i + 1;
       } else {
-        // Fetch recent liquidations to calculate median
-        const recentLiquidations = await storage.getLiquidationEvents(1000);
-        const values = recentLiquidations
-          .map((l) => parseFloat(l.amount) * parseFloat(l.price))
-          .filter((v) => !isNaN(v) && v > 0)
-          .sort((a, b) => a - b);
-
-        if (values.length > 0) {
-          medianValue = values[Math.floor(values.length / 2)];
-          this.percentileCache.set("global", { p50: medianValue, timestamp: now });
-        } else {
-          medianValue = 100; // Default fallback
-        }
+        break;
       }
     }
 
-    // Rough percentile calculation (relative to median)
-    const ratio = liquidationSizeUsd / medianValue;
+    // Calculate percentile (what % of values are below this one)
+    const percentile = Math.round((position / values.length) * 100);
 
-    if (ratio >= 100) return 99;
-    if (ratio >= 20) return 95;
-    if (ratio >= 10) return 90;
-    if (ratio >= 4) return 75;
-    if (ratio >= 2) return 60;
-    if (ratio >= 1) return 50;
-    return 25;
+    // Return actual percentile (1-100)
+    return Math.max(1, Math.min(100, percentile));
   }
 
   /**

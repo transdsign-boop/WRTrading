@@ -30,7 +30,8 @@
       "Bash(timeout 3 tail:*)",
       "Bash(npm run dev:check-orders:*)",
       "Bash(npm run:*)",
-      "Bash(done)"
+      "Bash(done)",
+      "Bash(sqlite3:*)"
     ],
     "deny": [],
     "ask": []

@@ -6,8 +6,10 @@ export class RiskManager {
 
   /**
    * Perform comprehensive risk check on trading signal
+   * @param signal - The trading signal to check
+   * @param isDca - If true, this is a DCA into existing position (skips max positions check)
    */
-  async checkSignal(signal: TradingSignal): Promise<RiskCheckResult> {
+  async checkSignal(signal: TradingSignal, isDca: boolean = false): Promise<RiskCheckResult> {
     const checks = {
       globalEnabled: false,
       assetEnabled: false,
@@ -53,17 +55,23 @@ export class RiskManager {
       };
     }
 
-    // 4. Check max concurrent positions
-    const openPositions = await storage.getOpenPositions();
-    const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
-    checks.maxPositions = openPositions.length < maxPositions;
+    // 4. Check max concurrent positions (skip for DCA into existing positions)
+    if (isDca) {
+      // DCA into existing position - bypass max positions check
+      checks.maxPositions = true;
+    } else {
+      // New position - check max positions limit
+      const openPositions = await storage.getOpenPositions();
+      const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
+      checks.maxPositions = openPositions.length < maxPositions;
 
-    if (!checks.maxPositions) {
-      return {
-        allowed: false,
-        reason: `Maximum concurrent positions reached (${maxPositions})`,
-        checks,
-      };
+      if (!checks.maxPositions) {
+        return {
+          allowed: false,
+          reason: `Maximum concurrent positions reached (${maxPositions})`,
+          checks,
+        };
+      }
     }
 
     // 5. Check max capital per asset (now percentage-based, check happens in signal generator)

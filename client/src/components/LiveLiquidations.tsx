@@ -129,31 +129,45 @@ export function LiveLiquidations() {
                 opacity,
               }}
             >
-              <div className={`flex items-center gap-2 sm:gap-6 px-3 sm:px-6 py-3 bg-zinc-900/80 dark:bg-zinc-900/80 light:bg-white/95 backdrop-blur-sm rounded-lg w-[90vw] max-w-[320px] sm:w-80 relative ${
+              <div className={`flex flex-col gap-2 px-3 sm:px-6 py-3 bg-zinc-900/80 dark:bg-zinc-900/80 light:bg-white/95 backdrop-blur-sm rounded-lg w-[90vw] max-w-[320px] sm:w-80 relative ${
                 liq.isActionable ? "border-animated" : "border border-zinc-800/40 dark:border-zinc-800/40 light:border-zinc-400"
               }`}>
-                {/* Asset */}
-                <div className="text-xs sm:text-lg font-light tracking-wide text-white dark:text-white light:text-zinc-950 w-10 sm:w-16 shrink-0">
-                  {liq.pair.replace("USDT", "")}
+                {/* Liquidation Type Label */}
+                <div className="text-center">
+                  <span className={`text-[10px] sm:text-xs font-light tracking-wide uppercase ${
+                    liq.side === "SELL"
+                      ? "text-red-400 dark:text-red-400 light:text-red-600"
+                      : "text-lime-400 dark:text-lime-400 light:text-lime-600"
+                  }`}>
+                    {liq.side === "SELL" ? "Long" : "Short"} Liquidated
+                  </span>
                 </div>
 
-                {/* Percentile - Prominent */}
-                <div className="flex flex-col items-center w-12 sm:w-20 shrink-0">
-                  <div className="text-lg sm:text-2xl font-extralight text-white dark:text-white light:text-zinc-950">
-                    {percentile}
+                {/* Main Content */}
+                <div className="flex items-center gap-2 sm:gap-6">
+                  {/* Asset */}
+                  <div className="text-xs sm:text-lg font-light tracking-wide text-white dark:text-white light:text-zinc-950 w-10 sm:w-16 shrink-0">
+                    {liq.pair.replace("USDT", "")}
                   </div>
-                  <div className="text-[8px] sm:text-[10px] text-zinc-600 dark:text-zinc-600 light:text-zinc-950 tracking-wide uppercase">
-                    percentile
-                  </div>
-                </div>
 
-                {/* Size */}
-                <div className="flex flex-col items-end flex-1 min-w-0">
-                  <div className="text-[11px] sm:text-sm font-light text-zinc-400 dark:text-zinc-400 light:text-zinc-950 truncate w-full text-right">
-                    ${parseFloat(sizeUsd).toLocaleString()}
+                  {/* Percentile - Prominent */}
+                  <div className="flex flex-col items-center w-12 sm:w-20 shrink-0">
+                    <div className="text-lg sm:text-2xl font-extralight text-white dark:text-white light:text-zinc-950">
+                      {percentile}
+                    </div>
+                    <div className="text-[8px] sm:text-[10px] text-zinc-600 dark:text-zinc-600 light:text-zinc-950 tracking-wide uppercase">
+                      percentile
+                    </div>
                   </div>
-                  <div className="text-[8px] sm:text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 tracking-wide uppercase">
-                    size
+
+                  {/* Size */}
+                  <div className="flex flex-col items-end flex-1 min-w-0">
+                    <div className="text-[11px] sm:text-sm font-light text-zinc-400 dark:text-zinc-400 light:text-zinc-950 truncate w-full text-right">
+                      ${parseFloat(sizeUsd).toLocaleString()}
+                    </div>
+                    <div className="text-[8px] sm:text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 tracking-wide uppercase">
+                      size
+                    </div>
                   </div>
                 </div>
               </div>
@@ -454,32 +468,33 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                 return (
                   <div
                     key={liq.id}
-                    className="flex items-center justify-between py-2 sm:py-3 border-b border-zinc-800/50 dark:border-zinc-800/50 light:border-zinc-300 last:border-0 gap-2"
+                    className="flex flex-col py-2 sm:py-3 border-b border-zinc-800/50 dark:border-zinc-800/50 light:border-zinc-300 last:border-0 gap-1"
                   >
-                    <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-shrink">
-                      <div className="text-xs sm:text-sm font-light w-12 sm:w-16 dark:text-white light:text-zinc-950 truncate">
-                        {liq.pair.replace("USDT", "")}
+                    {/* Liquidation Type Header */}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-shrink">
+                        <div className="text-xs sm:text-sm font-light w-12 sm:w-16 dark:text-white light:text-zinc-950 truncate">
+                          {liq.pair.replace("USDT", "")}
+                        </div>
+                        <div className={`text-[9px] sm:text-[10px] font-light tracking-wide uppercase ${
+                          liq.side === "SELL"
+                            ? "text-red-400 dark:text-red-400 light:text-red-600"
+                            : "text-lime-400 dark:text-lime-400 light:text-lime-600"
+                        }`}>
+                          {liq.side === "SELL" ? "Long" : "Short"} Liquidated
+                        </div>
                       </div>
-                      <div
-                        className={`text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5 sm:py-1 rounded whitespace-nowrap ${
-                          liq.side === "LONG"
-                            ? "bg-lime-500/10 text-lime-400"
-                            : "bg-red-500/10 text-red-500"
-                        }`}
-                      >
-                        {liq.side}
-                      </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 sm:gap-6 text-[10px] sm:text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950 flex-shrink-0">
-                      <div className="flex flex-col items-center">
-                        <span className="text-xs sm:text-sm text-white dark:text-white light:text-zinc-950">{percentile}</span>
-                        <span className="text-[8px] sm:text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 uppercase hidden sm:block">percentile</span>
-                        <span className="text-[8px] sm:text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 uppercase sm:hidden">%ile</span>
+                      <div className="flex items-center gap-2 sm:gap-6 text-[10px] sm:text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950 flex-shrink-0">
+                        <div className="flex flex-col items-center">
+                          <span className="text-xs sm:text-sm text-white dark:text-white light:text-zinc-950">{percentile}</span>
+                          <span className="text-[8px] sm:text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 uppercase hidden sm:block">percentile</span>
+                          <span className="text-[8px] sm:text-[10px] text-zinc-700 dark:text-zinc-700 light:text-zinc-950 uppercase sm:hidden">%ile</span>
+                        </div>
+                        <span className="w-16 sm:w-24 text-right">${sizeUsd.toFixed(0)}</span>
+                        <span className="w-12 sm:w-20 text-right hidden sm:block">{new Date(liq.timestamp).toLocaleTimeString()}</span>
+                        <span className="w-10 text-right sm:hidden">{new Date(liq.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
                       </div>
-                      <span className="w-16 sm:w-24 text-right">${sizeUsd.toFixed(0)}</span>
-                      <span className="w-12 sm:w-20 text-right hidden sm:block">{new Date(liq.timestamp).toLocaleTimeString()}</span>
-                      <span className="w-10 text-right sm:hidden">{new Date(liq.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
                     </div>
                   </div>
                 );

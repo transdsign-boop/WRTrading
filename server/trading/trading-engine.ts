@@ -357,14 +357,16 @@ export class TradingEngine {
       }
 
       // 4. Run risk checks
-      const riskCheck = await riskManager.checkSignal(signal);
+      // Pass isDca=true if we're adding to an existing position to skip max positions check
+      const isDca = existingPosition !== null;
+      const riskCheck = await riskManager.checkSignal(signal, isDca);
 
       if (!riskCheck.allowed) {
         console.log(`❌ Risk check failed for ${symbol}: ${riskCheck.reason}`);
         return;
       }
 
-      console.log(`✅ Risk check passed for ${symbol}`);
+      console.log(`✅ Risk check passed for ${symbol}${isDca ? " (DCA)" : " (NEW)"}`);
 
       // 5. Execute trade
       if (existingPosition) {
@@ -373,14 +375,13 @@ export class TradingEngine {
       } else {
         // Open new position
         await this.executeNewPosition(signal);
+        // Only record cooldown for NEW positions, not DCA
+        riskManager.recordTrade(symbol);
       }
 
       // 5.5. CRITICAL: Force immediate sync with exchange after trade
       const { positionMonitor } = await import("./position-monitor");
       await positionMonitor.forceSyncWithExchange();
-
-      // 6. Record trade for cooldown
-      riskManager.recordTrade(symbol);
     } catch (error: any) {
       console.error("Error processing liquidation:", error);
       errorLogger.logError("LIQUIDATION", "Error processing liquidation", error.message);

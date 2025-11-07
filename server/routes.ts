@@ -1156,6 +1156,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // POST /api/trading/sync-positions - Force sync positions with exchange
+  app.post("/api/trading/sync-positions", async (req, res) => {
+    try {
+      const { positionMonitor } = await import("./trading/position-monitor");
+      await positionMonitor.forceSyncWithExchange();
+      const openPositions = await storage.getOpenPositions();
+      res.json({
+        success: true,
+        message: "Positions synced with exchange",
+        openPositions: openPositions.length
+      });
+    } catch (error: any) {
+      console.error("Error syncing positions:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // POST /api/client-error - Log client-side errors
   app.post("/api/client-error", async (req, res) => {
     try {

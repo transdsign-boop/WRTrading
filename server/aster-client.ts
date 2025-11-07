@@ -51,13 +51,10 @@ export class AsterClient {
   private credentials: AsterCredentials;
   private timeOffset: number = 0; // Offset between server time and local time
   private lastTimeSyncAt: number = 0; // Last time we synced with server
+  private syncPromise: Promise<void> | null = null; // Track ongoing sync
 
   constructor(credentials: AsterCredentials) {
     this.credentials = credentials;
-    // Sync time on initialization (don't wait for it)
-    this.syncServerTime().catch(err => {
-      console.warn("⚠️  Initial time sync failed:", err.message);
-    });
   }
 
   private createSignature(queryString: string): string {
@@ -71,39 +68,60 @@ export class AsterClient {
    * Sync server time with Aster DEX
    */
   private async syncServerTime(): Promise<void> {
-    try {
-      const before = Date.now();
-      const response = await fetch(`${this.baseUrl}/fapi/v1/time`);
-      const after = Date.now();
-
-      if (!response.ok) {
-        throw new Error(`Failed to get server time: ${response.status}`);
-      }
-
-      const data = await response.json();
-      const serverTime = data.serverTime;
-      const localTime = Math.floor((before + after) / 2); // Average out latency
-
-      this.timeOffset = serverTime - localTime;
-      this.lastTimeSyncAt = Date.now();
-
-      console.log(`🕐 Time synced with Aster DEX. Offset: ${this.timeOffset}ms`);
-    } catch (error: any) {
-      console.error("Failed to sync server time:", error.message);
-      throw error;
+    // If already syncing, wait for that to complete
+    if (this.syncPromise) {
+      return this.syncPromise;
     }
+
+    this.syncPromise = (async () => {
+      try {
+        const before = Date.now();
+        const response = await fetch(`${this.baseUrl}/fapi/v1/time`);
+        const after = Date.now();
+
+        if (!response.ok) {
+          throw new Error(`Failed to get server time: ${response.status}`);
+        }
+
+        const data = await response.json();
+        const serverTime = data.serverTime;
+        const latency = after - before;
+        const localTime = before + Math.floor(latency / 2);
+
+        // Calculate offset and subtract 1000ms buffer to be conservative
+        // This ensures we're always slightly BEHIND server time, never ahead
+        this.timeOffset = serverTime - localTime - 1000;
+        this.lastTimeSyncAt = Date.now();
+
+        console.log(`🕐 Time synced with Aster DEX. Offset: ${this.timeOffset}ms (includes 1000ms safety buffer, latency: ${latency}ms)`);
+      } catch (error: any) {
+        console.error("Failed to sync server time:", error.message);
+        // Don't throw - use best effort
+      } finally {
+        this.syncPromise = null;
+      }
+    })();
+
+    return this.syncPromise;
   }
 
   /**
    * Get synchronized timestamp
    */
-  private getSyncedTimestamp(): number {
-    // Re-sync every 5 minutes
-    if (Date.now() - this.lastTimeSyncAt > 5 * 60 * 1000) {
+  private async getSyncedTimestamp(): Promise<number> {
+    // Ensure we have synced at least once
+    if (this.lastTimeSyncAt === 0) {
+      await this.syncServerTime();
+    }
+
+    // Re-sync every 2 minutes (reduced from 5 to keep tighter sync)
+    if (Date.now() - this.lastTimeSyncAt > 2 * 60 * 1000) {
+      // Don't wait for sync, just trigger it
       this.syncServerTime().catch(() => {
         // Silent fail, use existing offset
       });
     }
+
     return Date.now() + this.timeOffset;
   }
 
@@ -113,11 +131,11 @@ export class AsterClient {
     method: "GET" | "POST" | "PUT" | "DELETE" = "GET",
     retryCount: number = 0
   ): Promise<T> {
-    const timestamp = this.getSyncedTimestamp();
+    const timestamp = await this.getSyncedTimestamp();
     const queryParams = {
       ...params,
       timestamp,
-      recvWindow: 20000, // Increased from 5000 to 20000ms for more tolerance
+      recvWindow: 60000, // Large window for maximum tolerance
     };
 
     const queryString = new URLSearchParams(
@@ -139,10 +157,14 @@ export class AsterClient {
       const error = await response.json().catch(() => ({}));
       const errorMessage = error.msg || response.statusText;
 
-      // Retry once on timestamp errors
-      if (errorMessage.includes("recvWindow") && retryCount === 0) {
-        console.warn("⚠️  Timestamp error detected, re-syncing time and retrying...");
+      // Retry on timestamp errors (includes both "recvWindow" and "ahead of" errors)
+      if ((errorMessage.includes("recvWindow") || errorMessage.includes("ahead of") || errorMessage.includes("Timestamp")) && retryCount < 2) {
+        console.warn(`⚠️  Timestamp error detected (attempt ${retryCount + 1}), re-syncing time and retrying...`);
+        // Force a fresh sync
+        this.lastTimeSyncAt = 0;
         await this.syncServerTime();
+        // Wait a bit for the sync to settle
+        await new Promise(resolve => setTimeout(resolve, 100));
         return this.makeRequest<T>(endpoint, params, method, retryCount + 1);
       }
 

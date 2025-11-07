@@ -11,6 +11,7 @@ import InnerWorkings from "@/pages/InnerWorkings";
 import NotFound from "@/pages/not-found";
 import { LiveLiquidations } from "@/components/LiveLiquidations";
 import { PositionNotifications } from "@/components/PositionNotifications";
+import { MPILogo } from "@/components/MPILogo";
 import { cn } from "@/lib/utils";
 import { Play, Square, AlertTriangle, FileText, Sun, Moon } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -291,6 +292,7 @@ function AppContent() {
       {/* Header blur backdrop */}
       <div className="fixed top-0 left-0 right-0 h-32 bg-gradient-to-b from-background via-background/95 to-transparent backdrop-blur-md z-30 pointer-events-none" />
 
+      <MPILogo />
       <FloatingNav />
       <CompactTradingControls />
 

@@ -273,6 +273,58 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // POST /api/credentials/:id/activate - Set a credential as active
+  app.post("/api/credentials/:id/activate", async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      // Get all credentials
+      const credentials = await storage.getApiCredentials();
+      const targetCredential = credentials.find(c => c.id === id);
+
+      if (!targetCredential) {
+        return res.status(404).json({ message: "Credential not found" });
+      }
+
+      // Stop trading engine if running
+      const wasRunning = tradingEngine.isRunning();
+      if (wasRunning) {
+        await tradingEngine.stop();
+      }
+
+      // Deactivate all credentials
+      for (const cred of credentials) {
+        if (cred.isActive) {
+          await storage.updateApiCredential(cred.id, { isActive: false });
+        }
+      }
+
+      // Activate the target credential
+      await storage.updateApiCredential(id, { isActive: true });
+
+      // Reinitialize the Aster client with the new active credential
+      asterClient = new AsterClient(targetCredential);
+
+      // Restart trading engine if it was running
+      if (wasRunning) {
+        await tradingEngine.start();
+      }
+
+      res.json({
+        success: true,
+        message: `Switched to ${targetCredential.name}`,
+        credential: {
+          id: targetCredential.id,
+          name: targetCredential.name,
+          exchange: targetCredential.exchange,
+        },
+      });
+    } catch (error: any) {
+      console.error("Error activating credential:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/account - Get account information
   app.get("/api/account", async (req, res) => {
     try {

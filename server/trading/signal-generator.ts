@@ -93,14 +93,17 @@ export class SignalGenerator {
     const basePercent = parseFloat(config.basePositionSizePercent);
     const dcaMultiplier = parseFloat(config.dcaMultiplier);
     const maxPercent = parseFloat(config.maxPositionSizePercent);
+    const leverage = config.leverage || 1;
 
     // Calculate percentile-based multiplier
     // Percentile 50 = 1x, Percentile 90 = 1.8x, Percentile 99 = 2x
     const percentileMultiplier = Math.max(0.5, Math.min(2, percentile / 50));
 
-    // Calculate position size as % of available balance
-    const baseSize = (availableBalance * basePercent) / 100;
-    const maxSize = (availableBalance * maxPercent) / 100;
+    // Calculate position size as % of available balance AFTER LEVERAGE
+    // If balance = $100, leverage = 10x, basePercent = 5%:
+    // baseSize = $100 * 10 * 5% = $50 notional (uses $5 margin)
+    const baseSize = (availableBalance * leverage * basePercent) / 100;
+    const maxSize = (availableBalance * leverage * maxPercent) / 100;
 
     // Apply DCA multiplier and percentile multiplier
     let positionSize = baseSize * percentileMultiplier * dcaMultiplier;
@@ -184,7 +187,12 @@ export class SignalGenerator {
   ): Promise<number> {
     const currentTotalCost = parseFloat(existingPosition.totalCostUsd);
     const maxPercent = parseFloat(config.maxPositionSizePercent);
-    const maxSize = (availableBalance * maxPercent) / 100;
+    const leverage = config.leverage || 1;
+
+    // Max size is based on notional value after leverage
+    // If balance = $100, leverage = 10x, maxPercent = 20%:
+    // maxSize = $100 * 10 * 20% = $200 notional (uses $20 margin)
+    const maxSize = (availableBalance * leverage * maxPercent) / 100;
 
     // Calculate how much room we have left
     const remainingRoom = maxSize - currentTotalCost;

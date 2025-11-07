@@ -1,6 +1,7 @@
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
+import { errorLogger } from "./error-logger";
 
 const app = express();
 
@@ -49,12 +50,24 @@ app.use((req, res, next) => {
 (async () => {
   const server = await registerRoutes(app);
 
-  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  // Global error handler middleware
+  app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
     const message = err.message || "Internal Server Error";
 
+    // Log error to database
+    errorLogger.logError(
+      "EXPRESS_ERROR",
+      `${req.method} ${req.path}: ${message}`,
+      {
+        stack: err.stack,
+        status,
+        body: req.body,
+        query: req.query,
+      }
+    );
+
     res.status(status).json({ message });
-    throw err;
   });
 
   // importantly only setup vite in development and after
@@ -65,6 +78,32 @@ app.use((req, res, next) => {
   } else {
     serveStatic(app);
   }
+
+  // Global error handlers for uncaught errors
+  process.on('uncaughtException', (error: Error) => {
+    errorLogger.logError(
+      "UNCAUGHT_EXCEPTION",
+      error.message,
+      {
+        stack: error.stack,
+        name: error.name,
+      }
+    );
+    console.error('Uncaught Exception:', error);
+    // Don't exit in production to keep the server running
+  });
+
+  process.on('unhandledRejection', (reason: any, promise: Promise<any>) => {
+    errorLogger.logError(
+      "UNHANDLED_REJECTION",
+      reason?.message || String(reason),
+      {
+        stack: reason?.stack,
+        reason: String(reason),
+      }
+    );
+    console.error('Unhandled Rejection at:', promise, 'reason:', reason);
+  });
 
   // ALWAYS serve the app on the port specified in the environment variable PORT
   // Other ports are firewalled. Default to 5000 if not specified.

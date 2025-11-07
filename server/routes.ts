@@ -66,6 +66,7 @@ async function initializeAsterClient() {
         },
         (error) => {
           console.error("Liquidation stream error:", error);
+          errorLogger.logError("LIQUIDATION_STREAM", "Liquidation stream error", error);
         }
       );
 
@@ -76,6 +77,7 @@ async function initializeAsterClient() {
     }
   } catch (error) {
     console.error("Failed to initialize Aster client:", error);
+    errorLogger.logError("INITIALIZATION", "Failed to initialize Aster client", error);
   }
 }
 
@@ -99,6 +101,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     ws.on("error", (error) => {
       console.error("WebSocket client error:", error);
+      errorLogger.logError("WEBSOCKET", "WebSocket client error", error);
       connectedClients.delete(ws);
     });
   });
@@ -232,6 +235,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         },
         (error) => {
           console.error("Liquidation stream error:", error);
+          errorLogger.logError("LIQUIDATION_STREAM", "Liquidation stream error during credential save", error);
         }
       );
 
@@ -249,6 +253,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error("Error saving credentials:", error);
+      errorLogger.logError("API", "Error saving credentials", error);
       res.status(400).json({
         message: error.message || "Failed to save credentials",
       });
@@ -321,6 +326,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error("Error activating credential:", error);
+      errorLogger.logError("API", "Error activating credential", error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -1096,8 +1102,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (limit) filter.limit = parseInt(limit as string);
       if (since) filter.since = new Date(since as string);
 
-      const logs = errorLogger.getLogs(filter);
-      const counts = errorLogger.getLogsCounts();
+      const logs = await errorLogger.getLogs(filter);
+      const counts = await errorLogger.getLogsCounts();
 
       res.json({ logs, counts });
     } catch (error: any) {
@@ -1109,7 +1115,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/error-logs/clear - Clear error logs
   app.post("/api/trading/error-logs/clear", async (req, res) => {
     try {
-      errorLogger.clearLogs();
+      await errorLogger.clearLogs();
       res.json({ success: true, message: "Error logs cleared" });
     } catch (error: any) {
       console.error("Error clearing error logs:", error);
@@ -1146,6 +1152,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ success: true, message: "Emergency stop executed" });
     } catch (error: any) {
       console.error("Error executing emergency stop:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/client-error - Log client-side errors
+  app.post("/api/client-error", async (req, res) => {
+    try {
+      const { category, message, details, userAgent, url } = req.body;
+
+      // Log to database
+      errorLogger.logError(
+        category || "CLIENT_ERROR",
+        message || "Unknown client error",
+        {
+          details,
+          userAgent,
+          url,
+        }
+      );
+
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error logging client error:", error);
       res.status(500).json({ message: error.message });
     }
   });

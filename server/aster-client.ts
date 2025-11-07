@@ -49,9 +49,15 @@ export class AsterClient {
   private baseUrl = "https://fapi.asterdex.com";
   private wsUrl = "wss://fstream.asterdex.com";
   private credentials: AsterCredentials;
+  private timeOffset: number = 0; // Offset between server time and local time
+  private lastTimeSyncAt: number = 0; // Last time we synced with server
 
   constructor(credentials: AsterCredentials) {
     this.credentials = credentials;
+    // Sync time on initialization (don't wait for it)
+    this.syncServerTime().catch(err => {
+      console.warn("⚠️  Initial time sync failed:", err.message);
+    });
   }
 
   private createSignature(queryString: string): string {
@@ -61,16 +67,57 @@ export class AsterClient {
       .digest("hex");
   }
 
+  /**
+   * Sync server time with Aster DEX
+   */
+  private async syncServerTime(): Promise<void> {
+    try {
+      const before = Date.now();
+      const response = await fetch(`${this.baseUrl}/fapi/v1/time`);
+      const after = Date.now();
+
+      if (!response.ok) {
+        throw new Error(`Failed to get server time: ${response.status}`);
+      }
+
+      const data = await response.json();
+      const serverTime = data.serverTime;
+      const localTime = Math.floor((before + after) / 2); // Average out latency
+
+      this.timeOffset = serverTime - localTime;
+      this.lastTimeSyncAt = Date.now();
+
+      console.log(`🕐 Time synced with Aster DEX. Offset: ${this.timeOffset}ms`);
+    } catch (error: any) {
+      console.error("Failed to sync server time:", error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * Get synchronized timestamp
+   */
+  private getSyncedTimestamp(): number {
+    // Re-sync every 5 minutes
+    if (Date.now() - this.lastTimeSyncAt > 5 * 60 * 1000) {
+      this.syncServerTime().catch(() => {
+        // Silent fail, use existing offset
+      });
+    }
+    return Date.now() + this.timeOffset;
+  }
+
   private async makeRequest<T>(
     endpoint: string,
     params: Record<string, any> = {},
-    method: "GET" | "POST" | "PUT" | "DELETE" = "GET"
+    method: "GET" | "POST" | "PUT" | "DELETE" = "GET",
+    retryCount: number = 0
   ): Promise<T> {
-    const timestamp = Date.now();
+    const timestamp = this.getSyncedTimestamp();
     const queryParams = {
       ...params,
       timestamp,
-      recvWindow: 5000,
+      recvWindow: 20000, // Increased from 5000 to 20000ms for more tolerance
     };
 
     const queryString = new URLSearchParams(
@@ -90,8 +137,17 @@ export class AsterClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
+      const errorMessage = error.msg || response.statusText;
+
+      // Retry once on timestamp errors
+      if (errorMessage.includes("recvWindow") && retryCount === 0) {
+        console.warn("⚠️  Timestamp error detected, re-syncing time and retrying...");
+        await this.syncServerTime();
+        return this.makeRequest<T>(endpoint, params, method, retryCount + 1);
+      }
+
       throw new Error(
-        `Aster API error: ${response.status} - ${error.msg || response.statusText}`
+        `Aster API error: ${response.status} - ${errorMessage}`
       );
     }
 

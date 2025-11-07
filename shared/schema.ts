@@ -105,6 +105,17 @@ export const tradingAssets = pgTable("trading_assets", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+export const errorLogs = pgTable("error_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  timestamp: timestamp("timestamp").notNull().defaultNow(),
+  level: text("level").notNull(), // 'ERROR', 'WARNING', 'INFO'
+  category: text("category").notNull(),
+  message: text("message").notNull(),
+  details: text("details"),
+  symbol: text("symbol"),
+  positionId: varchar("position_id").references(() => positions.id),
+});
+
 export const insertApiCredentialSchema = createInsertSchema(apiCredentials).omit({
   id: true,
   createdAt: true,
@@ -146,6 +157,12 @@ export const insertTradingAssetSchema = createInsertSchema(tradingAssets).omit({
   updatedAt: true,
 });
 
+export const insertErrorLogSchema = createInsertSchema(errorLogs).omit({
+  id: true,
+}).partial({
+  timestamp: true,
+});
+
 export type InsertApiCredential = z.infer<typeof insertApiCredentialSchema>;
 export type ApiCredential = typeof apiCredentials.$inferSelect;
 
@@ -166,3 +183,6 @@ export type Trade = typeof trades.$inferSelect;
 
 export type InsertTradingAsset = z.infer<typeof insertTradingAssetSchema>;
 export type TradingAsset = typeof tradingAssets.$inferSelect;
+
+export type InsertErrorLog = z.infer<typeof insertErrorLogSchema>;
+export type ErrorLog = typeof errorLogs.$inferSelect;

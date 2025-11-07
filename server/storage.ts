@@ -13,6 +13,8 @@ import {
   type InsertTradingConfig,
   type AssetStrategyConfig,
   type InsertAssetStrategyConfig,
+  type ErrorLog,
+  type InsertErrorLog,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -63,6 +65,18 @@ export interface IStorage {
   // Enhanced Trade methods
   getTradesByPosition(positionId: string): Promise<Trade[]>;
   getTradesByType(tradeType: string, limit?: number): Promise<Trade[]>;
+
+  // Error Log methods
+  getErrorLogs(filter?: {
+    level?: string;
+    category?: string;
+    symbol?: string;
+    limit?: number;
+    since?: Date;
+  }): Promise<ErrorLog[]>;
+  createErrorLog(log: InsertErrorLog): Promise<ErrorLog>;
+  clearErrorLogs(): Promise<void>;
+  getErrorLogsCounts(): Promise<{ errors: number; warnings: number; info: number; total: number }>;
 }
 
 import { DbStorage } from "./db-storage";

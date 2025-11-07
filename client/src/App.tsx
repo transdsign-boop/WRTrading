@@ -11,11 +11,11 @@ import InnerWorkings from "@/pages/InnerWorkings";
 import NotFound from "@/pages/not-found";
 import { LiveLiquidations } from "@/components/LiveLiquidations";
 import { PositionNotifications } from "@/components/PositionNotifications";
-import { MPILogo } from "@/components/MPILogo";
 import { cn } from "@/lib/utils";
 import { Play, Square, AlertTriangle, FileText, Sun, Moon } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useTheme } from "@/lib/theme-provider";
+import { useGlobalErrorHandler } from "@/hooks/use-global-error-handler";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -287,12 +287,14 @@ function CompactTradingControls() {
 }
 
 function AppContent() {
+  // Set up global error handler to report client errors to backend
+  useGlobalErrorHandler();
+
   return (
     <div className="min-h-screen bg-background text-foreground overflow-hidden">
       {/* Header blur backdrop */}
       <div className="fixed top-0 left-0 right-0 h-32 bg-gradient-to-b from-background via-background/95 to-transparent backdrop-blur-md z-30 pointer-events-none" />
 
-      <MPILogo />
       <FloatingNav />
       <CompactTradingControls />
 

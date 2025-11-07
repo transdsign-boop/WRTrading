@@ -14,6 +14,8 @@ import {
   type InsertTradingConfig,
   type AssetStrategyConfig,
   type InsertAssetStrategyConfig,
+  type ErrorLog,
+  type InsertErrorLog,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -21,8 +23,9 @@ import {
   tradingAssets,
   tradingConfig,
   assetStrategyConfig,
+  errorLogs,
 } from "@shared/schema";
-import { eq, desc, sql, and } from "drizzle-orm";
+import { eq, desc, sql, and, gte } from "drizzle-orm";
 import type { IStorage } from "./storage";
 
 export class DbStorage implements IStorage {
@@ -304,5 +307,63 @@ export class DbStorage implements IStorage {
     }
 
     return query;
+  }
+
+  // Error Log methods
+  async getErrorLogs(filter?: {
+    level?: string;
+    category?: string;
+    symbol?: string;
+    limit?: number;
+    since?: Date;
+  }): Promise<ErrorLog[]> {
+    let query = db.select().from(errorLogs).orderBy(desc(errorLogs.timestamp));
+
+    // Build filter conditions
+    const conditions: any[] = [];
+    if (filter?.level) {
+      conditions.push(eq(errorLogs.level, filter.level));
+    }
+    if (filter?.category) {
+      conditions.push(eq(errorLogs.category, filter.category));
+    }
+    if (filter?.symbol) {
+      conditions.push(eq(errorLogs.symbol, filter.symbol));
+    }
+    if (filter?.since) {
+      conditions.push(gte(errorLogs.timestamp, filter.since));
+    }
+
+    // Apply filters
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+
+    // Apply limit
+    if (filter?.limit) {
+      return query.limit(filter.limit);
+    }
+
+    return query;
+  }
+
+  async createErrorLog(log: InsertErrorLog): Promise<ErrorLog> {
+    const result = await db.insert(errorLogs).values(log).returning();
+    return result[0];
+  }
+
+  async clearErrorLogs(): Promise<void> {
+    await db.delete(errorLogs);
+  }
+
+  async getErrorLogsCounts(): Promise<{ errors: number; warnings: number; info: number; total: number }> {
+    const allLogs = await db.select().from(errorLogs);
+
+    return {
+      errors: allLogs.filter(l => l.level === "ERROR").length,
+      warnings: allLogs.filter(l => l.level === "WARNING").length,
+      info: allLogs.filter(l => l.level === "INFO").length,
+      total: allLogs.length,
+    };
   }
 }

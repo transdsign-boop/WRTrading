@@ -1,7 +1,10 @@
 /**
  * Centralized error logger for trading system
- * Captures all errors with timestamps for review
+ * Captures all errors with timestamps for review and persists to database
  */
+
+import { storage } from "./storage";
+import type { ErrorLog as DbErrorLog } from "@shared/schema";
 
 interface ErrorLog {
   id: string;
@@ -9,14 +12,14 @@ interface ErrorLog {
   level: "ERROR" | "WARNING" | "INFO";
   category: string;
   message: string;
-  details?: string;
-  symbol?: string;
-  positionId?: string;
+  details?: string | null;
+  symbol?: string | null;
+  positionId?: string | null;
 }
 
 class ErrorLogger {
   private logs: ErrorLog[] = [];
-  private maxLogs = 1000; // Keep last 1000 logs in memory
+  private maxLogs = 100; // Keep last 100 logs in memory for quick access
 
   /**
    * Log an error
@@ -33,10 +36,16 @@ class ErrorLogger {
       positionId,
     };
 
-    this.logs.unshift(log); // Add to beginning
+    // Add to in-memory logs
+    this.logs.unshift(log);
     if (this.logs.length > this.maxLogs) {
-      this.logs.pop(); // Remove oldest
+      this.logs.pop();
     }
+
+    // Persist to database (async, don't wait)
+    this.persistToDatabase(log).catch(err => {
+      console.error("Failed to persist error log to database:", err);
+    });
 
     // Also log to console with formatting
     console.error(`❌ [${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
@@ -60,10 +69,16 @@ class ErrorLogger {
       positionId,
     };
 
+    // Add to in-memory logs
     this.logs.unshift(log);
     if (this.logs.length > this.maxLogs) {
       this.logs.pop();
     }
+
+    // Persist to database (async, don't wait)
+    this.persistToDatabase(log).catch(err => {
+      console.error("Failed to persist warning log to database:", err);
+    });
 
     console.warn(`⚠️  [${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
     if (details) {
@@ -86,66 +101,61 @@ class ErrorLogger {
       positionId,
     };
 
+    // Add to in-memory logs
     this.logs.unshift(log);
     if (this.logs.length > this.maxLogs) {
       this.logs.pop();
     }
 
+    // Persist to database (async, don't wait)
+    this.persistToDatabase(log).catch(err => {
+      console.error("Failed to persist info log to database:", err);
+    });
+
     console.log(`ℹ️  [${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
   }
 
   /**
-   * Get all logs
+   * Get all logs from database
    */
-  getLogs(filter?: {
+  async getLogs(filter?: {
     level?: ErrorLog["level"];
     category?: string;
     symbol?: string;
     limit?: number;
     since?: Date;
-  }): ErrorLog[] {
-    let filtered = this.logs;
-
-    if (filter) {
-      if (filter.level) {
-        filtered = filtered.filter(log => log.level === filter.level);
-      }
-      if (filter.category) {
-        filtered = filtered.filter(log => log.category === filter.category);
-      }
-      if (filter.symbol) {
-        filtered = filtered.filter(log => log.symbol === filter.symbol);
-      }
-      if (filter.since) {
-        const sinceDate = filter.since;
-        filtered = filtered.filter(log => log.timestamp >= sinceDate);
-      }
-      if (filter.limit) {
-        filtered = filtered.slice(0, filter.limit);
-      }
-    }
-
-    return filtered;
+  }): Promise<DbErrorLog[]> {
+    return await storage.getErrorLogs(filter);
   }
 
   /**
-   * Get logs count by level
+   * Get logs count by level from database
    */
-  getLogsCounts(): { errors: number; warnings: number; info: number; total: number } {
-    return {
-      errors: this.logs.filter(l => l.level === "ERROR").length,
-      warnings: this.logs.filter(l => l.level === "WARNING").length,
-      info: this.logs.filter(l => l.level === "INFO").length,
-      total: this.logs.length,
-    };
+  async getLogsCounts(): Promise<{ errors: number; warnings: number; info: number; total: number }> {
+    return await storage.getErrorLogsCounts();
   }
 
   /**
-   * Clear all logs
+   * Clear all logs from database and memory
    */
-  clearLogs(): void {
+  async clearLogs(): Promise<void> {
     this.logs = [];
+    await storage.clearErrorLogs();
     console.log("🧹 Error logs cleared");
+  }
+
+  /**
+   * Persist log to database
+   */
+  private async persistToDatabase(log: ErrorLog): Promise<void> {
+    await storage.createErrorLog({
+      level: log.level,
+      category: log.category,
+      message: log.message,
+      details: log.details,
+      symbol: log.symbol,
+      positionId: log.positionId,
+    });
   }
 
   /**

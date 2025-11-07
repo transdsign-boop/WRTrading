@@ -11,6 +11,7 @@ export class OrderExecutor {
   private symbolPrecisionCache: Record<string, number> = {};
   private pricePrecisionCache: Record<string, number> = {};
   private priceTickSizeCache: Record<string, number> = {};
+  private minQuantityCache: Record<string, number> = {};
   private exchangeInfoFetched = false;
 
   async setAsterClient(client: AsterClient): Promise<void> {
@@ -41,6 +42,12 @@ export class OrderExecutor {
         if (priceFilter?.tickSize) {
           this.priceTickSizeCache[symbol.symbol] = parseFloat(priceFilter.tickSize);
         }
+
+        // Extract minimum quantity from LOT_SIZE filter
+        const lotSizeFilter = symbol.filters.find(f => f.filterType === 'LOT_SIZE');
+        if (lotSizeFilter?.minQty) {
+          this.minQuantityCache[symbol.symbol] = parseFloat(lotSizeFilter.minQty);
+        }
       }
 
       this.exchangeInfoFetched = true;
@@ -51,6 +58,7 @@ export class OrderExecutor {
       this.symbolPrecisionCache = {};
       this.pricePrecisionCache = {};
       this.priceTickSizeCache = {};
+      this.minQuantityCache = {};
     }
   }
 
@@ -85,6 +93,13 @@ export class OrderExecutor {
     // Round to nearest tick size, then fix floating point precision issues
     const rounded = Math.round(price / tickSize) * tickSize;
     return parseFloat(rounded.toFixed(precision));
+  }
+
+  /**
+   * Get minimum order quantity for a symbol
+   */
+  getMinQuantity(symbol: string): number {
+    return this.minQuantityCache[symbol] ?? 0;
   }
 
   /**

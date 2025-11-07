@@ -864,6 +864,22 @@ export class PositionMonitor {
 
           // Update if prices changed by more than 0.5% OR entry price differs OR orders are missing/wrong
           if (tpChange > 0.5 || slChange > 0.5 || entryPriceChange > 0.5 || !hasCorrectOrders) {
+            // CRITICAL: Check if position still has size on exchange
+            if (livePositionSize === 0) {
+              console.log(`⚠️  Position ${position.symbol} ${position.side} has 0 size on exchange, marking as closed`);
+              await this.closePositionWithReason(position, "CLOSED_ON_EXCHANGE");
+              continue; // Skip TP/SL update for closed position
+            }
+
+            // Verify position size is above minimum (prevent ReduceOnly errors)
+            const symbolInfo = await this.getSymbolInfo(position.symbol);
+            const minQty = symbolInfo?.minQuantity ?? 0;
+            if (livePositionSize < minQty) {
+              console.log(`⚠️  Position ${position.symbol} ${position.side} size ${livePositionSize} below minimum ${minQty}, marking as closed`);
+              await this.closePositionWithReason(position, "BELOW_MIN_SIZE");
+              continue;
+            }
+
             if (tpChange > 0.5 || slChange > 0.5 || entryPriceChange > 0.5) {
               console.log(`🔄 Updating TP/SL for ${position.symbol} ${position.side} - LIVE entry=$${liveEntryPrice.toFixed(4)} (DB entry=$${dbEntryPrice.toFixed(4)}), TP change: ${tpChange.toFixed(2)}%, SL change: ${slChange.toFixed(2)}%`);
             } else {
@@ -987,7 +1003,10 @@ export class PositionMonitor {
                 console.log(`🧹 Canceled orphaned order: ${symbol} ${order.type} #${order.orderId}`);
                 totalCanceled++;
               } catch (error: any) {
-                console.warn(`⚠️  Failed to cancel orphaned order #${order.orderId}: ${error.message}`);
+                // Silently ignore "Unknown order sent" errors (order already gone)
+                if (!error.message?.includes("Unknown order sent")) {
+                  console.warn(`⚠️  Failed to cancel orphaned order #${order.orderId}: ${error.message}`);
+                }
               }
             }
           }
@@ -1001,6 +1020,19 @@ export class PositionMonitor {
       }
     } catch (error: any) {
       console.error("Error cleaning up orphaned orders:", error.message);
+    }
+  }
+
+  /**
+   * Get symbol info (minimum quantity, etc.)
+   */
+  private async getSymbolInfo(symbol: string): Promise<{ minQuantity: number } | null> {
+    try {
+      const minQuantity = orderExecutor.getMinQuantity(symbol);
+      return { minQuantity };
+    } catch (error: any) {
+      console.error(`Error getting symbol info for ${symbol}:`, error.message);
+      return null;
     }
   }
 }

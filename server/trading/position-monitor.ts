@@ -905,6 +905,12 @@ export class PositionMonitor {
       return;
     }
 
+    // CRITICAL: Disable orphaned order cleanup when multiple credentials share the same exchange account
+    // This prevents one credential's cleanup from cancelling another credential's TP/SL orders
+    // TODO: Re-enable this with proper credential isolation once we have separate exchange accounts
+    console.log('🧹 Orphaned order cleanup disabled (multiple credentials share same exchange account)');
+    return;
+
     try {
       // Get all open positions from database
       const openPositions = await storage.getOpenPositions(this.credentialId!);

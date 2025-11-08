@@ -20,15 +20,16 @@ export function useLiquidations() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Fetch historical liquidations first (last 200 from database)
+    // Fetch historical liquidations first (last 5000 from database to match backend percentile calculation)
     setIsLoading(true);
-    fetch("/api/liquidations?limit=200")
+    fetch("/api/liquidations?limit=5000")
       .then((res) => res.json())
       .then((data) => {
         const historicalLiquidations = data.map((l: any) => ({
           ...l,
           timestamp: new Date(l.timestamp),
         }));
+        // Keep all 5000 in memory for accurate percentile calculations
         setLiquidations(historicalLiquidations);
         console.log(`Loaded ${historicalLiquidations.length} historical liquidations from database`);
         setIsLoading(false);
@@ -68,7 +69,8 @@ export function useLiquidations() {
           };
 
           console.log(`📡 Liquidation received: ${newLiquidation.pair} - Actionable: ${newLiquidation.isActionable}`);
-          setLiquidations((prev) => [newLiquidation, ...prev].slice(0, 200));
+          // Keep up to 5000 for accurate percentile calculations (matching backend)
+          setLiquidations((prev) => [newLiquidation, ...prev].slice(0, 5000));
         }
       } catch (err) {
         console.error("Error parsing WebSocket message:", err);

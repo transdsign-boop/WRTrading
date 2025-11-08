@@ -563,7 +563,9 @@ export class OrderExecutor {
     const slPriceStr = slPrice.toString();
 
     console.log(`📝 Placing TP/SL orders for ${symbol}:`);
-    console.log(`   Position: ${positionSide}, Close Side: ${closeSide}`);
+    console.log(`   Position Side: ${positionSide}`);
+    console.log(`   Close Side (for TP/SL orders): ${closeSide}`);
+    console.log(`   Hedge Mode: ${hedgeModeEnabled}`);
     console.log(`   Quantity: ${quantityStr} (precision: ${qtyPrecision})`);
     console.log(`   TP Price: ${tpPriceStr} (rounded to tick size)`);
     console.log(`   SL Price: ${slPriceStr} (rounded to tick size)`);
@@ -591,6 +593,8 @@ export class OrderExecutor {
       tpOrderParams.reduceOnly = true;
     }
 
+    console.log(`   📤 TP Order Params:`, JSON.stringify(tpOrderParams));
+
     // Place Take Profit order
     const tpOrder = await this.asterClient.placeOrder(tpOrderParams);
     console.log(`   ✅ TP order placed: ${tpOrder.orderId}`);
@@ -613,6 +617,8 @@ export class OrderExecutor {
       // In one-way mode, explicitly set reduceOnly
       slOrderParams.reduceOnly = true;
     }
+
+    console.log(`   📤 SL Order Params:`, JSON.stringify(slOrderParams));
 
     // Place Stop Loss order
     const slOrder = await this.asterClient.placeOrder(slOrderParams);

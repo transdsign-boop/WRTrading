@@ -350,7 +350,8 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
   const { data: historical = [], isLoading, error } = useQuery<any[]>({
     queryKey: ["historical-liquidations"],
     queryFn: async () => {
-      const res = await fetch("/api/liquidations?limit=100");
+      // Use 5000 to match backend percentile calculation for consistency
+      const res = await fetch("/api/liquidations?limit=5000");
       if (!res.ok) throw new Error("Failed to fetch");
       const data = await res.json();
       console.log("Historical liquidations fetched:", data.length);

@@ -29,12 +29,12 @@ export interface IStorage {
   createLiquidationEvent(event: InsertLiquidationEvent): Promise<LiquidationEvent>;
 
   getTrades(limit?: number, credentialId?: string): Promise<Trade[]>;
-  createTrade(trade: InsertTrade): Promise<Trade>;
+  createTrade(trade: InsertTrade, credentialId?: string): Promise<Trade>;
   updateTrade(id: string, trade: Partial<InsertTrade>): Promise<Trade | undefined>;
 
   getPositions(openOnly?: boolean): Promise<Position[]>;
   getPosition(id: string): Promise<Position | undefined>;
-  createPosition(position: InsertPosition): Promise<Position>;
+  createPosition(position: InsertPosition, credentialId?: string): Promise<Position>;
   updatePosition(id: string, position: Partial<InsertPosition>): Promise<Position | undefined>;
 
   getTradingAssets(): Promise<TradingAsset[]>;

@@ -37,7 +37,16 @@
       "Bash(timeout 5 curl:*)",
       "Bash(/tmp/pos.json)",
       "Bash(timeout 15 npm run dev:*)",
-      "Bash(timeout 5 tail -20 /tmp/server.log)"
+      "Bash(timeout 5 tail -20 /tmp/server.log)",
+      "Bash(npx tsc:*)",
+      "Bash(jobs:*)",
+      "Bash(/dev/null)",
+      "Bash(chmod:*)",
+      "Bash(./restart-server.sh:*)",
+      "Bash(/dev/null sleep 5 ps aux)",
+      "Bash(/dev/null sleep 2 ps aux)",
+      "Bash(/dev/null sleep 3 ps aux)",
+      "Bash(/dev/null sleep 3 rm -f /tmp/server.log ps aux)"
     ],
     "deny": [],
     "ask": []

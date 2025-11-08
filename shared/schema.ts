@@ -76,6 +76,7 @@ export const positions = pgTable("positions", {
   takeProfitOrderId: text("take_profit_order_id"), // TP order ID from exchange
   stopLossOrderId: text("stop_loss_order_id"), // SL order ID from exchange
   closeReason: text("close_reason"), // 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL', 'EMERGENCY'
+  source: text("source").notNull().default("BOT_CREATED"), // 'BOT_CREATED' or 'IMPORTED' - tracks if position was opened by bot or imported from exchange
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   closedAt: timestamp("closed_at"),
@@ -144,6 +145,7 @@ export const insertAssetStrategyConfigSchema = createInsertSchema(assetStrategyC
 
 export const insertPositionSchema = createInsertSchema(positions).omit({
   id: true,
+  credentialId: true,
   createdAt: true,
   updatedAt: true,
   closedAt: true,
@@ -151,6 +153,7 @@ export const insertPositionSchema = createInsertSchema(positions).omit({
 
 export const insertTradeSchema = createInsertSchema(trades).omit({
   id: true,
+  credentialId: true,
   executedAt: true,
 });
 

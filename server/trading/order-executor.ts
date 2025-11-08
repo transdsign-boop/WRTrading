@@ -6,6 +6,7 @@ import { errorLogger } from "../error-logger";
 
 export class OrderExecutor {
   private asterClient: AsterClient | null = null;
+  private credentialId: string | null = null;
   private retryAttempts = 3;
   private retryDelayMs = 1000;
   private symbolPrecisionCache: Record<string, number> = {};
@@ -14,8 +15,9 @@ export class OrderExecutor {
   private minQuantityCache: Record<string, number> = {};
   private exchangeInfoFetched = false;
 
-  async setAsterClient(client: AsterClient): Promise<void> {
+  async setAsterClient(client: AsterClient, credentialId: string): Promise<void> {
     this.asterClient = client;
+    this.credentialId = credentialId;
     // Fetch exchange info on initialization
     await this.fetchExchangeInfo();
   }
@@ -266,7 +268,7 @@ export class OrderExecutor {
         status: "executed",
       };
 
-      const trade = await storage.createTrade(tradeData);
+      const trade = await storage.createTrade(tradeData, this.credentialId!);
 
       return {
         ...orderResult,
@@ -335,7 +337,7 @@ export class OrderExecutor {
           status: "executed",
         };
 
-        await storage.createTrade(tradeData);
+        await storage.createTrade(tradeData, this.credentialId!);
       }
 
       return orderResult;

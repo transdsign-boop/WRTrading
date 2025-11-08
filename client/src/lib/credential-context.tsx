@@ -44,12 +44,17 @@ export function CredentialProvider({ children }: { children: ReactNode }) {
 
   // Set initial selected credential (from localStorage, active one, or first one)
   useEffect(() => {
-    if (credentials.length > 0 && !selectedCredentialId) {
-      // Try to find the active credential, otherwise use the first one
-      const active = credentials.find(c => c.isActive);
-      const initialId = active?.id || credentials[0].id;
-      setSelectedCredentialId(initialId);
-      localStorage.setItem(STORAGE_KEY, initialId);
+    if (credentials.length > 0) {
+      // Validate that the currently selected credential still exists
+      const currentStillExists = selectedCredentialId && credentials.some(c => c.id === selectedCredentialId);
+
+      if (!currentStillExists) {
+        // Current selection is invalid or missing, choose a new one
+        const active = credentials.find(c => c.isActive);
+        const initialId = active?.id || credentials[0].id;
+        setSelectedCredentialId(initialId);
+        localStorage.setItem(STORAGE_KEY, initialId);
+      }
     }
   }, [credentials, selectedCredentialId]);
 

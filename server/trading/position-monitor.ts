@@ -15,10 +15,12 @@ export class PositionMonitor {
   private tpSlUpdateIntervalMs = 30000; // 30 seconds for TP/SL updates
   private orphanedOrderCleanupIntervalMs = 30000; // 30 seconds for orphaned order cleanup
   private asterClient: AsterClient | null = null;
+  private credentialId: string | null = null;
   private isSyncing = false; // Prevent concurrent syncs
 
-  setAsterClient(client: AsterClient): void {
+  setAsterClient(client: AsterClient, credentialId: string): void {
     this.asterClient = client;
+    this.credentialId = credentialId;
   }
 
   /**
@@ -491,6 +493,7 @@ export class PositionMonitor {
       }
 
       // Check each exchange position for missing DB record
+      // Import them as IMPORTED so they show in Active Trades but not in Stats
       let created = 0;
       for (const exPos of exchangePositions) {
         const size = parseFloat(exPos.positionAmt);
@@ -501,7 +504,7 @@ export class PositionMonitor {
 
         if (!dbPositionMap.has(key)) {
           console.log(`⚠️  RECONCILIATION: Found exchange position without DB record!`);
-          console.log(`   Creating DB record for ${exPos.symbol} ${side}`);
+          console.log(`   Creating DB record for ${exPos.symbol} ${side} (marking as IMPORTED)`);
 
           // Get strategy config for this symbol
           const configs = await storage.getAssetStrategyConfigs();
@@ -519,7 +522,7 @@ export class PositionMonitor {
             ? entryPrice * (1 - slPercent / 100)
             : entryPrice * (1 + slPercent / 100);
 
-          // Create position record
+          // Create position record marked as IMPORTED
           await storage.createPosition({
             symbol: exPos.symbol,
             side,
@@ -534,20 +537,21 @@ export class PositionMonitor {
             unrealizedPnl: exPos.unRealizedProfit,
             realizedPnl: "0",
             status: "OPEN",
+            source: "IMPORTED", // Mark as imported from exchange
             asterPositionId: null,
             takeProfitOrderId: null,
             stopLossOrderId: null,
-          });
+          }, this.credentialId!);
 
           created++;
-          console.log(`✅ Created DB record for ${exPos.symbol} ${side}`);
+          console.log(`✅ Created DB record for ${exPos.symbol} ${side} (IMPORTED)`);
         }
       }
 
       if (created > 0) {
-        console.log(`🔧 RECONCILIATION COMPLETE: Created ${created} missing position records`);
+        console.log(`🔧 RECONCILIATION COMPLETE: Created ${created} missing position records (all marked as IMPORTED)`);
       } else {
-        console.log(`✅ RECONCILIATION COMPLETE: All exchange positions have DB records`);
+        console.log(`✅ RECONCILIATION COMPLETE: All exchange positions are tracked`);
       }
 
       // Now run normal sync to handle closures
@@ -665,7 +669,7 @@ export class PositionMonitor {
               status: "executed" as const,
             };
 
-            await storage.createTrade(tradeData);
+            await storage.createTrade(tradeData, this.credentialId!);
 
             // Mark as closed
             await positionManager.closePosition(

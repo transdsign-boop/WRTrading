@@ -18,6 +18,7 @@ import { Settings2, Save, RefreshCw, Copy } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCredentialContext } from "@/lib/credential-context";
+import { AssetSelector } from "@/components/AssetSelector";
 
 interface TradingConfig {
   id: string;
@@ -80,15 +81,8 @@ export function StrategyConfig() {
     enabled: !!selectedCredentialId,
   });
 
-  // Fetch enabled trading assets
-  const { data: enabledAssets = [] } = useQuery<string[]>({
-    queryKey: ["enabled-assets"],
-    queryFn: async () => {
-      const res = await fetch("/api/trading-assets/enabled");
-      if (!res.ok) throw new Error("Failed to fetch enabled assets");
-      return res.json();
-    },
-  });
+  // Derive enabled assets from strategies for this credential
+  const enabledAssets = strategies.filter(s => s.enabled).map(s => s.symbol);
 
   const updateGlobalMutation = useMutation({
     mutationFn: async (config: Partial<TradingConfig>) => {
@@ -202,6 +196,7 @@ export function StrategyConfig() {
             dcaMultiplier: localStrategy.dcaMultiplier,
             maxPositionSizePercent: localStrategy.maxPositionSizePercent,
             cooldownSeconds: localStrategy.cooldownSeconds,
+            credentialId: selectedCredentialId,
           }),
         }).then((res) => {
           if (!res.ok) throw new Error(`Failed to update ${symbol}`);
@@ -238,6 +233,7 @@ export function StrategyConfig() {
           body: JSON.stringify({
             symbol,
             [field]: value,
+            credentialId: selectedCredentialId,
           }),
         }).then((res) => {
           if (!res.ok) throw new Error(`Failed to update ${symbol}`);
@@ -310,6 +306,9 @@ export function StrategyConfig() {
           </p>
         </div>
       )}
+
+      {/* Asset Selection */}
+      <AssetSelector />
 
       <div className="grid gap-6 md:grid-cols-2">
         {/* Global Configuration */}

@@ -82,7 +82,7 @@ export class TradingEngineManager {
 
     // Create trading engine instance
     const tradingEngine = new TradingEngine();
-    await tradingEngine.initialize(asterClient);
+    await tradingEngine.initialize(asterClient, credentialId);
 
     // Create liquidation stream
     const liquidationWs = asterClient.createLiquidationStream(

@@ -11,6 +11,7 @@ import { errorLogger } from "../error-logger";
 export class TradingEngine {
   private isRunning = false;
   private asterClient: AsterClient | null = null;
+  private credentialId: string | null = null;
 
   // CRITICAL: Prevent race conditions and duplicates
   private processingLocks: Map<string, Promise<void>> = new Map();
@@ -19,12 +20,14 @@ export class TradingEngine {
   private readonly MIN_ENTRY_SPACING_MS = 3000; // 3 seconds minimum between entries for same symbol
 
   /**
-   * Initialize trading engine with Aster client
+   * Initialize trading engine with Aster client and credential ID
    */
-  async initialize(asterClient: AsterClient): Promise<void> {
+  async initialize(asterClient: AsterClient, credentialId: string): Promise<void> {
     this.asterClient = asterClient;
-    await orderExecutor.setAsterClient(asterClient);
-    positionMonitor.setAsterClient(asterClient);
+    this.credentialId = credentialId;
+    await orderExecutor.setAsterClient(asterClient, credentialId);
+    positionMonitor.setAsterClient(asterClient, credentialId);
+    positionManager.setCredentialId(credentialId);
     console.log("🚀 Trading engine initialized");
   }
 
@@ -148,7 +151,7 @@ export class TradingEngine {
               leverage: null,
               asterOrderId: null,
               status: "executed" as const,
-            });
+            }, this.credentialId!);
 
             console.log(`   ✅ Closed in DB - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`);
             syncedCount++;
@@ -246,6 +249,7 @@ export class TradingEngine {
 
       const accountInfo = await this.asterClient.getAccountInfo();
       const availableBalance = parseFloat(accountInfo.availableBalance);
+      const totalBalance = parseFloat(accountInfo.totalBalance);
 
       if (availableBalance <= 0) {
         console.log(`❌ No available balance for trading`);
@@ -372,7 +376,7 @@ export class TradingEngine {
       // 5. Execute trade
       if (existingPosition) {
         // DCA into existing position (same direction)
-        await this.executeDca(existingPosition, signal, availableBalance);
+        await this.executeDca(existingPosition, signal, availableBalance, totalBalance);
       } else {
         // Open new position
         await this.executeNewPosition(signal);
@@ -433,7 +437,7 @@ export class TradingEngine {
   /**
    * Execute DCA into existing position
    */
-  private async executeDca(existingPosition: any, signal: any, availableBalance: number): Promise<void> {
+  private async executeDca(existingPosition: any, signal: any, availableBalance: number, totalBalance: number): Promise<void> {
     try {
       // Calculate DCA size
       const dcaSize = await signalGenerator.calculateDcaSize(
@@ -441,7 +445,8 @@ export class TradingEngine {
         signal.liquidationSizeUsd,
         signal.percentile,
         availableBalance,
-        signal.strategyConfig
+        signal.strategyConfig,
+        totalBalance
       );
 
       if (dcaSize <= 0) {

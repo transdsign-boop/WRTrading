@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 
 export interface AccountInfo {
   totalBalance: string;
@@ -30,6 +30,7 @@ export function useAccount(credentialId?: string | null) {
     },
     enabled: !!credentialId, // Only run if we have a credentialId
     refetchInterval: 5000, // Refresh every 5 seconds
+    placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
     retry: false,
   });
 }

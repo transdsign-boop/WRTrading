@@ -1,6 +1,6 @@
 import { useAccount, useCredentials } from "@/hooks/use-account";
 import { usePerformance } from "@/hooks/use-performance";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { TrendingUp, TrendingDown, Edit2, Check, X } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
@@ -44,6 +44,7 @@ export default function Stats() {
     },
     enabled: !!selectedCredentialId,
     refetchInterval: 5000,
+    placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
   const { data: tradingConfig } = useQuery<TradingConfig>({
@@ -58,6 +59,7 @@ export default function Stats() {
     },
     enabled: !!selectedCredentialId,
     refetchInterval: 10000,
+    placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
   const winRate = performance?.winRate ?? 0;

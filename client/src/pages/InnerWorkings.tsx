@@ -1,4 +1,3 @@
-import { AssetSelector } from "@/components/AssetSelector";
 import { StrategyConfig } from "@/components/trading/StrategyConfig";
 import { ApiKeyForm } from "@/components/ApiKeyForm";
 import { ConnectionStatus } from "@/components/ConnectionStatus";
@@ -8,6 +7,16 @@ import { useState } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { InsertApiCredential } from "@shared/schema";
+import { Edit2, Trash2 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 interface Credential {
   id: string;
@@ -19,15 +28,16 @@ interface Credential {
 }
 
 export default function InnerWorkings() {
-  const [activeSection, setActiveSection] = useState<"assets" | "strategy" | "settings">("assets");
+  const [activeSection, setActiveSection] = useState<"strategy" | "settings">("strategy");
   const [isLoading, setIsLoading] = useState(false);
+  const [editingCredential, setEditingCredential] = useState<Credential | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", apiKey: "", apiSecret: "" });
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
   const sections = [
-    { id: "assets" as const, label: "Asset Selection" },
     { id: "strategy" as const, label: "Strategy Config" },
-    { id: "settings" as const, label: "Settings" },
+    { id: "settings" as const, label: "API Settings" },
   ];
 
   // Fetch existing credentials
@@ -68,12 +78,113 @@ export default function InnerWorkings() {
       queryClient.invalidateQueries({ queryKey: ["credentials"] });
       queryClient.invalidateQueries({ queryKey: ["account"] });
 
-      alert("Credentials saved and validated successfully!");
+      toast({
+        title: "Success",
+        description: "Credentials saved and validated successfully!",
+      });
     } catch (error: any) {
       console.error("Error saving credentials:", error);
-      alert(`Failed to save credentials: ${error.message}`);
+      toast({
+        title: "Error",
+        description: `Failed to save credentials: ${error.message}`,
+        variant: "destructive",
+      });
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: Partial<InsertApiCredential> }) => {
+      const response = await fetch(`/api/credentials/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to update credential");
+      }
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["credentials"] });
+      setEditingCredential(null);
+      toast({
+        title: "Success",
+        description: "Credential updated successfully!",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: `Failed to update credential: ${error.message}`,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await fetch(`/api/credentials/${id}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to delete credential");
+      }
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["credentials"] });
+      toast({
+        title: "Success",
+        description: "Credential deleted successfully!",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: `Failed to delete credential: ${error.message}`,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleEdit = (credential: Credential) => {
+    setEditingCredential(credential);
+    setEditForm({
+      name: credential.name,
+      apiKey: "",
+      apiSecret: "",
+    });
+  };
+
+  const handleUpdate = () => {
+    if (!editingCredential) return;
+
+    const updates: Partial<InsertApiCredential> = {};
+    if (editForm.name && editForm.name !== editingCredential.name) {
+      updates.name = editForm.name;
+    }
+    if (editForm.apiKey) updates.apiKey = editForm.apiKey;
+    if (editForm.apiSecret) updates.apiSecret = editForm.apiSecret;
+
+    if (Object.keys(updates).length === 0) {
+      toast({
+        title: "No changes",
+        description: "No changes were made",
+      });
+      setEditingCredential(null);
+      return;
+    }
+
+    updateMutation.mutate({ id: editingCredential.id, data: updates });
+  };
+
+  const handleDelete = (credential: Credential) => {
+    if (confirm(`Are you sure you want to delete "${credential.name}"? This action cannot be undone.`)) {
+      deleteMutation.mutate(credential.id);
     }
   };
 
@@ -98,19 +209,10 @@ export default function InnerWorkings() {
 
       {/* Content */}
       <div className="mt-12">
-        {activeSection === "assets" && (
-          <div className="space-y-8">
-            <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase">
-              Select Assets to Trade
-            </h2>
-            <AssetSelector />
-          </div>
-        )}
-
         {activeSection === "strategy" && (
           <div className="space-y-8">
             <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase">
-              Configure Strategy Parameters
+              Trading Strategy & Assets
             </h2>
             <StrategyConfig />
           </div>
@@ -162,6 +264,22 @@ export default function InnerWorkings() {
                           <span className="text-xs px-2 py-1 rounded-full bg-lime-500/10 text-lime-400 dark:text-lime-400 light:text-black border border-lime-500/20 dark:border-lime-500/20 light:border-zinc-400">
                             Active
                           </span>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleEdit(cred)}
+                            className="h-8 w-8 text-zinc-400 hover:text-zinc-200"
+                          >
+                            <Edit2 className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleDelete(cred)}
+                            className="h-8 w-8 text-zinc-400 hover:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
                       </div>
                     ))}
@@ -199,6 +317,63 @@ export default function InnerWorkings() {
           </div>
         )}
       </div>
+
+      {/* Edit Credential Dialog */}
+      <Dialog open={!!editingCredential} onOpenChange={(open) => !open && setEditingCredential(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Credential</DialogTitle>
+            <DialogDescription>
+              Update the name or API credentials. Leave API fields blank to keep existing values.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-name">Name</Label>
+              <Input
+                id="edit-name"
+                value={editForm.name}
+                onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                placeholder="Credential name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-api-key">API Key (optional)</Label>
+              <Input
+                id="edit-api-key"
+                type="password"
+                value={editForm.apiKey}
+                onChange={(e) => setEditForm({ ...editForm, apiKey: e.target.value })}
+                placeholder="Leave blank to keep current"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-api-secret">API Secret (optional)</Label>
+              <Input
+                id="edit-api-secret"
+                type="password"
+                value={editForm.apiSecret}
+                onChange={(e) => setEditForm({ ...editForm, apiSecret: e.target.value })}
+                placeholder="Leave blank to keep current"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setEditingCredential(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleUpdate}
+              disabled={updateMutation.isPending}
+            >
+              {updateMutation.isPending ? "Saving..." : "Save Changes"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

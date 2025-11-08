@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { useAccount } from "@/hooks/use-account";
 import { useCredentialContext } from "@/lib/credential-context";
 import { ArrowUpRight, ArrowDownRight, Circle, X } from "lucide-react";
@@ -52,6 +52,7 @@ export default function Home() {
     },
     enabled: !!selectedCredentialId,
     refetchInterval: 5000,
+    placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
   const { data: allTrades = [] } = useQuery<Trade[]>({
@@ -66,6 +67,7 @@ export default function Home() {
     },
     enabled: !!selectedCredentialId,
     refetchInterval: 5000,
+    placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
   const { data: strategyConfigs = [] } = useQuery<StrategyConfig[]>({
@@ -80,6 +82,7 @@ export default function Home() {
     },
     enabled: !!selectedCredentialId,
     refetchInterval: 10000,
+    placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
   const closePositionMutation = useMutation({

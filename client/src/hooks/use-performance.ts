@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 
 export interface TradingPerformance {
   totalTrades: number;
@@ -30,5 +30,6 @@ export function usePerformance(credentialId?: string | null) {
     queryFn: () => fetchPerformance(credentialId || undefined),
     enabled: !!credentialId, // Only run if we have a credentialId
     refetchInterval: 10000, // Refetch every 10 seconds
+    placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 }

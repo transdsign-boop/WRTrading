@@ -131,6 +131,100 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // PATCH /api/credentials/:id - Update a credential
+  app.patch("/api/credentials/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const updates: Partial<InsertApiCredential> = {};
+
+      // Get existing credential
+      const existing = await storage.getApiCredential(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Credential not found" });
+      }
+
+      // Validate and prepare updates
+      if (req.body.name) updates.name = req.body.name;
+
+      // If API credentials are being updated, validate them
+      if (req.body.apiKey || req.body.apiSecret) {
+        const testClient = new AsterClient({
+          apiKey: req.body.apiKey || existing.apiKey,
+          apiSecret: req.body.apiSecret || existing.apiSecret,
+        });
+
+        try {
+          await testClient.getAccountInfo();
+          if (req.body.apiKey) updates.apiKey = req.body.apiKey;
+          if (req.body.apiSecret) updates.apiSecret = req.body.apiSecret;
+        } catch (error: any) {
+          return res.status(400).json({
+            message: "Invalid API credentials: " + error.message,
+          });
+        }
+      }
+
+      // Update credential
+      const updated = await storage.updateApiCredential(id, updates);
+
+      if (!updated) {
+        return res.status(404).json({ message: "Credential not found" });
+      }
+
+      res.json({
+        success: true,
+        credential: {
+          id: updated.id,
+          name: updated.name,
+          exchange: updated.exchange,
+          isActive: updated.isActive,
+          createdAt: updated.createdAt,
+          apiKeyPreview: updated.apiKey.substring(0, 8) + "...",
+        },
+      });
+    } catch (error: any) {
+      console.error("Error updating credential:", error);
+      errorLogger.logError("API", "Error updating credential", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // DELETE /api/credentials/:id - Delete a credential
+  app.delete("/api/credentials/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      // Check if credential exists
+      const existing = await storage.getApiCredential(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Credential not found" });
+      }
+
+      // Stop trading engine if running
+      try {
+        await tradingEngineManager.stopEngine(id);
+      } catch (error) {
+        console.warn("Failed to stop trading engine:", error);
+      }
+
+      // Delete credential
+      const deleted = await storage.deleteApiCredential(id);
+
+      if (!deleted) {
+        return res.status(500).json({ message: "Failed to delete credential" });
+      }
+
+      res.json({
+        success: true,
+        message: `Credential "${existing.name}" deleted successfully`,
+      });
+    } catch (error: any) {
+      console.error("Error deleting credential:", error);
+      errorLogger.logError("API", "Error deleting credential", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // POST /api/credentials/:id/activate - Set a credential as active
   app.post("/api/credentials/:id/activate", async (req, res) => {
     try {

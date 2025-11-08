@@ -183,16 +183,18 @@ export class SignalGenerator {
     liquidationSizeUsd: number,
     percentile: number,
     availableBalance: number,
-    config: AssetStrategyConfig
+    config: AssetStrategyConfig,
+    totalBalance: number
   ): Promise<number> {
     const currentTotalCost = parseFloat(existingPosition.totalCostUsd);
     const maxPercent = parseFloat(config.maxPositionSizePercent);
     const leverage = config.leverage || 1;
 
-    // Max size is based on notional value after leverage
-    // If balance = $100, leverage = 10x, maxPercent = 20%:
+    // FIXED: Use totalBalance instead of availableBalance for max size calculation
+    // This prevents positions from being blocked as available balance shrinks
+    // If total balance = $100, leverage = 10x, maxPercent = 20%:
     // maxSize = $100 * 10 * 20% = $200 notional (uses $20 margin)
-    const maxSize = (availableBalance * leverage * maxPercent) / 100;
+    const maxSize = (totalBalance * leverage * maxPercent) / 100;
 
     // Calculate how much room we have left
     const remainingRoom = maxSize - currentTotalCost;

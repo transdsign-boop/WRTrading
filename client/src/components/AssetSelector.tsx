@@ -1,18 +1,46 @@
 import { useState, useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Coins, TrendingDown } from "lucide-react";
-import { useTradingAssets, useUpsertTradingAsset, useUpdateTradingAsset } from "@/hooks/use-trading-assets";
 import { useToast } from "@/hooks/use-toast";
+import { useCredentialContext } from "@/lib/credential-context";
+
+interface AssetStrategy {
+  id: string;
+  symbol: string;
+  enabled: boolean;
+  takeProfitPercent: string;
+  stopLossPercent: string;
+  leverage: number;
+  marginType: string;
+  minLiquidationPercentile: number;
+  basePositionSizePercent: string;
+  dcaMultiplier: string;
+  maxPositionSizePercent: string;
+  cooldownSeconds: number;
+}
 
 export function AssetSelector() {
-  const { data: tradingAssets, isLoading: assetsLoading } = useTradingAssets();
-  const upsertAsset = useUpsertTradingAsset();
+  const { selectedCredentialId } = useCredentialContext();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+
+  // Fetch strategies for the selected credential
+  const { data: strategies = [], isLoading: strategiesLoading } = useQuery<AssetStrategy[]>({
+    queryKey: ["trading-strategies", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/trading/strategies?credentialId=${selectedCredentialId}`
+        : "/api/trading/strategies";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch strategies");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+  });
 
   // Fetch liquidation counts from the API
   const { data: liquidationCounts, isLoading: countsLoading } = useQuery<Record<string, number>>({
@@ -26,7 +54,7 @@ export function AssetSelector() {
     },
   });
 
-  // Combine all assets from liquidation counts and trading assets
+  // Combine all assets from liquidation counts and strategies
   const allAssets = useMemo(() => {
     const assetMap = new Map<string, { symbol: string; isEnabled: boolean; count: number }>();
 
@@ -37,13 +65,13 @@ export function AssetSelector() {
       });
     }
 
-    // Update with trading asset preferences
-    if (tradingAssets) {
-      tradingAssets.forEach((asset) => {
-        const existing = assetMap.get(asset.symbol);
-        assetMap.set(asset.symbol, {
-          symbol: asset.symbol,
-          isEnabled: asset.isEnabled,
+    // Update with strategy preferences for this credential
+    if (strategies) {
+      strategies.forEach((strategy) => {
+        const existing = assetMap.get(strategy.symbol);
+        assetMap.set(strategy.symbol, {
+          symbol: strategy.symbol,
+          isEnabled: strategy.enabled,
           count: existing?.count || 0,
         });
       });
@@ -51,25 +79,17 @@ export function AssetSelector() {
 
     // Convert to array and sort by count (descending)
     return Array.from(assetMap.values()).sort((a, b) => b.count - a.count);
-  }, [liquidationCounts, tradingAssets]);
+  }, [liquidationCounts, strategies]);
 
-  const handleToggleAsset = async (symbol: string, currentState: boolean) => {
-    try {
-      const newState = !currentState;
-
-      // Update the asset
-      await upsertAsset.mutateAsync({
-        symbol,
-        isEnabled: newState,
-      });
-
-      // Also create/update the trading strategy
-      const strategyResponse = await fetch("/api/trading/strategies", {
+  const toggleAssetMutation = useMutation({
+    mutationFn: async ({ symbol, newState }: { symbol: string; newState: boolean }) => {
+      const response = await fetch("/api/trading/strategies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           symbol,
           enabled: newState,
+          credentialId: selectedCredentialId,
           // Include default values for new strategies
           takeProfitPercent: "2",
           stopLossPercent: "1",
@@ -83,28 +103,35 @@ export function AssetSelector() {
         }),
       });
 
-      if (!strategyResponse.ok) {
+      if (!response.ok) {
         throw new Error("Failed to update strategy");
       }
 
-      // Invalidate strategies cache to refresh the UI
-      queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
+      return response.json();
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
 
       toast({
-        title: newState ? "Enabled for trading" : "Disabled for trading",
-        description: `${symbol} ${newState ? "is now active" : "has been disabled"} with default strategy settings`,
+        title: variables.newState ? "Enabled for trading" : "Disabled for trading",
+        description: `${variables.symbol} ${variables.newState ? "is now active" : "has been disabled"}`,
       });
-    } catch (error: any) {
+    },
+    onError: (error: Error) => {
       toast({
         title: "Error",
         description: error.message,
         variant: "destructive",
       });
-    }
+    },
+  });
+
+  const handleToggleAsset = (symbol: string, currentState: boolean) => {
+    toggleAssetMutation.mutate({ symbol, newState: !currentState });
   };
 
   const enabledCount = allAssets.filter(a => a.isEnabled).length;
-  const isLoading = assetsLoading || countsLoading;
+  const isLoading = strategiesLoading || countsLoading;
 
   return (
     <Card>
@@ -119,7 +146,7 @@ export function AssetSelector() {
           </Badge>
         </div>
         <CardDescription>
-          Toggle assets to enable automated trading with default strategy. All liquidations are captured, but the trading engine will only act on enabled assets. Customize strategies in the Strategy Config tab.
+          Toggle assets to enable automated trading with default strategy. All liquidations are captured, but the trading engine will only act on enabled assets. Customize strategies for individual assets below.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -153,7 +180,7 @@ export function AssetSelector() {
                 <Switch
                   checked={asset.isEnabled}
                   onCheckedChange={() => handleToggleAsset(asset.symbol, asset.isEnabled)}
-                  disabled={upsertAsset.isPending}
+                  disabled={toggleAssetMutation.isPending}
                 />
               </div>
             ))}

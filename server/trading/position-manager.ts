@@ -3,6 +3,12 @@ import type { PositionWithPnL, TradingSignal } from "./types";
 import { storage } from "../storage";
 
 export class PositionManager {
+  private credentialId: string | null = null;
+
+  setCredentialId(credentialId: string): void {
+    this.credentialId = credentialId;
+  }
+
   /**
    * Create new position from trading signal
    */
@@ -31,7 +37,7 @@ export class PositionManager {
       stopLossOrderId: stopLossOrderId ?? null,
     };
 
-    return await storage.createPosition(positionData);
+    return await storage.createPosition(positionData, this.credentialId!);
   }
 
   /**

@@ -1,7 +1,7 @@
 import { useLiquidations } from "@/hooks/use-liquidations";
 import { useState, useEffect } from "react";
 import { X, History } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { useCredentialContext } from "@/lib/credential-context";
 
 interface Liquidation {
@@ -301,6 +301,7 @@ interface HistoricalModalProps {
 }
 
 function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: HistoricalModalProps) {
+  const { selectedCredentialId } = useCredentialContext();
   const [activeTab, setActiveTab] = useState<"liquidations" | "trades">("liquidations");
 
   // Initialize to 80% height on mount
@@ -356,6 +357,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
       return data;
     },
     refetchInterval: 2000, // Refetch every 2 seconds to stay in sync
+    placeholderData: keepPreviousData, // Keep showing previous data while loading
   });
 
   const { data: trades = [], isLoading: isLoadingTrades, error: tradesError } = useQuery<Trade[]>({
@@ -370,6 +372,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     },
     enabled: !!selectedCredentialId,
     refetchInterval: 2000,
+    placeholderData: keepPreviousData, // Keep showing previous credential's trades while loading
   });
 
   // Calculate percentile for a liquidation based on all historical liquidations

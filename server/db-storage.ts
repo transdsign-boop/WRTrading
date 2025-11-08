@@ -92,9 +92,9 @@ export class DbStorage implements IStorage {
     return query;
   }
 
-  async createTrade(trade: InsertTrade): Promise<Trade> {
-    const credentialId = await this.getActiveCredentialId();
-    const result = await db.insert(trades).values({ ...trade, credentialId }).returning();
+  async createTrade(trade: InsertTrade, credentialId?: string): Promise<Trade> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    const result = await db.insert(trades).values({ ...trade, credentialId: targetCredentialId }).returning();
     return result[0];
   }
 
@@ -130,9 +130,9 @@ export class DbStorage implements IStorage {
     return result[0];
   }
 
-  async createPosition(position: InsertPosition): Promise<Position> {
-    const credentialId = await this.getActiveCredentialId();
-    const result = await db.insert(positions).values({ ...position, credentialId }).returning();
+  async createPosition(position: InsertPosition, credentialId?: string): Promise<Position> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    const result = await db.insert(positions).values({ ...position, credentialId: targetCredentialId }).returning();
     return result[0];
   }
 
@@ -335,10 +335,14 @@ export class DbStorage implements IStorage {
     const targetCredentialId = credentialId || await this.getActiveCredentialId();
     if (!targetCredentialId) return [];
 
+    // Return ALL open positions (including imported ones) for display
     return db
       .select()
       .from(positions)
-      .where(and(eq(positions.credentialId, targetCredentialId), eq(positions.status, "OPEN")))
+      .where(and(
+        eq(positions.credentialId, targetCredentialId),
+        eq(positions.status, "OPEN")
+      ))
       .orderBy(desc(positions.createdAt));
   }
 
@@ -346,10 +350,15 @@ export class DbStorage implements IStorage {
     const targetCredentialId = credentialId || await this.getActiveCredentialId();
     if (!targetCredentialId) return [];
 
+    // Only return BOT_CREATED positions for stats/performance tracking
     return db
       .select()
       .from(positions)
-      .where(and(eq(positions.credentialId, targetCredentialId), eq(positions.status, "CLOSED")))
+      .where(and(
+        eq(positions.credentialId, targetCredentialId),
+        eq(positions.status, "CLOSED"),
+        eq(positions.source, "BOT_CREATED")
+      ))
       .orderBy(desc(positions.closedAt));
   }
 

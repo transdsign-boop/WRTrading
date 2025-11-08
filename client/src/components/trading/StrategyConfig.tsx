@@ -14,8 +14,10 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Settings2, Save, RefreshCw } from "lucide-react";
+import { Settings2, Save, RefreshCw, Copy } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCredentialContext } from "@/lib/credential-context";
 
 interface TradingConfig {
   id: string;
@@ -23,8 +25,6 @@ interface TradingConfig {
   hedgeModeEnabled: boolean;
   maxConcurrentPositions: number;
   maxCapitalPerAssetPercent: string;
-  emergencyStopLossPercent: string;
-  initialBalance?: string;
 }
 
 interface AssetStrategy {
@@ -49,24 +49,35 @@ export function StrategyConfig() {
   const [localStrategy, setLocalStrategy] = useState<Partial<AssetStrategy>>({});
   const [localGlobalConfig, setLocalGlobalConfig] = useState<Partial<TradingConfig>>({});
 
-  // Fetch global config
+  // Use the selected credential from the context
+  const { selectedCredentialId, selectedCredential } = useCredentialContext();
+
+  // Fetch global config for the selected credential
   const { data: globalConfig } = useQuery<TradingConfig>({
-    queryKey: ["trading-config"],
+    queryKey: ["trading-config", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/config");
+      const url = selectedCredentialId
+        ? `/api/trading/config?credentialId=${selectedCredentialId}`
+        : "/api/trading/config";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch config");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
   });
 
-  // Fetch all strategies
+  // Fetch all strategies for the selected credential
   const { data: strategies = [] } = useQuery<AssetStrategy[]>({
-    queryKey: ["trading-strategies"],
+    queryKey: ["trading-strategies", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/strategies");
+      const url = selectedCredentialId
+        ? `/api/trading/strategies?credentialId=${selectedCredentialId}`
+        : "/api/trading/strategies";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch strategies");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
   });
 
   // Fetch enabled trading assets
@@ -84,14 +95,17 @@ export function StrategyConfig() {
       const res = await fetch("/api/trading/config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(config),
+        body: JSON.stringify({
+          ...config,
+          credentialId: selectedCredentialId,
+        }),
       });
       if (!res.ok) throw new Error("Failed to update config");
       return res.json();
     },
     onSuccess: () => {
       toast({ title: "Config Updated", description: "Global trading config saved" });
-      queryClient.invalidateQueries({ queryKey: ["trading-config"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-config", selectedCredentialId] });
     },
   });
 
@@ -100,14 +114,17 @@ export function StrategyConfig() {
       const res = await fetch("/api/trading/strategies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(strategy),
+        body: JSON.stringify({
+          ...strategy,
+          credentialId: selectedCredentialId,
+        }),
       });
       if (!res.ok) throw new Error("Failed to update strategy");
       return res.json();
     },
     onSuccess: () => {
       toast({ title: "Strategy Updated", description: "Asset strategy saved" });
-      queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
     },
   });
 
@@ -209,10 +226,94 @@ export function StrategyConfig() {
     },
   });
 
+  // Apply a single field to all enabled assets
+  const [applyingField, setApplyingField] = useState<string | null>(null);
+  const applyFieldToAllMutation = useMutation({
+    mutationFn: async ({ field, value, label }: { field: string; value: any; label: string }) => {
+      setApplyingField(field);
+      const promises = enabledAssets.map((symbol) =>
+        fetch("/api/trading/strategies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            symbol,
+            [field]: value,
+          }),
+        }).then((res) => {
+          if (!res.ok) throw new Error(`Failed to update ${symbol}`);
+          return res.json();
+        })
+      );
+      return { promises: await Promise.all(promises), label };
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Field Applied to All Assets",
+        description: `${data.label} applied to ${enabledAssets.length} enabled asset(s)`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
+      setApplyingField(null);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to apply field to all assets",
+        variant: "destructive",
+      });
+      setApplyingField(null);
+    },
+  });
+
+  // Helper component to render apply-to-all button for a field
+  const ApplyFieldButton = ({ field, value, label }: { field: string; value: any; label: string }) => {
+    const isApplying = applyingField === field;
+    return (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-8 w-8 p-0"
+              disabled={isApplying || enabledAssets.length === 0}
+              onClick={() => applyFieldToAllMutation.mutate({ field, value, label })}
+            >
+              {isApplying ? (
+                <RefreshCw className="h-3 w-3 animate-spin" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p className="text-xs">Apply this field to all {enabledAssets.length} enabled assets</p>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    );
+  };
+
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      {/* Global Configuration */}
-      <Card>
+    <div className="space-y-4">
+      {/* Credential Context Banner */}
+      {selectedCredential && (
+        <div className="flex items-center justify-between p-3 rounded-lg bg-zinc-800/50 border border-zinc-700/50">
+          <div className="flex items-center gap-2">
+            <Badge variant="outline" className="text-xs">
+              Credential
+            </Badge>
+            <span className="text-sm font-medium">{selectedCredential.name}</span>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Settings on this page are specific to this credential
+          </p>
+        </div>
+      )}
+
+      <div className="grid gap-6 md:grid-cols-2">
+        {/* Global Configuration */}
+        <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Settings2 className="h-5 w-5" />
@@ -280,41 +381,6 @@ export function StrategyConfig() {
             </p>
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="emergency-sl">Emergency Stop Loss (%)</Label>
-            <Input
-              id="emergency-sl"
-              type="number"
-              min="1"
-              max="50"
-              step="0.5"
-              value={localGlobalConfig?.emergencyStopLossPercent ?? ""}
-              onChange={(e) => updateGlobalField("emergencyStopLossPercent", e.target.value)}
-              onBlur={(e) => saveGlobalField("emergencyStopLossPercent", e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              Triggers emergency stop if total P&L falls below this percentage
-            </p>
-          </div>
-
-          <Separator />
-
-          <div className="space-y-2">
-            <Label htmlFor="initial-balance">Initial Balance (USD)</Label>
-            <Input
-              id="initial-balance"
-              type="number"
-              min="0"
-              step="0.01"
-              value={localGlobalConfig?.initialBalance ?? ""}
-              onChange={(e) => updateGlobalField("initialBalance", e.target.value)}
-              onBlur={(e) => saveGlobalField("initialBalance", e.target.value)}
-              placeholder="Enter your initial deposit amount"
-            />
-            <p className="text-xs text-muted-foreground">
-              Your initial deposit amount - used to calculate profit percentage
-            </p>
-          </div>
         </CardContent>
       </Card>
 
@@ -352,7 +418,14 @@ export function StrategyConfig() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Take Profit (%)</Label>
+                  <div className="flex items-center justify-between">
+                    <Label>Take Profit (%)</Label>
+                    <ApplyFieldButton
+                      field="takeProfitPercent"
+                      value={localStrategy.takeProfitPercent}
+                      label="Take Profit"
+                    />
+                  </div>
                   <Input
                     type="number"
                     min="0.1"
@@ -365,7 +438,14 @@ export function StrategyConfig() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Stop Loss (%)</Label>
+                  <div className="flex items-center justify-between">
+                    <Label>Stop Loss (%)</Label>
+                    <ApplyFieldButton
+                      field="stopLossPercent"
+                      value={localStrategy.stopLossPercent}
+                      label="Stop Loss"
+                    />
+                  </div>
                   <Input
                     type="number"
                     min="0.1"
@@ -380,7 +460,14 @@ export function StrategyConfig() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Leverage</Label>
+                  <div className="flex items-center justify-between">
+                    <Label>Leverage</Label>
+                    <ApplyFieldButton
+                      field="leverage"
+                      value={localStrategy.leverage}
+                      label="Leverage"
+                    />
+                  </div>
                   <Select
                     value={localStrategy.leverage?.toString() || "5"}
                     onValueChange={(value) => {
@@ -402,7 +489,14 @@ export function StrategyConfig() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Margin Type</Label>
+                  <div className="flex items-center justify-between">
+                    <Label>Margin Type</Label>
+                    <ApplyFieldButton
+                      field="marginType"
+                      value={localStrategy.marginType}
+                      label="Margin Type"
+                    />
+                  </div>
                   <Select
                     value={localStrategy.marginType || "isolated"}
                     onValueChange={(value) => {
@@ -422,7 +516,14 @@ export function StrategyConfig() {
               </div>
 
               <div className="space-y-2">
-                <Label>Min Liquidation Percentile</Label>
+                <div className="flex items-center justify-between">
+                  <Label>Min Liquidation Percentile</Label>
+                  <ApplyFieldButton
+                    field="minLiquidationPercentile"
+                    value={localStrategy.minLiquidationPercentile}
+                    label="Min Liquidation Percentile"
+                  />
+                </div>
                 <Input
                   type="number"
                   min="0"
@@ -437,7 +538,14 @@ export function StrategyConfig() {
               </div>
 
               <div className="space-y-2">
-                <Label>Base Position Size (% of Balance)</Label>
+                <div className="flex items-center justify-between">
+                  <Label>Base Position Size (% of Balance)</Label>
+                  <ApplyFieldButton
+                    field="basePositionSizePercent"
+                    value={localStrategy.basePositionSizePercent}
+                    label="Base Position Size"
+                  />
+                </div>
                 <Input
                   type="number"
                   min="0.1"
@@ -454,7 +562,14 @@ export function StrategyConfig() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>DCA Multiplier</Label>
+                  <div className="flex items-center justify-between">
+                    <Label>DCA Multiplier</Label>
+                    <ApplyFieldButton
+                      field="dcaMultiplier"
+                      value={localStrategy.dcaMultiplier}
+                      label="DCA Multiplier"
+                    />
+                  </div>
                   <Input
                     type="number"
                     min="1"
@@ -467,7 +582,14 @@ export function StrategyConfig() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Max Position Size (% of Balance)</Label>
+                  <div className="flex items-center justify-between">
+                    <Label>Max Position Size (% of Balance)</Label>
+                    <ApplyFieldButton
+                      field="maxPositionSizePercent"
+                      value={localStrategy.maxPositionSizePercent}
+                      label="Max Position Size"
+                    />
+                  </div>
                   <Input
                     type="number"
                     min="0.1"
@@ -481,7 +603,14 @@ export function StrategyConfig() {
               </div>
 
               <div className="space-y-2">
-                <Label>Cooldown Period (seconds)</Label>
+                <div className="flex items-center justify-between">
+                  <Label>Cooldown Period (seconds)</Label>
+                  <ApplyFieldButton
+                    field="cooldownSeconds"
+                    value={localStrategy.cooldownSeconds}
+                    label="Cooldown Period"
+                  />
+                </div>
                 <Input
                   type="number"
                   min="0"
@@ -562,6 +691,7 @@ export function StrategyConfig() {
           )}
         </CardContent>
       </Card>
+      </div>
     </div>
   );
 }

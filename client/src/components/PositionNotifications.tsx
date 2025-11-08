@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { X, TrendingUp, TrendingDown } from "lucide-react";
+import { useCredentialContext } from "@/lib/credential-context";
 
 interface Position {
   id: string;
@@ -38,6 +39,7 @@ interface PositionEvent {
 }
 
 export function PositionNotifications() {
+  const { selectedCredentialId } = useCredentialContext();
   const [visibleEvents, setVisibleEvents] = useState<PositionEvent[]>([]);
   const [fadingOut, setFadingOut] = useState<Set<string>>(new Set());
   const [selectedPosition, setSelectedPosition] = useState<Position | null>(null);
@@ -45,12 +47,16 @@ export function PositionNotifications() {
 
   // Fetch recent positions to detect opens/closes
   const { data: positions = [] } = useQuery<Position[]>({
-    queryKey: ["all-positions"],
+    queryKey: ["all-positions", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/positions");
+      const url = selectedCredentialId
+        ? `/api/trading/positions?credentialId=${selectedCredentialId}`
+        : "/api/trading/positions";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch positions");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 3000,
   });
 

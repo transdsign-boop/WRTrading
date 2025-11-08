@@ -15,16 +15,20 @@ export interface AccountInfo {
   }>;
 }
 
-export function useAccount() {
+export function useAccount(credentialId?: string | null) {
   return useQuery<AccountInfo>({
-    queryKey: ["account"],
+    queryKey: ["account", credentialId],
     queryFn: async () => {
-      const response = await fetch("/api/account");
+      const url = credentialId
+        ? `/api/account?credentialId=${credentialId}`
+        : "/api/account";
+      const response = await fetch(url);
       if (!response.ok) {
         throw new Error("Failed to fetch account information");
       }
       return response.json();
     },
+    enabled: !!credentialId, // Only run if we have a credentialId
     refetchInterval: 5000, // Refresh every 5 seconds
     retry: false,
   });

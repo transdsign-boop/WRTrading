@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAccount } from "@/hooks/use-account";
+import { useCredentialContext } from "@/lib/credential-context";
 import { ArrowUpRight, ArrowDownRight, Circle, X } from "lucide-react";
 import { useState } from "react";
 
@@ -34,37 +35,50 @@ interface StrategyConfig {
 }
 
 export default function Home() {
-  const { data: account } = useAccount();
+  const { selectedCredentialId } = useCredentialContext();
+  const { data: account } = useAccount(selectedCredentialId);
   const queryClient = useQueryClient();
   const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
 
   const { data: positions = [] } = useQuery<Position[]>({
-    queryKey: ["trading-positions"],
+    queryKey: ["trading-positions", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/positions?status=OPEN");
+      const url = selectedCredentialId
+        ? `/api/trading/positions?status=OPEN&credentialId=${selectedCredentialId}`
+        : "/api/trading/positions?status=OPEN";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch positions");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 5000,
   });
 
   const { data: allTrades = [] } = useQuery<Trade[]>({
-    queryKey: ["trading-trades-open"],
+    queryKey: ["trading-trades-open", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/trades?limit=1000");
+      const url = selectedCredentialId
+        ? `/api/trading/trades?limit=1000&credentialId=${selectedCredentialId}`
+        : "/api/trading/trades?limit=1000";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch trades");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 5000,
   });
 
   const { data: strategyConfigs = [] } = useQuery<StrategyConfig[]>({
-    queryKey: ["strategy-configs"],
+    queryKey: ["strategy-configs", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/asset-configs");
+      const url = selectedCredentialId
+        ? `/api/trading/strategies?credentialId=${selectedCredentialId}`
+        : "/api/trading/strategies";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch configs");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 10000,
   });
 

@@ -2,19 +2,8 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Play, Square, AlertTriangle, RefreshCw, FileText } from "lucide-react";
+import { Play, Square, RefreshCw, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { ErrorLogDialog } from "@/components/ErrorLogDialog";
 
 interface TradingStatus {
@@ -87,30 +76,6 @@ export function TradingControls() {
     },
   });
 
-  const emergencyStopMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/trading/emergency-stop", { method: "POST" });
-      if (!res.ok) throw new Error("Failed to execute emergency stop");
-      return res.json();
-    },
-    onSuccess: () => {
-      toast({
-        title: "Emergency Stop Executed",
-        description: "All positions have been closed and trading is disabled",
-        variant: "destructive",
-      });
-      queryClient.invalidateQueries({ queryKey: ["trading-status"] });
-      queryClient.invalidateQueries({ queryKey: ["trading-positions"] });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-
   if (isLoading) {
     return (
       <div className="flex items-center gap-2">
@@ -163,37 +128,6 @@ export function TradingControls() {
         <FileText className="h-4 w-4 mr-2" />
         Error Logs
       </Button>
-
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={emergencyStopMutation.isPending}
-          >
-            <AlertTriangle className="h-4 w-4 mr-2" />
-            Emergency Stop
-          </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will immediately close all open positions at market price and
-              disable trading. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => emergencyStopMutation.mutate()}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Execute Emergency Stop
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <ErrorLogDialog open={showErrorLog} onOpenChange={setShowErrorLog} />
     </div>

@@ -292,7 +292,7 @@ export class OrderExecutor {
     side: "LONG" | "SHORT",
     size: number,
     positionId: string,
-    closeReason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL" | "EMERGENCY"
+    closeReason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL"
   ): Promise<OrderResult> {
     if (!this.asterClient) {
       return {

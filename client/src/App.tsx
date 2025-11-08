@@ -5,6 +5,7 @@ import { QueryClientProvider, useQuery, useMutation, useQueryClient } from "@tan
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme-provider";
+import { CredentialProvider, useCredentialContext } from "@/lib/credential-context";
 import Home from "@/pages/Home";
 import Stats from "@/pages/Stats";
 import InnerWorkings from "@/pages/InnerWorkings";
@@ -12,7 +13,7 @@ import NotFound from "@/pages/not-found";
 import { LiveLiquidations } from "@/components/LiveLiquidations";
 import { PositionNotifications } from "@/components/PositionNotifications";
 import { cn } from "@/lib/utils";
-import { Play, Square, AlertTriangle, FileText, Sun, Moon } from "lucide-react";
+import { Play, Square, FileText, Sun, Moon, ChevronDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useTheme } from "@/lib/theme-provider";
 import { useGlobalErrorHandler } from "@/hooks/use-global-error-handler";
@@ -27,12 +28,18 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ErrorLogDialog } from "@/components/ErrorLogDialog";
 
 const navItems = [
   { path: "/", label: "Active Trades" },
   { path: "/stats", label: "Stats" },
-  { path: "/inner-workings", label: "Inner Workings" },
+  { path: "/inner-workings", label: "Settings" },
 ];
 
 function Router() {
@@ -48,6 +55,7 @@ function Router() {
 
 function FloatingNav() {
   const [location] = useLocation();
+  const { credentials, selectedCredential, setSelectedCredentialId } = useCredentialContext();
 
   return (
     <nav className="fixed top-4 sm:top-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 sm:gap-12 px-4">
@@ -69,18 +77,48 @@ function FloatingNav() {
           </Link>
         );
       })}
+
+      {/* Credential Selector */}
+      {credentials.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              className="flex items-center gap-1 text-xs sm:text-sm font-light tracking-wide text-zinc-500 hover:text-zinc-300 transition-colors whitespace-nowrap dark:text-zinc-500 dark:hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
+            >
+              Credential
+              <ChevronDown className="w-3 h-3" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="center" className="bg-zinc-900 border-zinc-800">
+            {credentials.map((cred) => (
+              <DropdownMenuItem
+                key={cred.id}
+                onClick={() => setSelectedCredentialId(cred.id)}
+                className={cn(
+                  "cursor-pointer",
+                  cred.id === selectedCredential?.id && "bg-zinc-800"
+                )}
+              >
+                {cred.name}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </nav>
   );
 }
 
-interface TradingStatus {
+interface EngineStatus {
+  credentialId: string;
+  credentialName: string;
   isRunning: boolean;
   tradingEnabled: boolean;
-  openPositions: number;
-  totalCapitalDeployed: number;
-  positionMonitorStatus: {
-    isMonitoring: boolean;
-    intervalMs: number;
+  engineStatus: {
+    isRunning: boolean;
+    tradingEnabled: boolean;
+    openPositions: number;
+    totalCapitalDeployed: number;
   };
 }
 
@@ -89,8 +127,9 @@ function CompactTradingControls() {
   const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
   const [showErrorLog, setShowErrorLog] = useState(false);
+  const { selectedCredentialId, selectedCredential } = useCredentialContext();
 
-  const { data: status } = useQuery<TradingStatus>({
+  const { data: engineStatuses = [] } = useQuery<EngineStatus[]>({
     queryKey: ["trading-status"],
     queryFn: async () => {
       const res = await fetch("/api/trading/status");
@@ -100,16 +139,22 @@ function CompactTradingControls() {
     refetchInterval: 5000,
   });
 
+  // Find the status for the currently selected credential
+  const selectedEngineStatus = engineStatuses.find(
+    (status) => status.credentialId === selectedCredentialId
+  );
+
   const startMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch("/api/trading/start", { method: "POST" });
+      if (!selectedCredentialId) throw new Error("No credential selected");
+      const res = await fetch(`/api/trading/${selectedCredentialId}/start`, { method: "POST" });
       if (!res.ok) throw new Error("Failed to start trading");
       return res.json();
     },
     onSuccess: () => {
       toast({
         title: "Trading Started",
-        description: "Trading engine is now active",
+        description: `Trading engine started for ${selectedCredential?.name}`,
       });
       queryClient.invalidateQueries({ queryKey: ["trading-status"] });
     },
@@ -124,14 +169,15 @@ function CompactTradingControls() {
 
   const stopMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch("/api/trading/stop", { method: "POST" });
+      if (!selectedCredentialId) throw new Error("No credential selected");
+      const res = await fetch(`/api/trading/${selectedCredentialId}/stop`, { method: "POST" });
       if (!res.ok) throw new Error("Failed to stop trading");
       return res.json();
     },
     onSuccess: () => {
       toast({
         title: "Trading Stopped",
-        description: "Trading engine has been stopped",
+        description: `Trading engine stopped for ${selectedCredential?.name}`,
       });
       queryClient.invalidateQueries({ queryKey: ["trading-status"] });
     },
@@ -144,31 +190,8 @@ function CompactTradingControls() {
     },
   });
 
-  const emergencyStopMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/trading/emergency-stop", { method: "POST" });
-      if (!res.ok) throw new Error("Failed to execute emergency stop");
-      return res.json();
-    },
-    onSuccess: () => {
-      toast({
-        title: "Emergency Stop Executed",
-        description: "All positions have been closed and trading is disabled",
-        variant: "destructive",
-      });
-      queryClient.invalidateQueries({ queryKey: ["trading-status"] });
-      queryClient.invalidateQueries({ queryKey: ["trading-positions"] });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-
-  const isActive = status?.isRunning && status?.tradingEnabled;
+  // Check if the selected credential's engine is running
+  const isActive = selectedEngineStatus?.isRunning && selectedEngineStatus?.tradingEnabled;
 
   return (
     <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 sm:gap-3 px-4">
@@ -243,44 +266,6 @@ function CompactTradingControls() {
         </TooltipContent>
       </Tooltip>
 
-      {/* Emergency Stop */}
-      <AlertDialog>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <AlertDialogTrigger asChild>
-              <button
-                disabled={emergencyStopMutation.isPending}
-                className="flex items-center gap-1 text-xs transition-colors disabled:opacity-50"
-                style={{ color: '#DC143C' }}
-              >
-                <AlertTriangle className="w-3 h-3" />
-              </button>
-            </AlertDialogTrigger>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>Emergency Stop - Close All Positions</p>
-          </TooltipContent>
-        </Tooltip>
-        <AlertDialogContent className="bg-zinc-900 border-zinc-800 mx-4">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will immediately close all open positions at market price and
-              disable trading. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => emergencyStopMutation.mutate()}
-              className="bg-red-600 text-white hover:bg-red-700"
-            >
-              Execute Emergency Stop
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
       <ErrorLogDialog open={showErrorLog} onOpenChange={setShowErrorLog} />
     </div>
   );
@@ -312,10 +297,12 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="dark">
-        <TooltipProvider>
-          <AppContent />
-          <Toaster />
-        </TooltipProvider>
+        <CredentialProvider>
+          <TooltipProvider>
+            <AppContent />
+            <Toaster />
+          </TooltipProvider>
+        </CredentialProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

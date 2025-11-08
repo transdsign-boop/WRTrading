@@ -119,46 +119,6 @@ export class RiskManager {
   }
 
   /**
-   * Check emergency stop conditions
-   */
-  async checkEmergencyStop(): Promise<{ shouldStop: boolean; reason?: string }> {
-    const tradingConfig = await storage.getTradingConfig();
-    const emergencyStopLossPercent = parseFloat(tradingConfig?.emergencyStopLossPercent ?? "10");
-
-    // Get all open positions
-    const openPositions = await storage.getOpenPositions();
-
-    if (openPositions.length === 0) {
-      return { shouldStop: false };
-    }
-
-    // Calculate total unrealized P&L
-    let totalUnrealizedPnl = 0;
-    let totalCapital = 0;
-
-    for (const position of openPositions) {
-      totalUnrealizedPnl += parseFloat(position.unrealizedPnl ?? "0");
-      totalCapital += parseFloat(position.totalCostUsd);
-    }
-
-    if (totalCapital === 0) {
-      return { shouldStop: false };
-    }
-
-    // Calculate P&L percentage
-    const pnlPercent = (totalUnrealizedPnl / totalCapital) * 100;
-
-    if (pnlPercent <= -emergencyStopLossPercent) {
-      return {
-        shouldStop: true,
-        reason: `Emergency stop triggered: Total P&L ${pnlPercent.toFixed(2)}% exceeds ${emergencyStopLossPercent}% threshold`,
-      };
-    }
-
-    return { shouldStop: false };
-  }
-
-  /**
    * Validate if we can DCA into existing position
    * Note: Position size limits are now percentage-based and handled by signal generator
    */

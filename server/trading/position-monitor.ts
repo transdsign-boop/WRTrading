@@ -90,14 +90,6 @@ export class PositionMonitor {
    */
   private async checkPositions(): Promise<void> {
     try {
-      // Check emergency stop first
-      const emergencyCheck = await riskManager.checkEmergencyStop();
-      if (emergencyCheck.shouldStop) {
-        console.error("🚨 EMERGENCY STOP TRIGGERED:", emergencyCheck.reason);
-        await this.emergencyCloseAll();
-        return;
-      }
-
       // Sync with exchange positions (detect manual closes)
       await this.syncWithExchange();
 
@@ -311,7 +303,7 @@ export class PositionMonitor {
    */
   private async closePositionWithReason(
     position: PositionWithPnL,
-    reason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL" | "EMERGENCY"
+    reason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL"
   ): Promise<void> {
     try {
       // Mark as closing
@@ -361,34 +353,6 @@ export class PositionMonitor {
       console.error(`Error closing position ${position.id}:`, error);
       errorLogger.logError("POSITION_MONITOR", "Error closing position", error.message, position.symbol, position.id);
     }
-  }
-
-  /**
-   * Emergency close all positions
-   */
-  private async emergencyCloseAll(): Promise<void> {
-    console.log("🚨 EMERGENCY: Closing all positions...");
-
-    const openPositions = await storage.getOpenPositions();
-
-    // Disable trading
-    const config = await storage.getTradingConfig();
-    if (config) {
-      await storage.upsertTradingConfig({ enabled: false });
-    }
-
-    // Close all positions
-    for (const position of openPositions) {
-      const positionWithPnL = await positionManager.getPositionWithPnL(
-        position.id
-      );
-
-      if (positionWithPnL) {
-        await this.closePositionWithReason(positionWithPnL, "EMERGENCY");
-      }
-    }
-
-    console.log("✅ Emergency closure complete");
   }
 
   /**

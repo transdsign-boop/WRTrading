@@ -29,6 +29,12 @@ import { eq, desc, sql, and, gte } from "drizzle-orm";
 import type { IStorage } from "./storage";
 
 export class DbStorage implements IStorage {
+  // Helper to get the active credential ID
+  private async getActiveCredentialId(): Promise<string | null> {
+    const creds = await db.select().from(apiCredentials).where(eq(apiCredentials.isActive, true)).limit(1);
+    return creds[0]?.id || null;
+  }
+
   async getApiCredentials(): Promise<ApiCredential[]> {
     return db.select().from(apiCredentials).orderBy(desc(apiCredentials.createdAt));
   }
@@ -71,8 +77,13 @@ export class DbStorage implements IStorage {
     return result[0];
   }
 
-  async getTrades(limit?: number): Promise<Trade[]> {
-    const query = db.select().from(trades).orderBy(desc(trades.executedAt));
+  async getTrades(limit?: number, credentialId?: string): Promise<Trade[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
+
+    const query = db.select().from(trades)
+      .where(eq(trades.credentialId, targetCredentialId))
+      .orderBy(desc(trades.executedAt));
 
     if (limit) {
       return query.limit(limit);
@@ -82,7 +93,8 @@ export class DbStorage implements IStorage {
   }
 
   async createTrade(trade: InsertTrade): Promise<Trade> {
-    const result = await db.insert(trades).values(trade).returning();
+    const credentialId = await this.getActiveCredentialId();
+    const result = await db.insert(trades).values({ ...trade, credentialId }).returning();
     return result[0];
   }
 
@@ -95,22 +107,32 @@ export class DbStorage implements IStorage {
   }
 
   async getPositions(openOnly?: boolean): Promise<Position[]> {
-    const query = db.select().from(positions).orderBy(desc(positions.createdAt));
+    const credentialId = await this.getActiveCredentialId();
+    if (!credentialId) return [];
 
+    const conditions = [eq(positions.credentialId, credentialId)];
     if (openOnly) {
-      return query.where(eq(positions.status, "OPEN"));
+      conditions.push(eq(positions.status, "OPEN"));
     }
 
-    return query;
+    return db.select().from(positions)
+      .where(and(...conditions))
+      .orderBy(desc(positions.createdAt));
   }
 
   async getPosition(id: string): Promise<Position | undefined> {
-    const result = await db.select().from(positions).where(eq(positions.id, id)).limit(1);
+    const credentialId = await this.getActiveCredentialId();
+    if (!credentialId) return undefined;
+
+    const result = await db.select().from(positions)
+      .where(and(eq(positions.id, id), eq(positions.credentialId, credentialId)))
+      .limit(1);
     return result[0];
   }
 
   async createPosition(position: InsertPosition): Promise<Position> {
-    const result = await db.insert(positions).values(position).returning();
+    const credentialId = await this.getActiveCredentialId();
+    const result = await db.insert(positions).values({ ...position, credentialId }).returning();
     return result[0];
   }
 
@@ -161,13 +183,26 @@ export class DbStorage implements IStorage {
   }
 
   // Trading Config
-  async getTradingConfig(): Promise<TradingConfig | undefined> {
-    const result = await db.select().from(tradingConfig).limit(1);
+  async getTradingConfig(credentialId?: string): Promise<TradingConfig | undefined> {
+    // If credentialId provided, use it; otherwise get active credential's config
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return undefined;
+
+    const result = await db
+      .select()
+      .from(tradingConfig)
+      .where(eq(tradingConfig.credentialId, targetCredentialId))
+      .limit(1);
     return result[0];
   }
 
-  async upsertTradingConfig(config: Partial<InsertTradingConfig>): Promise<TradingConfig> {
-    const existing = await this.getTradingConfig();
+  async upsertTradingConfig(config: Partial<InsertTradingConfig>, credentialId?: string): Promise<TradingConfig> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) {
+      throw new Error("No credential ID available");
+    }
+
+    const existing = await this.getTradingConfig(targetCredentialId);
 
     if (existing) {
       const result = await db
@@ -180,94 +215,141 @@ export class DbStorage implements IStorage {
 
     const result = await db
       .insert(tradingConfig)
-      .values(config)
+      .values({ ...config, credentialId: targetCredentialId })
       .returning();
     return result[0];
   }
 
-  async setInitialBalance(balance: number): Promise<void> {
-    await this.upsertTradingConfig({
-      initialBalance: balance.toString(),
-    });
-  }
-
   // Asset Strategy Config
-  async getAssetStrategyConfigs(): Promise<AssetStrategyConfig[]> {
-    return db.select().from(assetStrategyConfig).orderBy(assetStrategyConfig.symbol);
+  async getAssetStrategyConfigs(credentialId?: string): Promise<AssetStrategyConfig[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
+
+    return db
+      .select()
+      .from(assetStrategyConfig)
+      .where(eq(assetStrategyConfig.credentialId, targetCredentialId))
+      .orderBy(assetStrategyConfig.symbol);
   }
 
-  async getAssetStrategyConfig(symbol: string): Promise<AssetStrategyConfig | undefined> {
+  async getAssetStrategyConfig(symbol: string, credentialId?: string): Promise<AssetStrategyConfig | undefined> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return undefined;
+
     const result = await db
       .select()
       .from(assetStrategyConfig)
-      .where(eq(assetStrategyConfig.symbol, symbol))
+      .where(and(
+        eq(assetStrategyConfig.credentialId, targetCredentialId),
+        eq(assetStrategyConfig.symbol, symbol)
+      ))
       .limit(1);
     return result[0];
   }
 
-  async getEnabledStrategyConfigs(): Promise<AssetStrategyConfig[]> {
+  async getEnabledStrategyConfigs(credentialId?: string): Promise<AssetStrategyConfig[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
+
     return db
       .select()
       .from(assetStrategyConfig)
-      .where(eq(assetStrategyConfig.enabled, true));
+      .where(and(
+        eq(assetStrategyConfig.credentialId, targetCredentialId),
+        eq(assetStrategyConfig.enabled, true)
+      ));
   }
 
-  async upsertAssetStrategyConfig(config: InsertAssetStrategyConfig): Promise<AssetStrategyConfig> {
+  async upsertAssetStrategyConfig(config: InsertAssetStrategyConfig, credentialId?: string): Promise<AssetStrategyConfig> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) {
+      throw new Error("No credential ID available");
+    }
+
+    // Check if config exists for this credential + symbol
+    const existing = await this.getAssetStrategyConfig(config.symbol, targetCredentialId);
+
+    if (existing) {
+      // Update existing
+      const result = await db
+        .update(assetStrategyConfig)
+        .set({ ...config, updatedAt: sql`NOW()` })
+        .where(eq(assetStrategyConfig.id, existing.id))
+        .returning();
+      return result[0];
+    }
+
+    // Insert new
     const result = await db
       .insert(assetStrategyConfig)
-      .values({ ...config, updatedAt: sql`NOW()` })
-      .onConflictDoUpdate({
-        target: assetStrategyConfig.symbol,
-        set: { ...config, updatedAt: sql`NOW()` },
-      })
+      .values({ ...config, credentialId: targetCredentialId, updatedAt: sql`NOW()` })
       .returning();
     return result[0];
   }
 
   async updateAssetStrategyConfig(
     symbol: string,
-    config: Partial<InsertAssetStrategyConfig>
+    config: Partial<InsertAssetStrategyConfig>,
+    credentialId?: string
   ): Promise<AssetStrategyConfig | undefined> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return undefined;
+
     const result = await db
       .update(assetStrategyConfig)
       .set({ ...config, updatedAt: sql`NOW()` })
-      .where(eq(assetStrategyConfig.symbol, symbol))
+      .where(and(
+        eq(assetStrategyConfig.credentialId, targetCredentialId),
+        eq(assetStrategyConfig.symbol, symbol)
+      ))
       .returning();
     return result[0];
   }
 
   // Enhanced Position methods
   async getPositionBySymbolAndStatus(symbol: string, status: string): Promise<Position | undefined> {
+    const credentialId = await this.getActiveCredentialId();
+    if (!credentialId) return undefined;
+
     const result = await db
       .select()
       .from(positions)
-      .where(and(eq(positions.symbol, symbol), eq(positions.status, status)))
+      .where(and(eq(positions.credentialId, credentialId), eq(positions.symbol, symbol), eq(positions.status, status)))
       .limit(1);
     return result[0];
   }
 
   async getPositionBySymbolStatusAndSide(symbol: string, status: string, side: string): Promise<Position | undefined> {
+    const credentialId = await this.getActiveCredentialId();
+    if (!credentialId) return undefined;
+
     const result = await db
       .select()
       .from(positions)
-      .where(and(eq(positions.symbol, symbol), eq(positions.status, status), eq(positions.side, side)))
+      .where(and(eq(positions.credentialId, credentialId), eq(positions.symbol, symbol), eq(positions.status, status), eq(positions.side, side)))
       .limit(1);
     return result[0];
   }
 
-  async getOpenPositions(): Promise<Position[]> {
+  async getOpenPositions(credentialId?: string): Promise<Position[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
+
     return db
       .select()
       .from(positions)
-      .where(eq(positions.status, "OPEN"))
+      .where(and(eq(positions.credentialId, targetCredentialId), eq(positions.status, "OPEN")))
       .orderBy(desc(positions.createdAt));
   }
 
-  async getClosedPositions(): Promise<Position[]> {
+  async getClosedPositions(credentialId?: string): Promise<Position[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
+
     return db
       .select()
       .from(positions)
-      .where(eq(positions.status, "CLOSED"))
+      .where(and(eq(positions.credentialId, targetCredentialId), eq(positions.status, "CLOSED")))
       .orderBy(desc(positions.closedAt));
   }
 
@@ -288,18 +370,24 @@ export class DbStorage implements IStorage {
 
   // Enhanced Trade methods
   async getTradesByPosition(positionId: string): Promise<Trade[]> {
+    const credentialId = await this.getActiveCredentialId();
+    if (!credentialId) return [];
+
     return db
       .select()
       .from(trades)
-      .where(eq(trades.positionId, positionId))
+      .where(and(eq(trades.credentialId, credentialId), eq(trades.positionId, positionId)))
       .orderBy(desc(trades.executedAt));
   }
 
-  async getTradesByType(tradeType: string, limit?: number): Promise<Trade[]> {
+  async getTradesByType(tradeType: string, limit?: number, credentialId?: string): Promise<Trade[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
+
     const query = db
       .select()
       .from(trades)
-      .where(eq(trades.tradeType, tradeType))
+      .where(and(eq(trades.credentialId, targetCredentialId), eq(trades.tradeType, tradeType)))
       .orderBy(desc(trades.executedAt));
 
     if (limit) {

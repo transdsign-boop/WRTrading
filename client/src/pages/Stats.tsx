@@ -1,7 +1,10 @@
-import { useAccount } from "@/hooks/use-account";
+import { useAccount, useCredentials } from "@/hooks/use-account";
 import { usePerformance } from "@/hooks/use-performance";
-import { useQuery } from "@tanstack/react-query";
-import { TrendingUp, TrendingDown } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { TrendingUp, TrendingDown, Edit2, Check, X } from "lucide-react";
+import { useState } from "react";
+import { useToast } from "@/hooks/use-toast";
+import { useCredentialContext } from "@/lib/credential-context";
 
 interface PositionStats {
   totalOpenPositions: number;
@@ -17,31 +20,43 @@ interface TradingConfig {
   hedgeModeEnabled: boolean;
   maxConcurrentPositions: number;
   maxCapitalPerAssetPercent: string;
-  emergencyStopLossPercent: string;
-  initialBalance?: string;
 }
 
 export default function Stats() {
-  const { data: account } = useAccount();
-  const { data: performance } = usePerformance();
+  const { selectedCredentialId, selectedCredential } = useCredentialContext();
+  const { data: account } = useAccount(selectedCredentialId);
+  const { data: performance } = usePerformance(selectedCredentialId);
+  const { data: credentials } = useCredentials();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [isEditingInitialBalance, setIsEditingInitialBalance] = useState(false);
+  const [editedInitialBalance, setEditedInitialBalance] = useState("");
 
   const { data: stats } = useQuery<PositionStats>({
-    queryKey: ["trading-stats"],
+    queryKey: ["trading-stats", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/stats");
+      const url = selectedCredentialId
+        ? `/api/trading/stats?credentialId=${selectedCredentialId}`
+        : "/api/trading/stats";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch stats");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 5000,
   });
 
   const { data: tradingConfig } = useQuery<TradingConfig>({
-    queryKey: ["trading-config"],
+    queryKey: ["trading-config", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/config");
+      const url = selectedCredentialId
+        ? `/api/trading/config?credentialId=${selectedCredentialId}`
+        : "/api/trading/config";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch config");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 10000,
   });
 
@@ -52,12 +67,61 @@ export default function Stats() {
   const profitFactor = performance?.profitFactor ?? 0;
   const totalPnl = account ? parseFloat(account.totalPnl) : 0;
   const profitPercentage = account?.profitPercentage ?? 0;
-  const gains = account && tradingConfig?.initialBalance
-    ? parseFloat(account.totalBalance) - parseFloat(tradingConfig.initialBalance)
-    : 0;
+  const initialBalance = account?.initialBalance ? parseFloat(account.initialBalance) : 0;
+  const gains = account ? parseFloat(account.totalBalance) - initialBalance : 0;
+
+  const handleEditInitialBalance = () => {
+    setEditedInitialBalance(initialBalance.toString());
+    setIsEditingInitialBalance(true);
+  };
+
+  const handleSaveInitialBalance = async () => {
+    if (!selectedCredential) return;
+
+    const value = parseFloat(editedInitialBalance);
+    if (isNaN(value) || value < 0) {
+      toast({
+        title: "Invalid Value",
+        description: "Please enter a valid positive number",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/credentials/${selectedCredential.id}/initial-balance`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ initialBalance: value }),
+      });
+
+      if (!res.ok) throw new Error("Failed to update initial balance");
+
+      toast({
+        title: "Success",
+        description: "Starting capital updated",
+      });
+
+      // Refresh account data
+      queryClient.invalidateQueries({ queryKey: ["account", selectedCredentialId] });
+      setIsEditingInitialBalance(false);
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleCancelEdit = () => {
+    setIsEditingInitialBalance(false);
+    setEditedInitialBalance("");
+  };
 
   return (
     <div className="space-y-12 md:space-y-24">
+
       {/* Large PnL Display */}
       <section className="space-y-6 md:space-y-8">
         <div className="text-center space-y-4 md:space-y-6">
@@ -90,13 +154,52 @@ export default function Stats() {
           </div>
 
           {/* Capital Details */}
-          {account && tradingConfig && (
+          {account && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 text-center">
               <div>
                 <div className="text-xs text-zinc-500 mb-1">Starting Capital</div>
-                <div className="text-sm font-light text-zinc-300">
-                  ${tradingConfig.initialBalance ? parseFloat(tradingConfig.initialBalance).toFixed(2) : "0.00"}
-                </div>
+                {isEditingInitialBalance ? (
+                  <div className="flex items-center justify-center gap-2">
+                    <input
+                      type="number"
+                      value={editedInitialBalance}
+                      onChange={(e) => setEditedInitialBalance(e.target.value)}
+                      className="w-24 px-2 py-1 text-sm bg-zinc-800 border border-zinc-700 rounded text-center"
+                      autoFocus
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleSaveInitialBalance();
+                        if (e.key === "Escape") handleCancelEdit();
+                      }}
+                    />
+                    <button
+                      onClick={handleSaveInitialBalance}
+                      className="p-1 hover:bg-lime-500/10 rounded text-lime-400"
+                      title="Save"
+                    >
+                      <Check className="w-3 h-3" />
+                    </button>
+                    <button
+                      onClick={handleCancelEdit}
+                      className="p-1 hover:bg-red-500/10 rounded text-red-400"
+                      title="Cancel"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-center gap-2">
+                    <div className="text-sm font-light text-zinc-300">
+                      ${initialBalance.toFixed(2)}
+                    </div>
+                    <button
+                      onClick={handleEditInitialBalance}
+                      className="p-1 hover:bg-zinc-800 rounded text-zinc-500 hover:text-zinc-300 transition-colors"
+                      title="Edit starting capital"
+                    >
+                      <Edit2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
               </div>
               <div>
                 <div className="text-xs text-zinc-500 mb-1">Current Capital</div>

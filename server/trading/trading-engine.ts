@@ -301,7 +301,8 @@ export class TradingEngine {
       const { AsterClient } = await import("../aster-client");
       const credentials = await storage.getApiCredentials();
       if (credentials.length > 0) {
-        const client = new AsterClient(credentials[0]);
+        const activeCredential = credentials.find(c => c.isActive) || credentials[0];
+        const client = new AsterClient(activeCredential);
         const exchangePositions = await client.getPositions();
 
         // Check if position actually exists on exchange for this symbol+side
@@ -574,29 +575,6 @@ export class TradingEngine {
     return Math.max(1, Math.min(100, percentile));
   }
 
-  /**
-   * Emergency stop - close all positions and disable trading
-   */
-  async emergencyStop(): Promise<void> {
-    console.log("🚨 EMERGENCY STOP INITIATED");
-
-    // Stop engine
-    this.stop();
-
-    // Disable trading
-    await storage.upsertTradingConfig({ enabled: false });
-
-    // Close all positions
-    const result = await positionMonitor.manualCloseAll();
-
-    console.log(
-      `🚨 Emergency stop complete: ${result.closedCount} positions closed`
-    );
-
-    if (result.errors.length > 0) {
-      console.error("Errors during emergency close:", result.errors);
-    }
-  }
 }
 
 export const tradingEngine = new TradingEngine();

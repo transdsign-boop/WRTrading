@@ -4,121 +4,42 @@ import { storage } from "./storage";
 import { AsterClient } from "./aster-client";
 import { insertApiCredentialSchema } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
-import { tradingEngine } from "./trading/trading-engine";
+import { tradingEngineManager } from "./trading/trading-engine-manager";
 import { errorLogger } from "./error-logger";
 
-// Store active Aster client instance and WebSocket connections
-let asterClient: AsterClient | null = null;
-let liquidationWs: WebSocket | null = null;
-const connectedClients = new Set<WebSocket>();
-
-// Initialize Aster client from stored credentials
-async function initializeAsterClient() {
-  try {
-    const credentials = await storage.getApiCredentials();
-    if (credentials.length > 0) {
-      const activeCredential = credentials.find(c => c.isActive) || credentials[0];
-
-      asterClient = new AsterClient({
-        apiKey: activeCredential.apiKey,
-        apiSecret: activeCredential.apiSecret,
-      });
-
-      // Initialize trading engine with Aster client
-      await tradingEngine.initialize(asterClient);
-
-      // Start liquidation stream
-      liquidationWs = asterClient.createLiquidationStream(
-        (liquidation) => {
-          console.log(`📊 Liquidation received: ${liquidation.symbol} ${liquidation.side} ${liquidation.originalQuantity} @ ${liquidation.price}`);
-          console.log(`   Broadcasting to ${connectedClients.size} connected clients`);
-
-          // Store to database with proper timestamp (store ALL liquidations)
-          storage.createLiquidationEvent({
-            pair: liquidation.symbol,
-            side: liquidation.side,
-            amount: liquidation.originalQuantity,
-            price: liquidation.price,
-            exchange: "aster",
-            timestamp: new Date(liquidation.orderTradeTime),
-          }).then(async (storedEvent) => {
-            // Process liquidation through trading engine
-            await tradingEngine.processLiquidation(storedEvent);
-          }).catch(console.error);
-
-          // Broadcast to connected clients
-          const message = JSON.stringify({
-            type: "liquidation",
-            data: {
-              pair: liquidation.symbol,
-              side: liquidation.side.toLowerCase(),
-              amount: liquidation.originalQuantity,
-              price: liquidation.price,
-              timestamp: new Date(liquidation.orderTradeTime),
-            },
-          });
-
-          connectedClients.forEach((client) => {
-            if (client.readyState === WebSocket.OPEN) {
-              client.send(message);
-            }
-          });
-        },
-        (error) => {
-          console.error("Liquidation stream error:", error);
-          errorLogger.logError("LIQUIDATION_STREAM", "Liquidation stream error", error);
-        }
-      );
-
-      // Start trading engine if enabled
-      await tradingEngine.start();
-
-      console.log("Aster client initialized from stored credentials");
-    }
-  } catch (error) {
-    console.error("Failed to initialize Aster client:", error);
-    errorLogger.logError("INITIALIZATION", "Failed to initialize Aster client", error);
+// Helper to get the active credential
+async function getActiveCredential() {
+  const credentials = await storage.getApiCredentials();
+  if (credentials.length === 0) {
+    throw new Error("No API credentials configured");
   }
+  return credentials.find(c => c.isActive) || credentials[0];
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
 
-  // Initialize Aster client on startup
-  await initializeAsterClient();
+  // Initialize Trading Engine Manager on startup
+  await tradingEngineManager.initializeAll();
 
   // Create WebSocket server for real-time updates
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
 
   wss.on("connection", (ws) => {
     console.log("Client connected to WebSocket");
-    connectedClients.add(ws);
+    tradingEngineManager.addWebSocketClient(ws);
 
     ws.on("close", () => {
       console.log("Client disconnected from WebSocket");
-      connectedClients.delete(ws);
+      tradingEngineManager.removeWebSocketClient(ws);
     });
 
     ws.on("error", (error) => {
       console.error("WebSocket client error:", error);
       errorLogger.logError("WEBSOCKET", "WebSocket client error", error);
-      connectedClients.delete(ws);
+      tradingEngineManager.removeWebSocketClient(ws);
     });
   });
-
-  // Broadcast liquidation events to all connected clients
-  function broadcastLiquidation(liquidation: any) {
-    const message = JSON.stringify({
-      type: "liquidation",
-      data: liquidation,
-    });
-
-    connectedClients.forEach((client) => {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(message);
-      }
-    });
-  }
 
   // POST /api/credentials - Save API credentials
   app.post("/api/credentials", async (req, res) => {
@@ -137,16 +58,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Save credentials to storage
       const credential = await storage.createApiCredential(validated);
 
-      // Initialize the Aster client with new credentials
-      asterClient = testClient;
-
-      // Initialize trading engine with new Aster client
-      await tradingEngine.initialize(asterClient);
+      // Initialize a new trading engine for this credential
+      await tradingEngineManager.initializeEngine(credential.id);
 
       // Backfill historical liquidations
       try {
         console.log("Fetching historical liquidations from Aster DEX...");
-        const historicalLiquidations = await asterClient.getHistoricalLiquidations({
+        const historicalLiquidations = await testClient.getHistoricalLiquidations({
           limit: 100,
         });
 
@@ -176,71 +94,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } catch (error: any) {
         console.error("Failed to backfill historical liquidations:", error.message || error);
       }
-
-      // Close existing liquidation stream if any
-      if (liquidationWs) {
-        liquidationWs.close();
-      }
-
-      // Start liquidation stream
-      liquidationWs = asterClient.createLiquidationStream(
-        (liquidation) => {
-          // Store in database (store ALL liquidations)
-          storage.createLiquidationEvent({
-            pair: liquidation.symbol,
-            side: liquidation.side,
-            amount: liquidation.originalQuantity,
-            price: liquidation.price,
-            exchange: "aster",
-            timestamp: new Date(liquidation.orderTradeTime),
-          }).then(async (storedEvent) => {
-            // Calculate if this liquidation is actionable
-            const amount = parseFloat(liquidation.originalQuantity);
-            const price = parseFloat(liquidation.price);
-            const sizeUsd = amount * price;
-
-            // Check if this asset is enabled for trading
-            const enabledAssets = await storage.getEnabledAssets();
-            const isTrackedAsset = enabledAssets.includes(liquidation.symbol);
-
-            // Calculate percentile for all liquidations
-            const percentile = await tradingEngine.calculateLiquidationPercentile(sizeUsd);
-
-            // Check if meets trading threshold using backend percentile calculation
-            let isActionable = false;
-            if (isTrackedAsset) {
-              const assetConfig = await storage.getAssetStrategyConfig(liquidation.symbol);
-              if (assetConfig) {
-                isActionable = percentile >= assetConfig.minLiquidationPercentile;
-                console.log(`💎 ${liquidation.symbol} - Percentile: ${percentile}, Threshold: ${assetConfig.minLiquidationPercentile}, Actionable: ${isActionable}`);
-              }
-            }
-
-            // Broadcast to connected clients with actionable flag
-            broadcastLiquidation({
-              pair: liquidation.symbol,
-              side: liquidation.side.toLowerCase(),
-              amount: liquidation.originalQuantity,
-              price: liquidation.price,
-              sizeUsd: sizeUsd.toFixed(2),
-              percentile,
-              isTrackedAsset,
-              isActionable,
-              timestamp: new Date(liquidation.orderTradeTime),
-            });
-
-            // Process liquidation through trading engine
-            await tradingEngine.processLiquidation(storedEvent);
-          }).catch(console.error);
-        },
-        (error) => {
-          console.error("Liquidation stream error:", error);
-          errorLogger.logError("LIQUIDATION_STREAM", "Liquidation stream error during credential save", error);
-        }
-      );
-
-      // Start trading engine if enabled
-      await tradingEngine.start();
 
       res.json({
         success: true,
@@ -291,12 +144,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Credential not found" });
       }
 
-      // Stop trading engine if running
-      const wasRunning = tradingEngine.isRunning();
-      if (wasRunning) {
-        await tradingEngine.stop();
-      }
-
       // Deactivate all credentials
       for (const cred of credentials) {
         if (cred.isActive) {
@@ -306,14 +153,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Activate the target credential
       await storage.updateApiCredential(id, { isActive: true });
-
-      // Reinitialize the Aster client with the new active credential
-      asterClient = new AsterClient(targetCredential);
-
-      // Restart trading engine if it was running
-      if (wasRunning) {
-        await tradingEngine.start();
-      }
 
       res.json({
         success: true,
@@ -331,14 +170,58 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // PUT /api/credentials/:id/initial-balance - Update initial balance for a credential
+  app.put("/api/credentials/:id/initial-balance", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { initialBalance } = req.body;
+
+      if (!initialBalance || isNaN(parseFloat(initialBalance))) {
+        return res.status(400).json({ message: "Invalid initial balance" });
+      }
+
+      const credential = await storage.getApiCredential(id);
+      if (!credential) {
+        return res.status(404).json({ message: "Credential not found" });
+      }
+
+      await storage.updateApiCredential(id, {
+        initialBalance: parseFloat(initialBalance).toString()
+      });
+
+      res.json({
+        success: true,
+        message: "Initial balance updated",
+        initialBalance: parseFloat(initialBalance).toString(),
+      });
+    } catch (error: any) {
+      console.error("Error updating initial balance:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/account - Get account information
   app.get("/api/account", async (req, res) => {
     try {
-      if (!asterClient) {
+      const { credentialId } = req.query;
+      const credentials = await storage.getApiCredentials();
+      if (credentials.length === 0) {
         return res.status(400).json({
           message: "No API credentials configured. Please add credentials first.",
         });
       }
+
+      let targetCredential;
+      if (credentialId) {
+        targetCredential = credentials.find(c => c.id === credentialId);
+        if (!targetCredential) {
+          return res.status(404).json({ message: "Credential not found" });
+        }
+      } else {
+        targetCredential = await getActiveCredential();
+      }
+
+      const asterClient = new AsterClient(targetCredential);
 
       const accountInfo = await asterClient.getAccountInfo();
       const positions = await asterClient.getPositions();
@@ -348,19 +231,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (p) => parseFloat(p.positionAmt) !== 0
       );
 
-      // Get trading config to check for initial balance
-      const config = await storage.getTradingConfig();
+      // Calculate profit percentage if initial balance is set
       const currentBalance = parseFloat(accountInfo.totalWalletBalance);
-
+      let profitPercentage = 0;
       let initialBalance: number | null = null;
-      let profitPercentage: number | null = null;
 
-      if (config?.initialBalance) {
-        initialBalance = parseFloat(config.initialBalance);
+      if (targetCredential?.initialBalance) {
+        initialBalance = parseFloat(targetCredential.initialBalance);
         profitPercentage = ((currentBalance - initialBalance) / initialBalance) * 100;
-      } else {
-        // If no initial balance is set, use current balance as initial
-        await storage.setInitialBalance(currentBalance);
+      } else if (targetCredential) {
+        // If no initial balance is set for this credential, use current balance as initial
+        await storage.updateApiCredential(targetCredential.id, {
+          initialBalance: currentBalance.toString()
+        });
         initialBalance = currentBalance;
         profitPercentage = 0;
       }
@@ -369,7 +252,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         totalBalance: accountInfo.totalWalletBalance,
         availableBalance: accountInfo.totalMarginBalance,
         totalPnl: accountInfo.totalUnrealizedProfit,
-        initialBalance: initialBalance.toString(),
+        initialBalance: initialBalance?.toString(),
         profitPercentage: profitPercentage,
         positions: openPositions.map((p) => ({
           symbol: p.symbol,
@@ -482,7 +365,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/liquidations/test-api - Test Aster DEX API directly
   app.get("/api/liquidations/test-api", async (req, res) => {
     try {
-      if (!asterClient) {
+      const credentials = await storage.getApiCredentials();
+      if (credentials.length === 0) {
         return res.status(400).json({
           message: "No API credentials configured",
           hasClient: false,
@@ -513,6 +397,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Try with authentication
       console.log("Testing authenticated endpoint...");
+      const activeCredential = await getActiveCredential();
+      const asterClient = new AsterClient(activeCredential);
       const result = await asterClient.getHistoricalLiquidations({ limit: 10 });
 
       res.json({
@@ -534,12 +420,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/liquidations/fetch - Manually fetch historical liquidations from Aster DEX
   app.post("/api/liquidations/fetch", async (req, res) => {
     try {
-      if (!asterClient) {
-        console.log("No Aster client configured, cannot fetch liquidations");
+      const credentials = await storage.getApiCredentials();
+      if (credentials.length === 0) {
+        console.log("No API credentials configured, cannot fetch liquidations");
         return res.status(400).json({
           message: "No API credentials configured. Please add credentials first.",
         });
       }
+
+      const activeCredential = await getActiveCredential();
+      const asterClient = new AsterClient(activeCredential);
 
       console.log("Fetching liquidations from Aster DEX API...");
       const limit = parseInt(req.body.limit as string) || 100;
@@ -720,7 +610,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/trading/config - Get global trading configuration
   app.get("/api/trading/config", async (req, res) => {
     try {
-      const config = await storage.getTradingConfig();
+      const { credentialId } = req.query;
+      const config = await storage.getTradingConfig(credentialId as string);
       res.json(config || null);
     } catch (error: any) {
       console.error("Error fetching trading config:", error);
@@ -731,17 +622,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // PUT /api/trading/config - Update global trading configuration
   app.put("/api/trading/config", async (req, res) => {
     try {
-      const config = await storage.upsertTradingConfig(req.body);
+      const { credentialId, ...configData } = req.body;
+      const config = await storage.upsertTradingConfig(configData, credentialId);
 
-      // If hedge mode is being changed, update it on Aster DEX
+      // If hedge mode is being changed, update it on Aster DEX for the specific credential
       if (req.body.hedgeModeEnabled !== undefined) {
         const { AsterClient } = await import("./aster-client");
         const credentials = await storage.getApiCredentials();
         if (credentials.length > 0) {
           try {
-            const client = new AsterClient(credentials[0]);
-            await client.setPositionMode(req.body.hedgeModeEnabled);
-            console.log(`✅ Hedge mode ${req.body.hedgeModeEnabled ? 'enabled' : 'disabled'} on Aster DEX`);
+            // Use the credential ID from the request, or fall back to active credential
+            const targetCredential = credentialId
+              ? credentials.find(c => c.id === credentialId)
+              : await getActiveCredential();
+
+            if (targetCredential) {
+              const client = new AsterClient(targetCredential);
+              await client.setPositionMode(req.body.hedgeModeEnabled);
+              console.log(`✅ Hedge mode ${req.body.hedgeModeEnabled ? 'enabled' : 'disabled'} on Aster DEX for ${targetCredential.name}`);
+            }
           } catch (error: any) {
             console.warn("⚠️  Failed to set hedge mode on exchange:", error.message);
             // Don't fail the request - config is still saved locally
@@ -759,7 +658,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/trading/strategies - Get all asset strategy configurations
   app.get("/api/trading/strategies", async (req, res) => {
     try {
-      const strategies = await storage.getAssetStrategyConfigs();
+      const { credentialId } = req.query;
+      const strategies = await storage.getAssetStrategyConfigs(credentialId as string);
       res.json(strategies);
     } catch (error: any) {
       console.error("Error fetching strategies:", error);
@@ -798,10 +698,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/strategies - Create/update asset strategy
   app.post("/api/trading/strategies", async (req, res) => {
     try {
-      const strategy = await storage.upsertAssetStrategyConfig({
-        ...req.body,
-        symbol: req.body.symbol.toUpperCase(),
-      });
+      const { credentialId, ...strategyData } = req.body;
+      const strategy = await storage.upsertAssetStrategyConfig(
+        {
+          ...strategyData,
+          symbol: strategyData.symbol.toUpperCase(),
+        },
+        credentialId
+      );
       res.json(strategy);
     } catch (error: any) {
       console.error("Error creating/updating strategy:", error);
@@ -832,52 +736,76 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/trading/positions - Get positions from database
   app.get("/api/trading/positions", async (req, res) => {
     try {
-      const { status } = req.query;
+      const { status, credentialId } = req.query;
 
-      // For open positions, get from database and update with current exchange data
+      // For open positions, ALWAYS fetch from exchange for live data
       if (status === "OPEN") {
-        const dbPositions = await storage.getOpenPositions();
+        const dbPositions = await storage.getOpenPositions(credentialId as string);
 
-        // Try to fetch current prices from exchange to update positions
-        try {
-          const { AsterClient } = await import("./aster-client");
-          const credentials = await storage.getApiCredentials();
+        // Always fetch current prices from exchange - this is required for accurate data
+        const { AsterClient } = await import("./aster-client");
+        const credentials = await storage.getApiCredentials();
 
-          if (credentials.length > 0) {
-            const client = new AsterClient(credentials[0]);
-            const exchangePositions = await client.getPositions();
-
-            // Update each DB position with current price from exchange
-            const updatedPositions = dbPositions.map((dbPos) => {
-              const exchangePos = exchangePositions.find(
-                (ep) => ep.symbol === dbPos.symbol &&
-                ((parseFloat(ep.positionAmt) > 0 && dbPos.side === "LONG") ||
-                 (parseFloat(ep.positionAmt) < 0 && dbPos.side === "SHORT"))
-              );
-
-              if (exchangePos) {
-                return {
-                  ...dbPos,
-                  currentPrice: exchangePos.markPrice,
-                  unrealizedPnl: exchangePos.unRealizedProfit,
-                  liquidationPrice: exchangePos.liquidationPrice,
-                };
-              }
-
-              return dbPos;
-            });
-
-            return res.json(updatedPositions);
-          }
-        } catch (error) {
-          console.error("Failed to fetch exchange prices:", error);
-          // If exchange fetch fails, just return DB positions
+        if (credentials.length === 0) {
+          return res.json([]);
         }
 
-        res.json(dbPositions);
+        // Get the credential to use - either the one specified or the active one
+        let targetCredential;
+        if (credentialId) {
+          targetCredential = credentials.find(c => c.id === credentialId);
+          if (!targetCredential) {
+            return res.status(404).json({ message: "Credential not found" });
+          }
+        } else {
+          targetCredential = await getActiveCredential();
+        }
+
+        const client = new AsterClient(targetCredential);
+        const exchangePositions = await client.getPositions();
+
+        // Create a map of exchange positions by symbol+side
+        const exchangeMap = new Map<string, any>();
+        for (const ep of exchangePositions) {
+          const size = parseFloat(ep.positionAmt);
+          if (Math.abs(size) > 0.0001) {
+            const side = size > 0 ? "LONG" : "SHORT";
+            const key = `${ep.symbol}-${side}`;
+            exchangeMap.set(key, ep);
+          }
+        }
+
+        // Track which exchange positions we've matched to avoid duplicates
+        const matchedKeys = new Set<string>();
+
+        // Filter and update DB positions - only include positions that exist on exchange
+        // Only return ONE DB position per exchange position (most recent)
+        const updatedPositions = dbPositions
+          .map((dbPos) => {
+            const key = `${dbPos.symbol}-${dbPos.side}`;
+            const exchangePos = exchangeMap.get(key);
+
+            // Skip if no exchange position or already matched
+            if (!exchangePos || matchedKeys.has(key)) {
+              return null;
+            }
+
+            // Mark as matched
+            matchedKeys.add(key);
+
+            return {
+              ...dbPos,
+              currentPrice: exchangePos.markPrice,
+              unrealizedPnl: exchangePos.unRealizedProfit,
+              liquidationPrice: exchangePos.liquidationPrice,
+            };
+          })
+          .filter((pos) => pos !== null); // Remove null entries
+
+        return res.json(updatedPositions);
       } else {
         // For closed positions, get from database
-        const positions = await storage.getClosedPositions();
+        const positions = await storage.getClosedPositions(credentialId as string);
         res.json(positions);
       }
     } catch (error: any) {
@@ -934,6 +862,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // POST /api/trading/positions/sync - Force sync database with exchange
+  app.post("/api/trading/positions/sync", async (req, res) => {
+    try {
+      const { positionMonitor } = await import("./trading/position-monitor");
+      await positionMonitor.forceSyncWithExchange();
+      res.json({
+        success: true,
+        message: "Successfully synced database positions with exchange"
+      });
+    } catch (error: any) {
+      console.error("Error syncing positions:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // POST /api/trading/positions/ensure-tpsl - Ensure all positions have TP/SL orders
   app.post("/api/trading/positions/ensure-tpsl", async (req, res) => {
     try {
@@ -949,17 +892,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/trading/trades - Get all trades
   app.get("/api/trading/trades", async (req, res) => {
     try {
-      const { type, limit, positionStatus } = req.query;
+      const { type, limit, positionStatus, credentialId } = req.query;
 
       let trades;
       if (type) {
         trades = await storage.getTradesByType(
           type as string,
-          limit ? parseInt(limit as string) : undefined
+          limit ? parseInt(limit as string) : undefined,
+          credentialId as string
         );
       } else {
         trades = await storage.getTrades(
-          limit ? parseInt(limit as string) : undefined
+          limit ? parseInt(limit as string) : undefined,
+          credentialId as string
         );
       }
 
@@ -997,14 +942,76 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/trading/stats - Get stats for OPEN positions
   app.get("/api/trading/stats", async (req, res) => {
     try {
-      const openPositions = await storage.getOpenPositions();
+      const { credentialId } = req.query;
+      const openPositions = await storage.getOpenPositions(credentialId as string);
+
+      // Filter out stale positions by checking against exchange
+      let actualOpenPositions = openPositions;
+      try {
+        const { AsterClient } = await import("./aster-client");
+        const credentials = await storage.getApiCredentials();
+
+        if (credentials.length > 0) {
+          let targetCredential;
+          if (credentialId) {
+            targetCredential = credentials.find(c => c.id === credentialId);
+          } else {
+            targetCredential = await getActiveCredential();
+          }
+
+          if (!targetCredential) {
+            return res.json({
+              totalOpenPositions: 0,
+              totalCapitalDeployed: 0,
+              totalUnrealizedPnl: 0,
+              winningPositions: 0,
+              losingPositions: 0,
+            });
+          }
+
+          const client = new AsterClient(targetCredential);
+          const exchangePositions = await client.getPositions();
+
+          // Create a map of exchange positions
+          const exchangeMap = new Map<string, any>();
+          for (const ep of exchangePositions) {
+            const size = parseFloat(ep.positionAmt);
+            if (Math.abs(size) > 0.0001) {
+              const side = size > 0 ? "LONG" : "SHORT";
+              const key = `${ep.symbol}-${side}`;
+              exchangeMap.set(key, {
+                ...ep,
+                unrealizedPnl: ep.unRealizedProfit,
+              });
+            }
+          }
+
+          // Only include positions that exist on exchange
+          actualOpenPositions = openPositions
+            .filter((dbPos) => {
+              const key = `${dbPos.symbol}-${dbPos.side}`;
+              return exchangeMap.has(key);
+            })
+            .map((dbPos) => {
+              const key = `${dbPos.symbol}-${dbPos.side}`;
+              const exchangePos = exchangeMap.get(key);
+              return {
+                ...dbPos,
+                unrealizedPnl: exchangePos?.unrealizedPnl || dbPos.unrealizedPnl,
+              };
+            });
+        }
+      } catch (error) {
+        console.error("Failed to filter positions against exchange:", error);
+        // If exchange check fails, use DB positions
+      }
 
       let totalCapitalDeployed = 0;
       let totalUnrealizedPnl = 0;
       let winningPositions = 0;
       let losingPositions = 0;
 
-      for (const position of openPositions) {
+      for (const position of actualOpenPositions) {
         const cost = parseFloat(position.totalCostUsd);
         const pnl = parseFloat(position.unrealizedPnl || "0");
 
@@ -1019,7 +1026,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       res.json({
-        totalOpenPositions: openPositions.length,
+        totalOpenPositions: actualOpenPositions.length,
         totalCapitalDeployed,
         totalUnrealizedPnl,
         winningPositions,
@@ -1034,7 +1041,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/trading/performance - Get trading performance stats
   app.get("/api/trading/performance", async (req, res) => {
     try {
-      const closedPositions = await storage.getClosedPositions();
+      const { credentialId } = req.query;
+      const closedPositions = await storage.getClosedPositions(credentialId as string);
 
       let totalWins = 0;
       let totalLosses = 0;
@@ -1079,11 +1087,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // GET /api/trading/status - Get trading engine status
+  // GET /api/trading/status - Get all trading engine statuses
   app.get("/api/trading/status", async (req, res) => {
     try {
-      const status = await tradingEngine.getStatus();
-      res.json(status);
+      const statuses = await tradingEngineManager.getStatus();
+      res.json(statuses);
     } catch (error: any) {
       console.error("Error fetching trading status:", error);
       res.status(500).json({ message: error.message });
@@ -1123,10 +1131,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // POST /api/trading/start - Start trading engine
+  // POST /api/trading/start - Start trading engine for active credential
   app.post("/api/trading/start", async (req, res) => {
     try {
-      await tradingEngine.start();
+      const activeCredential = await getActiveCredential();
+      await tradingEngineManager.startEngine(activeCredential.id);
       res.json({ success: true, message: "Trading engine started" });
     } catch (error: any) {
       console.error("Error starting trading engine:", error);
@@ -1134,10 +1143,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // POST /api/trading/stop - Stop trading engine
+  // POST /api/trading/stop - Stop trading engine for active credential
   app.post("/api/trading/stop", async (req, res) => {
     try {
-      tradingEngine.stop();
+      const activeCredential = await getActiveCredential();
+      await tradingEngineManager.stopEngine(activeCredential.id);
       res.json({ success: true, message: "Trading engine stopped" });
     } catch (error: any) {
       console.error("Error stopping trading engine:", error);
@@ -1145,13 +1155,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // POST /api/trading/emergency-stop - Emergency stop all trading
-  app.post("/api/trading/emergency-stop", async (req, res) => {
+  // POST /api/trading/:credentialId/start - Start trading engine for specific credential
+  app.post("/api/trading/:credentialId/start", async (req, res) => {
     try {
-      await tradingEngine.emergencyStop();
-      res.json({ success: true, message: "Emergency stop executed" });
+      const { credentialId } = req.params;
+      await tradingEngineManager.startEngine(credentialId);
+      res.json({ success: true, message: "Trading engine started" });
     } catch (error: any) {
-      console.error("Error executing emergency stop:", error);
+      console.error("Error starting trading engine:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/:credentialId/stop - Stop trading engine for specific credential
+  app.post("/api/trading/:credentialId/stop", async (req, res) => {
+    try {
+      const { credentialId } = req.params;
+      await tradingEngineManager.stopEngine(credentialId);
+      res.json({ success: true, message: "Trading engine stopped" });
+    } catch (error: any) {
+      console.error("Error stopping trading engine:", error);
       res.status(500).json({ message: error.message });
     }
   });

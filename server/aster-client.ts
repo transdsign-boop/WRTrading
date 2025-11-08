@@ -80,6 +80,12 @@ export class AsterClient {
         const after = Date.now();
 
         if (!response.ok) {
+          // If we get rate limited (429), don't spam logs - this is expected with high API usage
+          if (response.status === 429) {
+            // Set lastTimeSyncAt to now + 5 minutes to avoid retrying too soon
+            this.lastTimeSyncAt = Date.now();
+            return;
+          }
           throw new Error(`Failed to get server time: ${response.status}`);
         }
 
@@ -95,8 +101,11 @@ export class AsterClient {
 
         console.log(`🕐 Time synced with Aster DEX. Offset: ${this.timeOffset}ms (includes 1000ms safety buffer, latency: ${latency}ms)`);
       } catch (error: any) {
-        console.error("Failed to sync server time:", error.message);
-        // Don't throw - use best effort
+        // Only log non-429 errors
+        if (!error.message?.includes("429")) {
+          console.error("Failed to sync server time:", error.message);
+        }
+        // Don't throw - use best effort with existing offset
       } finally {
         this.syncPromise = null;
       }
@@ -114,9 +123,10 @@ export class AsterClient {
       await this.syncServerTime();
     }
 
-    // Re-sync every 2 minutes (reduced from 5 to keep tighter sync)
-    if (Date.now() - this.lastTimeSyncAt > 2 * 60 * 1000) {
-      // Don't wait for sync, just trigger it
+    // Re-sync every 10 minutes (increased to reduce API calls and avoid 429 errors)
+    // The large recvWindow (60s) means we don't need frequent sync
+    if (Date.now() - this.lastTimeSyncAt > 10 * 60 * 1000) {
+      // Don't wait for sync, just trigger it in background
       this.syncServerTime().catch(() => {
         // Silent fail, use existing offset
       });

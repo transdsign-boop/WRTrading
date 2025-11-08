@@ -31,7 +31,13 @@
       "Bash(npm run dev:check-orders:*)",
       "Bash(npm run:*)",
       "Bash(done)",
-      "Bash(sqlite3:*)"
+      "Bash(sqlite3:*)",
+      "Bash(npx tsx:*)",
+      "Bash(git checkout:*)",
+      "Bash(timeout 5 curl:*)",
+      "Bash(/tmp/pos.json)",
+      "Bash(timeout 15 npm run dev:*)",
+      "Bash(timeout 5 tail -20 /tmp/server.log)"
     ],
     "deny": [],
     "ask": []

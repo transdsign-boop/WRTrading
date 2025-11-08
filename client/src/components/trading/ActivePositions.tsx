@@ -3,6 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { useCredentialContext } from "@/lib/credential-context";
 import {
   Table,
   TableBody,
@@ -65,34 +66,47 @@ interface PositionStats {
 export function ActivePositions() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { selectedCredentialId } = useCredentialContext();
 
   const { data: positions = [], isLoading } = useQuery<Position[]>({
-    queryKey: ["trading-positions"],
+    queryKey: ["trading-positions", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/positions?status=OPEN");
+      const url = selectedCredentialId
+        ? `/api/trading/positions?status=OPEN&credentialId=${selectedCredentialId}`
+        : "/api/trading/positions?status=OPEN";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch positions");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 5000, // Refresh every 5 seconds
   });
 
   const { data: stats } = useQuery<PositionStats>({
-    queryKey: ["trading-stats"],
+    queryKey: ["trading-stats", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/stats");
+      const url = selectedCredentialId
+        ? `/api/trading/stats?credentialId=${selectedCredentialId}`
+        : "/api/trading/stats";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch stats");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 5000,
   });
 
   const { data: allTrades = [] } = useQuery<Trade[]>({
-    queryKey: ["trading-trades-open"],
+    queryKey: ["trading-trades-open", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/trades?positionStatus=OPEN");
+      const url = selectedCredentialId
+        ? `/api/trading/trades?positionStatus=OPEN&credentialId=${selectedCredentialId}`
+        : "/api/trading/trades?positionStatus=OPEN";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch trades");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 5000,
   });
 
@@ -109,8 +123,8 @@ export function ActivePositions() {
         title: "Position Closed",
         description: "Position has been closed at market price",
       });
-      queryClient.invalidateQueries({ queryKey: ["trading-positions"] });
-      queryClient.invalidateQueries({ queryKey: ["trading-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-positions", selectedCredentialId] });
+      queryClient.invalidateQueries({ queryKey: ["trading-stats", selectedCredentialId] });
       queryClient.invalidateQueries({ queryKey: ["trading-trades"] });
     },
     onError: (error: Error) => {
@@ -142,8 +156,8 @@ export function ActivePositions() {
           variant: "destructive",
         });
       }
-      queryClient.invalidateQueries({ queryKey: ["trading-positions"] });
-      queryClient.invalidateQueries({ queryKey: ["trading-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-positions", selectedCredentialId] });
+      queryClient.invalidateQueries({ queryKey: ["trading-stats", selectedCredentialId] });
     },
   });
 
@@ -227,7 +241,7 @@ export function ActivePositions() {
             <div>
               <CardTitle>Active Positions</CardTitle>
               <CardDescription>
-                Real-time view of all open positions
+                Real-time view of all open positions from exchange
               </CardDescription>
             </div>
             {positions.length > 0 && (

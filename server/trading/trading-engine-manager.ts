@@ -1,0 +1,319 @@
+import { WebSocket } from "ws";
+import { AsterClient } from "../aster-client";
+import { TradingEngine } from "./trading-engine";
+import { storage } from "../storage";
+import { errorLogger } from "../error-logger";
+import type { LiquidationEvent } from "@shared/schema";
+
+interface EngineInstance {
+  credentialId: string;
+  credentialName: string;
+  asterClient: AsterClient;
+  tradingEngine: TradingEngine;
+  liquidationWs: WebSocket | null;
+  isRunning: boolean;
+}
+
+/**
+ * Manages multiple trading engine instances, one per API credential
+ * Allows running multiple trading strategies simultaneously on different accounts
+ */
+export class TradingEngineManager {
+  private engines: Map<string, EngineInstance> = new Map();
+  private connectedClients: Set<WebSocket> = new Set();
+
+  /**
+   * Initialize all engines from stored credentials
+   */
+  async initializeAll(): Promise<void> {
+    console.log("🔧 Initializing Trading Engine Manager...");
+
+    try {
+      const credentials = await storage.getApiCredentials();
+
+      if (credentials.length === 0) {
+        console.log("No API credentials found - skipping engine initialization");
+        return;
+      }
+
+      // Initialize an engine for each credential
+      for (const credential of credentials) {
+        try {
+          await this.initializeEngine(credential.id);
+        } catch (error: any) {
+          console.error(`Failed to initialize engine for ${credential.name}:`, error.message);
+          errorLogger.logError(
+            "ENGINE_INIT",
+            `Failed to initialize engine for credential ${credential.name}`,
+            error.message
+          );
+        }
+      }
+
+      console.log(`✅ Trading Engine Manager initialized with ${this.engines.size} engine(s)`);
+    } catch (error: any) {
+      console.error("Failed to initialize Trading Engine Manager:", error);
+      errorLogger.logError("ENGINE_MANAGER", "Failed to initialize engine manager", error.message);
+    }
+  }
+
+  /**
+   * Initialize a single engine for a credential
+   */
+  async initializeEngine(credentialId: string): Promise<void> {
+    // Check if already initialized
+    if (this.engines.has(credentialId)) {
+      console.log(`Engine for credential ${credentialId} already initialized`);
+      return;
+    }
+
+    const credential = await storage.getApiCredential(credentialId);
+    if (!credential) {
+      throw new Error(`Credential ${credentialId} not found`);
+    }
+
+    console.log(`🚀 Initializing engine for credential: ${credential.name}`);
+
+    // Create Aster client
+    const asterClient = new AsterClient({
+      apiKey: credential.apiKey,
+      apiSecret: credential.apiSecret,
+    });
+
+    // Create trading engine instance
+    const tradingEngine = new TradingEngine();
+    await tradingEngine.initialize(asterClient);
+
+    // Create liquidation stream
+    const liquidationWs = asterClient.createLiquidationStream(
+      (liquidation) => {
+        this.handleLiquidation(credentialId, credential.name, liquidation);
+      },
+      (error) => {
+        console.error(`[${credential.name}] Liquidation stream error:`, error);
+        errorLogger.logError(
+          "LIQUIDATION_STREAM",
+          `Liquidation stream error for ${credential.name}`,
+          error
+        );
+      }
+    );
+
+    // Store engine instance
+    const instance: EngineInstance = {
+      credentialId,
+      credentialName: credential.name,
+      asterClient,
+      tradingEngine,
+      liquidationWs,
+      isRunning: false,
+    };
+
+    this.engines.set(credentialId, instance);
+
+    // Auto-start if credential is active and trading is enabled
+    const config = await storage.getTradingConfig(credentialId);
+    if (credential.isActive && config?.enabled) {
+      await this.startEngine(credentialId);
+    }
+
+    console.log(`✅ Engine initialized for ${credential.name}`);
+  }
+
+  /**
+   * Handle incoming liquidation event
+   */
+  private async handleLiquidation(
+    credentialId: string,
+    credentialName: string,
+    liquidation: any
+  ): Promise<void> {
+    console.log(
+      `📊 [${credentialName}] Liquidation: ${liquidation.symbol} ${liquidation.side} ${liquidation.originalQuantity} @ ${liquidation.price}`
+    );
+    console.log(`   Broadcasting to ${this.connectedClients.size} connected clients`);
+
+    try {
+      // Store to database
+      const storedEvent = await storage.createLiquidationEvent({
+        pair: liquidation.symbol,
+        side: liquidation.side,
+        amount: liquidation.originalQuantity,
+        price: liquidation.price,
+        exchange: "aster",
+        timestamp: new Date(liquidation.orderTradeTime),
+      });
+
+      // Process through the appropriate trading engine
+      const instance = this.engines.get(credentialId);
+      if (instance && instance.isRunning) {
+        await instance.tradingEngine.processLiquidation(storedEvent);
+      }
+
+      // Broadcast to connected clients
+      const message = JSON.stringify({
+        type: "liquidation",
+        data: {
+          credentialId,
+          credentialName,
+          pair: liquidation.symbol,
+          side: liquidation.side.toLowerCase(),
+          amount: liquidation.originalQuantity,
+          price: liquidation.price,
+          timestamp: new Date(liquidation.orderTradeTime),
+        },
+      });
+
+      this.connectedClients.forEach((client) => {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(message);
+        }
+      });
+    } catch (error: any) {
+      console.error(`[${credentialName}] Error processing liquidation:`, error);
+      errorLogger.logError(
+        "LIQUIDATION_PROCESSING",
+        `Error processing liquidation for ${credentialName}`,
+        error.message
+      );
+    }
+  }
+
+  /**
+   * Start a specific engine
+   */
+  async startEngine(credentialId: string): Promise<void> {
+    const instance = this.engines.get(credentialId);
+    if (!instance) {
+      throw new Error(`No engine found for credential ${credentialId}`);
+    }
+
+    if (instance.isRunning) {
+      console.log(`[${instance.credentialName}] Engine already running`);
+      return;
+    }
+
+    await instance.tradingEngine.start();
+    instance.isRunning = true;
+    console.log(`✅ [${instance.credentialName}] Trading engine started`);
+    errorLogger.logInfo(
+      "ENGINE_START",
+      `Trading engine started for ${instance.credentialName}`
+    );
+  }
+
+  /**
+   * Stop a specific engine
+   */
+  async stopEngine(credentialId: string): Promise<void> {
+    const instance = this.engines.get(credentialId);
+    if (!instance) {
+      throw new Error(`No engine found for credential ${credentialId}`);
+    }
+
+    if (!instance.isRunning) {
+      console.log(`[${instance.credentialName}] Engine already stopped`);
+      return;
+    }
+
+    instance.tradingEngine.stop();
+    instance.isRunning = false;
+    console.log(`🛑 [${instance.credentialName}] Trading engine stopped`);
+    errorLogger.logInfo(
+      "ENGINE_STOP",
+      `Trading engine stopped for ${instance.credentialName}`
+    );
+  }
+
+  /**
+   * Remove an engine instance
+   */
+  async removeEngine(credentialId: string): Promise<void> {
+    const instance = this.engines.get(credentialId);
+    if (!instance) {
+      return;
+    }
+
+    // Stop if running
+    if (instance.isRunning) {
+      await this.stopEngine(credentialId);
+    }
+
+    // Close WebSocket connection
+    if (instance.liquidationWs) {
+      instance.liquidationWs.close();
+    }
+
+    this.engines.delete(credentialId);
+    console.log(`🗑️  [${instance.credentialName}] Engine removed`);
+  }
+
+  /**
+   * Get status of all engines
+   */
+  async getStatus(): Promise<Array<{
+    credentialId: string;
+    credentialName: string;
+    isRunning: boolean;
+    tradingEnabled: boolean;
+    engineStatus: any;
+  }>> {
+    const statuses = [];
+
+    for (const [credentialId, instance] of this.engines) {
+      const engineStatus = await instance.tradingEngine.getStatus();
+      const config = await storage.getTradingConfig(credentialId);
+
+      statuses.push({
+        credentialId,
+        credentialName: instance.credentialName,
+        isRunning: instance.isRunning,
+        tradingEnabled: config?.enabled ?? false,
+        engineStatus,
+      });
+    }
+
+    return statuses;
+  }
+
+  /**
+   * Get a specific engine instance
+   */
+  getEngine(credentialId: string): TradingEngine | null {
+    return this.engines.get(credentialId)?.tradingEngine || null;
+  }
+
+  /**
+   * Register a WebSocket client for broadcasts
+   */
+  addWebSocketClient(client: WebSocket): void {
+    this.connectedClients.add(client);
+  }
+
+  /**
+   * Unregister a WebSocket client
+   */
+  removeWebSocketClient(client: WebSocket): void {
+    this.connectedClients.delete(client);
+  }
+
+  /**
+   * Stop all engines
+   */
+  async stopAll(): Promise<void> {
+    console.log("🛑 Stopping all trading engines...");
+
+    for (const [credentialId, instance] of this.engines) {
+      try {
+        if (instance.isRunning) {
+          await this.stopEngine(credentialId);
+        }
+      } catch (error: any) {
+        console.error(`Error stopping engine for ${instance.credentialName}:`, error);
+      }
+    }
+  }
+}
+
+// Export singleton instance
+export const tradingEngineManager = new TradingEngineManager();

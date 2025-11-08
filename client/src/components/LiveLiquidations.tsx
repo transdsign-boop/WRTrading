@@ -2,6 +2,7 @@ import { useLiquidations } from "@/hooks/use-liquidations";
 import { useState, useEffect } from "react";
 import { X, History } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { useCredentialContext } from "@/lib/credential-context";
 
 interface Liquidation {
   id: string;
@@ -17,6 +18,7 @@ interface Liquidation {
 }
 
 export function LiveLiquidations() {
+  const { selectedCredentialId } = useCredentialContext();
   const { liquidations } = useLiquidations();
   const [visibleLiquidations, setVisibleLiquidations] = useState<Liquidation[]>([]);
   const [fadingOut, setFadingOut] = useState<Set<string>>(new Set());
@@ -357,12 +359,16 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
   });
 
   const { data: trades = [], isLoading: isLoadingTrades, error: tradesError } = useQuery<Trade[]>({
-    queryKey: ["historical-trades"],
+    queryKey: ["historical-trades", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading/trades?limit=100");
+      const url = selectedCredentialId
+        ? `/api/trading/trades?limit=100&credentialId=${selectedCredentialId}`
+        : "/api/trading/trades?limit=100";
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch trades");
       return res.json();
     },
+    enabled: !!selectedCredentialId,
     refetchInterval: 2000,
   });
 

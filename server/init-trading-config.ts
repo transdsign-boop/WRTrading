@@ -20,7 +20,6 @@ async function initializeTradingConfig() {
         enabled: false,
         maxConcurrentPositions: 5,
         maxCapitalPerAssetPercent: "25",
-        emergencyStopLossPercent: "10",
       })
       .returning();
 

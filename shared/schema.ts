@@ -10,6 +10,7 @@ export const apiCredentials = pgTable("api_credentials", {
   apiSecret: text("api_secret").notNull(),
   exchange: text("exchange").notNull().default("aster"),
   isActive: boolean("is_active").notNull().default(true),
+  initialBalance: decimal("initial_balance", { precision: 20, scale: 2 }), // Starting balance for profit tracking
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -23,23 +24,23 @@ export const liquidationEvents = pgTable("liquidation_events", {
   exchange: text("exchange").notNull().default("aster"),
 });
 
-// Trading configuration - single row with global settings
+// Trading configuration - one config per credential
 export const tradingConfig = pgTable("trading_config", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
   enabled: boolean("enabled").notNull().default(false),
   hedgeModeEnabled: boolean("hedge_mode_enabled").notNull().default(false),
   maxConcurrentPositions: integer("max_concurrent_positions").notNull().default(5),
   maxCapitalPerAssetPercent: decimal("max_capital_per_asset_percent", { precision: 5, scale: 2 }).notNull().default("25"), // 25% of available balance per asset
-  emergencyStopLossPercent: decimal("emergency_stop_loss_percent", { precision: 5, scale: 2 }).notNull().default("10"),
-  initialBalance: decimal("initial_balance", { precision: 20, scale: 2 }), // Track starting balance for profit calculation
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-// Per-asset strategy configuration
+// Per-asset strategy configuration - one config per symbol per credential
 export const assetStrategyConfig = pgTable("asset_strategy_config", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  symbol: text("symbol").notNull().unique(),
+  credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
+  symbol: text("symbol").notNull(),
   enabled: boolean("enabled").notNull().default(false),
   takeProfitPercent: decimal("take_profit_percent", { precision: 5, scale: 2 }).notNull().default("2"),
   stopLossPercent: decimal("stop_loss_percent", { precision: 5, scale: 2 }).notNull().default("1"),
@@ -57,6 +58,7 @@ export const assetStrategyConfig = pgTable("asset_strategy_config", {
 // Active positions tracking
 export const positions = pgTable("positions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }), // Links position to specific API credential
   symbol: text("symbol").notNull(),
   side: text("side").notNull(), // 'LONG' or 'SHORT'
   entryPrice: decimal("entry_price", { precision: 20, scale: 8 }).notNull(),
@@ -82,6 +84,7 @@ export const positions = pgTable("positions", {
 // Trade execution history
 export const trades = pgTable("trades", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }), // Links trade to specific API credential
   positionId: varchar("position_id").references(() => positions.id),
   tradeType: text("trade_type").notNull(), // 'ENTRY', 'DCA', 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL_CLOSE'
   side: text("side").notNull(), // 'BUY' or 'SELL'

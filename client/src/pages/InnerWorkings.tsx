@@ -40,40 +40,8 @@ export default function InnerWorkings() {
     },
   });
 
-  // Check if connected (has active credentials)
-  const isConnected = credentials.some(c => c.isActive);
-
-  // Mutation to activate a credential
-  const activateCredentialMutation = useMutation({
-    mutationFn: async (credentialId: string) => {
-      const response = await fetch(`/api/credentials/${credentialId}/activate`, {
-        method: "POST",
-      });
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to activate credential");
-      }
-      return response.json();
-    },
-    onSuccess: (data) => {
-      toast({
-        title: "Credential Activated",
-        description: data.message,
-      });
-      // Refresh credentials and account data
-      queryClient.invalidateQueries({ queryKey: ["credentials"] });
-      queryClient.invalidateQueries({ queryKey: ["account"] });
-      queryClient.invalidateQueries({ queryKey: ["trading-status"] });
-      queryClient.invalidateQueries({ queryKey: ["trading-positions"] });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
+  // Check if connected (has credentials)
+  const isConnected = credentials.length > 0;
 
   const handleSubmit = async (data: InsertApiCredential) => {
     console.log("Saving API credentials:", data);
@@ -191,26 +159,9 @@ export default function InnerWorkings() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          {cred.isActive ? (
-                            <span className="text-xs px-2 py-1 rounded-full bg-lime-500/10 text-lime-400 dark:text-lime-400 light:text-black border border-lime-500/20 dark:border-lime-500/20 light:border-zinc-400">
-                              Active
-                            </span>
-                          ) : (
-                            <>
-                              <span className="text-xs px-2 py-1 rounded-full bg-zinc-500/10 text-zinc-500 border border-zinc-500/20">
-                                Inactive
-                              </span>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => activateCredentialMutation.mutate(cred.id)}
-                                disabled={activateCredentialMutation.isPending}
-                                className="text-xs"
-                              >
-                                Activate
-                              </Button>
-                            </>
-                          )}
+                          <span className="text-xs px-2 py-1 rounded-full bg-lime-500/10 text-lime-400 dark:text-lime-400 light:text-black border border-lime-500/20 dark:border-lime-500/20 light:border-zinc-400">
+                            Active
+                          </span>
                         </div>
                       </div>
                     ))}

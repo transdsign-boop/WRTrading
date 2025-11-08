@@ -89,14 +89,14 @@ function FloatingNav() {
               <ChevronDown className="w-3 h-3" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="center" className="bg-zinc-900 border-zinc-800">
+          <DropdownMenuContent align="center" className="bg-zinc-900 border-zinc-800 text-zinc-100 light:bg-white light:border-zinc-300 light:text-black">
             {credentials.map((cred) => (
               <DropdownMenuItem
                 key={cred.id}
                 onClick={() => setSelectedCredentialId(cred.id)}
                 className={cn(
-                  "cursor-pointer",
-                  cred.id === selectedCredential?.id && "bg-zinc-800"
+                  "cursor-pointer light:text-black",
+                  cred.id === selectedCredential?.id && "bg-zinc-800 light:bg-zinc-200"
                 )}
               >
                 {cred.name}
@@ -138,6 +138,20 @@ function CompactTradingControls() {
     },
     refetchInterval: 5000,
   });
+
+  // Check for recent errors (last 30 minutes)
+  const { data: errorData } = useQuery<{ logs: any[]; counts: { total: number; errors?: number } }>({
+    queryKey: ["error-logs-status"],
+    queryFn: async () => {
+      const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+      const res = await fetch(`/api/trading/error-logs?limit=1&since=${thirtyMinutesAgo}`);
+      if (!res.ok) throw new Error("Failed to fetch error logs");
+      return res.json();
+    },
+    refetchInterval: 10000, // Check every 10 seconds
+  });
+
+  const hasRecentErrors = (errorData?.logs?.length ?? 0) > 0;
 
   // Find the status for the currently selected credential
   const selectedEngineStatus = engineStatuses.find(
@@ -256,13 +270,16 @@ function CompactTradingControls() {
         <TooltipTrigger asChild>
           <button
             onClick={() => setShowErrorLog(true)}
-            className="flex items-center gap-1 text-xs text-zinc-700 hover:text-zinc-300 transition-colors dark:text-zinc-700 dark:hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
+            className={hasRecentErrors
+              ? "flex items-center gap-1 text-xs text-red-500 hover:text-red-400 transition-colors"
+              : "flex items-center gap-1 text-xs text-zinc-700 hover:text-zinc-300 transition-colors dark:text-zinc-700 dark:hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
+            }
           >
             <FileText className="w-3 h-3" />
           </button>
         </TooltipTrigger>
         <TooltipContent>
-          <p>View Error Logs</p>
+          <p>View Error Logs{hasRecentErrors ? " (Recent errors detected)" : ""}</p>
         </TooltipContent>
       </Tooltip>
 

@@ -190,6 +190,27 @@ export class SignalGenerator {
     const maxPercent = parseFloat(config.maxPositionSizePercent);
     const leverage = config.leverage || 1;
 
+    // Validate inputs to prevent NaN calculations
+    if (isNaN(currentTotalCost) || !isFinite(currentTotalCost)) {
+      console.error(`Invalid totalCostUsd in position: ${existingPosition.totalCostUsd}`);
+      return 0;
+    }
+
+    if (isNaN(maxPercent) || !isFinite(maxPercent) || maxPercent <= 0) {
+      console.error(`Invalid maxPositionSizePercent in config: ${config.maxPositionSizePercent}`);
+      return 0;
+    }
+
+    if (isNaN(totalBalance) || !isFinite(totalBalance) || totalBalance <= 0) {
+      console.error(`Invalid totalBalance: ${totalBalance}`);
+      return 0;
+    }
+
+    if (isNaN(leverage) || !isFinite(leverage) || leverage <= 0) {
+      console.error(`Invalid leverage in config: ${config.leverage}`);
+      return 0;
+    }
+
     // FIXED: Use totalBalance instead of availableBalance for max size calculation
     // This prevents positions from being blocked as available balance shrinks
     // If total balance = $100, leverage = 10x, maxPercent = 20%:

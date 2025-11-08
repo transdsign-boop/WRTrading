@@ -32,6 +32,7 @@ export const tradingConfig = pgTable("trading_config", {
   hedgeModeEnabled: boolean("hedge_mode_enabled").notNull().default(false),
   maxConcurrentPositions: integer("max_concurrent_positions").notNull().default(5),
   maxCapitalPerAssetPercent: decimal("max_capital_per_asset_percent", { precision: 5, scale: 2 }).notNull().default("25"), // 25% of available balance per asset
+  initialBalance: decimal("initial_balance", { precision: 20, scale: 2 }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -98,6 +99,7 @@ export const trades = pgTable("trades", {
   asterOrderId: text("aster_order_id"), // Order ID from Aster DEX
   status: text("status").notNull().default("pending"), // 'pending', 'executed', 'failed'
   errorMessage: text("error_message"),
+  closeReason: text("close_reason"), // Optional reason for closing a position
   executedAt: timestamp("executed_at").notNull().defaultNow(),
 });
 

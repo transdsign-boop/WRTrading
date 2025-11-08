@@ -1,10 +1,19 @@
 import { db } from "./db";
-import { tradingConfig } from "@shared/schema";
+import { tradingConfig, apiCredentials } from "@shared/schema";
 
 async function initializeTradingConfig() {
   console.log("Initializing default trading configuration...");
 
   try {
+    // Get first credential
+    const creds = await db.select().from(apiCredentials).limit(1);
+    if (creds.length === 0) {
+      console.error("❌ No API credentials found. Please add credentials first.");
+      process.exit(1);
+    }
+
+    const credentialId = creds[0].id;
+
     // Check if config already exists
     const existing = await db.select().from(tradingConfig).limit(1);
 
@@ -17,6 +26,7 @@ async function initializeTradingConfig() {
     const result = await db
       .insert(tradingConfig)
       .values({
+        credentialId,
         enabled: false,
         maxConcurrentPositions: 5,
         maxCapitalPerAssetPercent: "25",

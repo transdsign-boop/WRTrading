@@ -29,7 +29,7 @@ async function fixOrphanedTpSl() {
   console.log(`Found ${orphaned.length} orphaned position(s):\n`);
 
   // Get credentials
-  const credentials = await storage.getExchangeCredentials();
+  const credentials = await storage.getApiCredentials();
   if (!credentials || credentials.length === 0) {
     console.error("❌ No exchange credentials found");
     process.exit(1);

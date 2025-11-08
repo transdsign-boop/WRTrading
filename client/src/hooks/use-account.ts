@@ -4,6 +4,8 @@ export interface AccountInfo {
   totalBalance: string;
   availableBalance: string;
   totalPnl: string;
+  profitPercentage?: number;
+  initialBalance?: string;
   positions: Array<{
     symbol: string;
     side: string;

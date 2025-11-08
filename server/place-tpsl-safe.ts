@@ -25,8 +25,8 @@ async function placeTpSlSafe() {
   }
 
   // Get credentials from database
-  const { asterCredentials, tradingConfig: tradingConfigs } = await import("@shared/schema");
-  const credsList = await db.select().from(asterCredentials).limit(1);
+  const { apiCredentials, tradingConfig: tradingConfigs } = await import("@shared/schema");
+  const credsList = await db.select().from(apiCredentials).limit(1);
   if (!credsList || credsList.length === 0) {
     console.error("❌ No exchange credentials found");
     process.exit(1);

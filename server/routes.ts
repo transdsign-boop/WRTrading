@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { AsterClient } from "./aster-client";
-import { insertApiCredentialSchema } from "@shared/schema";
+import { insertApiCredentialSchema, type InsertApiCredential } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngineManager } from "./trading/trading-engine-manager";
 import { errorLogger } from "./error-logger";
@@ -761,6 +761,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/trading/leverage-brackets - Get available leverage for all symbols
+  app.get("/api/trading/leverage-brackets", async (req, res) => {
+    try {
+      const { credentialId } = req.query;
+      const credentials = await storage.getApiCredentials();
+
+      if (credentials.length === 0) {
+        return res.status(400).json({ message: "No API credentials found" });
+      }
+
+      // Get the credential to use - either the one specified or the first one
+      let targetCredential;
+      if (credentialId) {
+        targetCredential = credentials.find(c => c.id === credentialId);
+      }
+      if (!targetCredential) {
+        targetCredential = credentials[0];
+      }
+
+      const { AsterClient } = await import("./aster-client");
+      const client = new AsterClient(targetCredential);
+      const brackets = await client.getLeverageBrackets();
+
+      // Transform to a simpler format: { symbol: maxLeverage }
+      const leverageMap: Record<string, number> = {};
+      for (const bracket of brackets) {
+        leverageMap[bracket.symbol] = bracket.brackets[0]?.initialLeverage || 20;
+      }
+
+      res.json(leverageMap);
+    } catch (error: any) {
+      console.error("Error fetching leverage brackets:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/trading/strategies/enabled - Get enabled strategies only
   app.get("/api/trading/strategies/enabled", async (req, res) => {
     try {
@@ -929,15 +965,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/trading/positions/:id/close", async (req, res) => {
     try {
       const { id } = req.params;
-      const { positionMonitor } = await import("./trading/position-monitor");
-
-      const result = await positionMonitor.manualClosePosition(id);
-
-      if (!result.success) {
-        return res.status(400).json({ message: result.message });
-      }
-
-      res.json(result);
+      // TODO: Implement manual close through trading engine manager
+      res.status(501).json({ message: "Manual position close not yet implemented" });
     } catch (error: any) {
       console.error("Error closing position:", error);
       res.status(500).json({ message: error.message });
@@ -947,9 +976,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/positions/close-all - Close all positions
   app.post("/api/trading/positions/close-all", async (req, res) => {
     try {
-      const { positionMonitor } = await import("./trading/position-monitor");
-      const result = await positionMonitor.manualCloseAll();
-      res.json(result);
+      // TODO: Implement close all through trading engine manager
+      res.status(501).json({ message: "Close all positions not yet implemented" });
     } catch (error: any) {
       console.error("Error closing all positions:", error);
       res.status(500).json({ message: error.message });
@@ -959,12 +987,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/positions/sync - Force sync database with exchange
   app.post("/api/trading/positions/sync", async (req, res) => {
     try {
-      const { positionMonitor } = await import("./trading/position-monitor");
-      await positionMonitor.forceSyncWithExchange();
-      res.json({
-        success: true,
-        message: "Successfully synced database positions with exchange"
-      });
+      // TODO: Implement sync through trading engine manager
+      res.status(501).json({ message: "Position sync not yet implemented" });
     } catch (error: any) {
       console.error("Error syncing positions:", error);
       res.status(500).json({ message: error.message });
@@ -974,9 +998,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/positions/ensure-tpsl - Ensure all positions have TP/SL orders
   app.post("/api/trading/positions/ensure-tpsl", async (req, res) => {
     try {
-      const { positionMonitor } = await import("./trading/position-monitor");
-      const result = await positionMonitor.ensureAllPositionsHaveTpSl();
-      res.json(result);
+      // TODO: Implement ensure TP/SL through trading engine manager
+      res.status(501).json({ message: "Ensure TP/SL not yet implemented" });
     } catch (error: any) {
       console.error("Error ensuring TP/SL orders:", error);
       res.status(500).json({ message: error.message });
@@ -1276,14 +1299,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/sync-positions - Force sync positions with exchange
   app.post("/api/trading/sync-positions", async (req, res) => {
     try {
-      const { positionMonitor } = await import("./trading/position-monitor");
-      await positionMonitor.forceSyncWithExchange();
-      const openPositions = await storage.getOpenPositions();
-      res.json({
-        success: true,
-        message: "Positions synced with exchange",
-        openPositions: openPositions.length
-      });
+      // TODO: Implement sync through trading engine manager
+      res.status(501).json({ message: "Position sync not yet implemented" });
     } catch (error: any) {
       console.error("Error syncing positions:", error);
       res.status(500).json({ message: error.message });

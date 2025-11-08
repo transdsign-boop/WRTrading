@@ -88,7 +88,7 @@ async function importExchangePositions() {
           currentSize: absSize.toString(),
           totalCostUsd: (absSize * parseFloat(exPos.entryPrice)).toString(),
           leverage: parseInt(exPos.leverage),
-          marginType: exPos.isolated ? "isolated" : "cross",
+          marginType: "cross", // Default to cross margin
           unrealizedPnl: exPos.unRealizedProfit,
           takeProfitPrice: "0", // Will be set by position monitor
           stopLossPrice: "0", // Will be set by position monitor

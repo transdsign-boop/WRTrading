@@ -110,18 +110,12 @@ export class OrderExecutor {
   async executeSignal(
     signal: TradingSignal,
     positionId?: string
-  ): Promise<{
-    success: boolean;
-    orderId?: string;
-    executedPrice?: number;
-    executedSize?: number;
-    error?: string;
-    tradeId?: string;
-  }> {
+  ): Promise<OrderResult> {
     if (!this.asterClient) {
       return {
         success: false,
         error: "Aster client not initialized",
+        timestamp: new Date()
       };
     }
 
@@ -181,59 +175,60 @@ export class OrderExecutor {
       let slOrderId: string | undefined;
 
       if (!positionId) {
+        // Fetch LIVE position from exchange to get actual entry price (accounts for slippage, multiple fills, etc.)
+        console.log(`📡 Fetching live position from exchange for ${signal.symbol}...`);
+        const exchangePositions = await this.asterClient!.getPositions();
+
+        // Find the position for this symbol and side
+        const livePosition = exchangePositions.find(pos => {
+          const matchesSymbol = pos.symbol === signal.symbol;
+          const hasPosition = parseFloat(pos.positionAmt) !== 0;
+
+          // In hedge mode, match position side
+          if (pos.positionSide && pos.positionSide !== "BOTH") {
+            return matchesSymbol && hasPosition && pos.positionSide === signal.side;
+          }
+
+          // In one-way mode, match by position amount direction
+          const isLong = parseFloat(pos.positionAmt) > 0;
+          const matchesSide = (signal.side === "LONG" && isLong) || (signal.side === "SHORT" && !isLong);
+          return matchesSymbol && hasPosition && matchesSide;
+        });
+
+        if (!livePosition) {
+          throw new Error(`Position not found on exchange after order execution for ${signal.symbol} ${signal.side}`);
+        }
+
+        // Use the exchange's actual entry price (this is the source of truth)
+        const actualEntryPrice = parseFloat(livePosition.entryPrice);
+        const actualPositionSize = Math.abs(parseFloat(livePosition.positionAmt));
+
+        console.log(`📊 Live exchange position: Entry=$${actualEntryPrice.toFixed(4)}, Size=${actualPositionSize}`);
+
+        // Get strategy config to calculate correct TP/SL percentages (CRITICAL: Use this engine's credential ID)
+        const strategyConfig = await storage.getAssetStrategyConfig(signal.symbol, this.credentialId!);
+        const tpPercent = strategyConfig ? parseFloat(strategyConfig.takeProfitPercent) : 1.0;
+        const slPercent = strategyConfig ? parseFloat(strategyConfig.stopLossPercent) : 1.0;
+
+        let actualTpPrice: number;
+        let actualSlPrice: number;
+
+        if (signal.side === "LONG") {
+          actualTpPrice = actualEntryPrice * (1 + tpPercent / 100);
+          actualSlPrice = actualEntryPrice * (1 - slPercent / 100);
+        } else {
+          // SHORT
+          actualTpPrice = actualEntryPrice * (1 - tpPercent / 100);
+          actualSlPrice = actualEntryPrice * (1 + slPercent / 100);
+        }
+
+        console.log(
+          `📊 Calculating TP/SL from LIVE entry price $${actualEntryPrice.toFixed(4)}: TP=${actualTpPrice.toFixed(4)} (${tpPercent}%), SL=${actualSlPrice.toFixed(4)} (${slPercent}%)`
+        );
+
+        // ⚠️ CRITICAL: TP/SL placement is REQUIRED for risk management
+        // If this fails, we should NOT create the position without protection
         try {
-          // Fetch LIVE position from exchange to get actual entry price (accounts for slippage, multiple fills, etc.)
-          console.log(`📡 Fetching live position from exchange for ${signal.symbol}...`);
-          const exchangePositions = await this.asterClient!.getPositions();
-
-          // Find the position for this symbol and side
-          const livePosition = exchangePositions.find(pos => {
-            const matchesSymbol = pos.symbol === signal.symbol;
-            const hasPosition = parseFloat(pos.positionAmt) !== 0;
-
-            // In hedge mode, match position side
-            if (pos.positionSide && pos.positionSide !== "BOTH") {
-              return matchesSymbol && hasPosition && pos.positionSide === signal.side;
-            }
-
-            // In one-way mode, match by position amount direction
-            const isLong = parseFloat(pos.positionAmt) > 0;
-            const matchesSide = (signal.side === "LONG" && isLong) || (signal.side === "SHORT" && !isLong);
-            return matchesSymbol && hasPosition && matchesSide;
-          });
-
-          if (!livePosition) {
-            throw new Error(`Position not found on exchange after order execution for ${signal.symbol} ${signal.side}`);
-          }
-
-          // Use the exchange's actual entry price (this is the source of truth)
-          const actualEntryPrice = parseFloat(livePosition.entryPrice);
-          const actualPositionSize = Math.abs(parseFloat(livePosition.positionAmt));
-
-          console.log(`📊 Live exchange position: Entry=$${actualEntryPrice.toFixed(4)}, Size=${actualPositionSize}`);
-
-          // Get strategy config to calculate correct TP/SL percentages (CRITICAL: Use this engine's credential ID)
-          const strategyConfig = await storage.getAssetStrategyConfig(signal.symbol, this.credentialId!);
-          const tpPercent = strategyConfig ? parseFloat(strategyConfig.takeProfitPercent) : 1.0;
-          const slPercent = strategyConfig ? parseFloat(strategyConfig.stopLossPercent) : 1.0;
-
-          let actualTpPrice: number;
-          let actualSlPrice: number;
-
-          if (signal.side === "LONG") {
-            actualTpPrice = actualEntryPrice * (1 + tpPercent / 100);
-            actualSlPrice = actualEntryPrice * (1 - slPercent / 100);
-          } else {
-            // SHORT
-            actualTpPrice = actualEntryPrice * (1 - tpPercent / 100);
-            actualSlPrice = actualEntryPrice * (1 + slPercent / 100);
-          }
-
-          console.log(
-            `📊 Calculating TP/SL from LIVE entry price $${actualEntryPrice.toFixed(4)}: TP=${actualTpPrice.toFixed(4)} (${tpPercent}%), SL=${actualSlPrice.toFixed(4)} (${slPercent}%)`
-          );
-
-          // Use cleanup method to ensure no duplicate orders exist
           const tpSlResult = await this.cleanupAndPlaceTpSlOrders(
             signal.symbol,
             signal.side,
@@ -247,9 +242,13 @@ export class OrderExecutor {
             `✅ TP/SL orders placed: TP=${tpOrderId}, SL=${slOrderId}`
           );
         } catch (error: any) {
-          console.error("⚠️  Failed to place TP/SL orders:", error.message);
-          errorLogger.logWarning("ORDER_EXECUTOR", "Failed to place TP/SL orders", error.message, signal.symbol);
-          // Continue anyway - position monitor will handle manual closure if needed
+          console.error("❌ CRITICAL: Failed to place TP/SL orders:", error.message);
+          console.error("❌ Stack:", error.stack);
+          errorLogger.logError("ORDER_EXECUTOR", "CRITICAL: Failed to place TP/SL orders - position unprotected", error.message, signal.symbol);
+
+          // ⚠️ IMPORTANT: We continue anyway because the position is already open on the exchange
+          // The position monitor will detect missing TP/SL and attempt to place them
+          console.warn("⚠️  Position created WITHOUT TP/SL protection - position monitor will retry");
         }
       }
 
@@ -389,6 +388,15 @@ export class OrderExecutor {
   private async placeOrder(request: OrderRequest): Promise<OrderResult> {
     if (!this.asterClient) {
       throw new Error("Aster client not initialized");
+    }
+
+    // Validate parameters to prevent NaN errors
+    if (isNaN(request.size) || !isFinite(request.size) || request.size <= 0) {
+      throw new Error(`Invalid order size: ${request.size}. Request: ${JSON.stringify(request)}`);
+    }
+
+    if (request.price !== undefined && (isNaN(request.price) || !isFinite(request.price) || request.price <= 0)) {
+      throw new Error(`Invalid order price: ${request.price}. Request: ${JSON.stringify(request)}`);
     }
 
     const orderParams = {
@@ -562,6 +570,10 @@ export class OrderExecutor {
     const tpPriceStr = tpPrice.toString();
     const slPriceStr = slPrice.toString();
 
+    // Check hedge mode - only send positionSide in hedge mode
+    const tradingConfig = await storage.getTradingConfig(this.credentialId!);
+    const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
+
     console.log(`📝 Placing TP/SL orders for ${symbol}:`);
     console.log(`   Position Side: ${positionSide}`);
     console.log(`   Close Side (for TP/SL orders): ${closeSide}`);
@@ -569,10 +581,6 @@ export class OrderExecutor {
     console.log(`   Quantity: ${quantityStr} (precision: ${qtyPrecision})`);
     console.log(`   TP Price: ${tpPriceStr} (rounded to tick size)`);
     console.log(`   SL Price: ${slPriceStr} (rounded to tick size)`);
-
-    // Check hedge mode - only send positionSide in hedge mode
-    const tradingConfig = await storage.getTradingConfig(this.credentialId!);
-    const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
     // Build base TP order params
     const tpOrderParams: any = {
@@ -642,15 +650,15 @@ export class OrderExecutor {
       return;
     }
 
-    const promises: Promise<void>[] = [];
+    const promises: Promise<any>[] = [];
 
     if (tpOrderId) {
       promises.push(
         this.asterClient
           .cancelOrder({ symbol, orderId: parseInt(tpOrderId) })
-          .catch((error) =>
-            console.warn(`Failed to cancel TP order ${tpOrderId}:`, error.message)
-          )
+          .catch((error) => {
+            console.warn(`Failed to cancel TP order ${tpOrderId}:`, error.message);
+          })
       );
     }
 
@@ -658,9 +666,9 @@ export class OrderExecutor {
       promises.push(
         this.asterClient
           .cancelOrder({ symbol, orderId: parseInt(slOrderId) })
-          .catch((error) =>
-            console.warn(`Failed to cancel SL order ${slOrderId}:`, error.message)
-          )
+          .catch((error) => {
+            console.warn(`Failed to cancel SL order ${slOrderId}:`, error.message);
+          })
       );
     }
 

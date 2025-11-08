@@ -259,14 +259,16 @@ export default function Home() {
           {positionGroups.map((group) => {
             if (group.isHedged && group.long && group.short) {
               // Hedged position - combined card
-              const longPnl = parseFloat(group.long.unrealizedPnl);
-              const shortPnl = parseFloat(group.short.unrealizedPnl);
+              const longPosition = group.long;
+              const shortPosition = group.short;
+              const longPnl = parseFloat(longPosition.unrealizedPnl);
+              const shortPnl = parseFloat(shortPosition.unrealizedPnl);
               const totalPnl = longPnl + shortPnl;
               const isProfit = totalPnl >= 0;
 
               // Get DCA info for both sides
-              const longDca = getDcaInfo(group.long.id, group.long.symbol);
-              const shortDca = getDcaInfo(group.short.id, group.short.symbol);
+              const longDca = getDcaInfo(longPosition.id, longPosition.symbol);
+              const shortDca = getDcaInfo(shortPosition.id, shortPosition.symbol);
 
               return (
                 <div
@@ -298,15 +300,15 @@ export default function Home() {
                         <div className="flex items-center gap-2">
                           <ArrowUpRight className="w-4 h-4 text-lime-400" />
                           <span className="text-sm text-lime-400">LONG</span>
-                          <span className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">{group.long.leverage}x</span>
+                          <span className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">{longPosition.leverage}x</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <div className={`text-lg font-light ${longPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
                             {longPnl >= 0 ? "+" : ""}${longPnl.toFixed(2)}
                           </div>
                           <button
-                            onClick={() => handleClosePosition(group.long.id, group.long.symbol, "LONG")}
-                            disabled={closingPositionId === group.long.id}
+                            onClick={() => handleClosePosition(longPosition.id, longPosition.symbol, "LONG")}
+                            disabled={closingPositionId === longPosition.id}
                             className="p-1 rounded hover:bg-red-500/10 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 hover:text-red-500 transition-colors disabled:opacity-50"
                             title="Close long"
                           >
@@ -315,9 +317,9 @@ export default function Home() {
                         </div>
                       </div>
                       <div className="text-xs text-zinc-400 dark:text-zinc-400 light:text-zinc-950">
-                        {parseFloat(group.long.currentSize).toFixed(4)} {group.long.symbol.replace("USDT", "")}
+                        {parseFloat(longPosition.currentSize).toFixed(4)} {longPosition.symbol.replace("USDT", "")}
                         <span className="text-zinc-600 dark:text-zinc-600 light:text-zinc-950 ml-1.5">
-                          (${(parseFloat(group.long.currentSize) * parseFloat(group.long.currentPrice)).toFixed(2)})
+                          (${(parseFloat(longPosition.currentSize) * parseFloat(longPosition.currentPrice)).toFixed(2)})
                         </span>
                       </div>
                       {/* DCA Indicators for Long */}
@@ -343,15 +345,15 @@ export default function Home() {
                         <div className="flex items-center gap-2">
                           <ArrowDownRight className="w-4 h-4 text-red-500" />
                           <span className="text-sm text-red-500">SHORT</span>
-                          <span className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">{group.short.leverage}x</span>
+                          <span className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950">{shortPosition.leverage}x</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <div className={`text-lg font-light ${shortPnl >= 0 ? "text-lime-400" : "text-red-500"}`}>
                             {shortPnl >= 0 ? "+" : ""}${shortPnl.toFixed(2)}
                           </div>
                           <button
-                            onClick={() => handleClosePosition(group.short.id, group.short.symbol, "SHORT")}
-                            disabled={closingPositionId === group.short.id}
+                            onClick={() => handleClosePosition(shortPosition.id, shortPosition.symbol, "SHORT")}
+                            disabled={closingPositionId === shortPosition.id}
                             className="p-1 rounded hover:bg-red-500/10 text-zinc-600 dark:text-zinc-600 light:text-zinc-950 hover:text-red-500 transition-colors disabled:opacity-50"
                             title="Close short"
                           >
@@ -360,9 +362,9 @@ export default function Home() {
                         </div>
                       </div>
                       <div className="text-xs text-zinc-400 dark:text-zinc-400 light:text-zinc-950">
-                        {parseFloat(group.short.currentSize).toFixed(4)} {group.short.symbol.replace("USDT", "")}
+                        {parseFloat(shortPosition.currentSize).toFixed(4)} {shortPosition.symbol.replace("USDT", "")}
                         <span className="text-zinc-600 dark:text-zinc-600 light:text-zinc-950 ml-1.5">
-                          (${(parseFloat(group.short.currentSize) * parseFloat(group.short.currentPrice)).toFixed(2)})
+                          (${(parseFloat(shortPosition.currentSize) * parseFloat(shortPosition.currentPrice)).toFixed(2)})
                         </span>
                       </div>
                       {/* DCA Indicators for Short */}

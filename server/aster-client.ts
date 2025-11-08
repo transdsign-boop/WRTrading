@@ -10,6 +10,7 @@ export interface AsterAccountInfo {
   totalWalletBalance: string;
   totalUnrealizedProfit: string;
   totalMarginBalance: string;
+  totalBalance: string;
   availableBalance: string;
   assets: Array<{
     asset: string;
@@ -292,6 +293,7 @@ export class AsterClient {
     price: string;
     stopPrice: string;
     positionSide: string;
+    origQty: string;
   }>> {
     const allOrders = await this.getAllOrders({ symbol });
     return allOrders.filter((order: any) => order.status === "NEW");
@@ -344,6 +346,19 @@ export class AsterClient {
 
   async getUserDataStreamKey(): Promise<{ listenKey: string }> {
     return this.makeRequest("/fapi/v1/userDataStream", {}, "POST");
+  }
+
+  async getLeverageBrackets(): Promise<Array<{
+    symbol: string;
+    brackets: Array<{
+      bracket: number;
+      initialLeverage: number;
+      notionalCap: number;
+      notionalFloor: number;
+      maintMarginRatio: number;
+    }>;
+  }>> {
+    return this.makeRequest("/fapi/v1/leverageBracket");
   }
 
   async keepAliveUserDataStream(listenKey: string): Promise<void> {

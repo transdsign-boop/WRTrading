@@ -14,9 +14,10 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Settings2, Save, RefreshCw, Copy } from "lucide-react";
+import { Settings2, Save, RefreshCw, Copy, ChevronDown, ChevronUp } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useCredentialContext } from "@/lib/credential-context";
 import { AssetSelector } from "@/components/AssetSelector";
 
@@ -47,6 +48,7 @@ export function StrategyConfig() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selectedSymbol, setSelectedSymbol] = useState<string>("");
+  const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
   const [localStrategy, setLocalStrategy] = useState<Partial<AssetStrategy>>({});
   const [localGlobalConfig, setLocalGlobalConfig] = useState<Partial<TradingConfig>>({});
 
@@ -79,6 +81,21 @@ export function StrategyConfig() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
+  });
+
+  // Fetch leverage brackets for all symbols
+  const { data: leverageBrackets = {} } = useQuery<Record<string, number>>({
+    queryKey: ["leverage-brackets", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/trading/leverage-brackets?credentialId=${selectedCredentialId}`
+        : "/api/trading/leverage-brackets";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch leverage brackets");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
   });
 
   // Derive enabled assets from strategies for this credential
@@ -260,6 +277,13 @@ export function StrategyConfig() {
     },
   });
 
+  // Generate leverage options based on max leverage for the selected symbol
+  const getLeverageOptions = (symbol: string): number[] => {
+    const maxLeverage = leverageBrackets[symbol] || 20;
+    const options = [1, 2, 3, 5, 10, 15, 20, 25, 50, 75, 100, 125, 150, 200, 250, 300];
+    return options.filter(lev => lev <= maxLeverage);
+  };
+
   // Helper component to render apply-to-all button for a field
   const ApplyFieldButton = ({ field, value, label }: { field: string; value: any; label: string }) => {
     const isApplying = applyingField === field;
@@ -306,9 +330,6 @@ export function StrategyConfig() {
           </p>
         </div>
       )}
-
-      {/* Asset Selection */}
-      <AssetSelector />
 
       <div className="grid gap-6 md:grid-cols-2">
         {/* Global Configuration */}
@@ -383,305 +404,305 @@ export function StrategyConfig() {
         </CardContent>
       </Card>
 
-      {/* Asset Strategy Configuration */}
+      {/* Asset Selection */}
+      <div>
+        <AssetSelector />
+      </div>
+      </div>
+
+      {/* Active Strategies with Expandable Settings */}
       <Card>
-        <CardHeader>
-          <CardTitle>Asset Strategy</CardTitle>
-          <CardDescription>
-            Configure trading strategy for specific assets
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label>Select Asset</Label>
-            <Select value={selectedSymbol} onValueChange={setSelectedSymbol}>
-              <SelectTrigger>
-                <SelectValue placeholder="Choose an asset" />
-              </SelectTrigger>
-              <SelectContent>
-                {enabledAssets.map((symbol) => (
-                  <SelectItem key={symbol} value={symbol}>
-                    {symbol}
-                    {strategies.find((s) => s.symbol === symbol)?.enabled && (
-                      <Badge variant="default" className="ml-2">Active</Badge>
-                    )}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {displayStrategy ? (
-            <>
-              <Separator />
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Take Profit (%)</Label>
-                    <ApplyFieldButton
-                      field="takeProfitPercent"
-                      value={localStrategy.takeProfitPercent}
-                      label="Take Profit"
-                    />
-                  </div>
-                  <Input
-                    type="number"
-                    min="0.1"
-                    max="50"
-                    step="0.1"
-                    value={localStrategy.takeProfitPercent || ""}
-                    onChange={(e) => updateField("takeProfitPercent", e.target.value)}
-                    onBlur={(e) => saveField("takeProfitPercent", e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Stop Loss (%)</Label>
-                    <ApplyFieldButton
-                      field="stopLossPercent"
-                      value={localStrategy.stopLossPercent}
-                      label="Stop Loss"
-                    />
-                  </div>
-                  <Input
-                    type="number"
-                    min="0.1"
-                    max="50"
-                    step="0.1"
-                    value={localStrategy.stopLossPercent || ""}
-                    onChange={(e) => updateField("stopLossPercent", e.target.value)}
-                    onBlur={(e) => saveField("stopLossPercent", e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Leverage</Label>
-                    <ApplyFieldButton
-                      field="leverage"
-                      value={localStrategy.leverage}
-                      label="Leverage"
-                    />
-                  </div>
-                  <Select
-                    value={localStrategy.leverage?.toString() || "5"}
-                    onValueChange={(value) => {
-                      updateField("leverage", parseInt(value));
-                      saveField("leverage", parseInt(value));
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {[1, 2, 3, 5, 10, 15, 20].map((lev) => (
-                        <SelectItem key={lev} value={lev.toString()}>
-                          {lev}x
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Margin Type</Label>
-                    <ApplyFieldButton
-                      field="marginType"
-                      value={localStrategy.marginType}
-                      label="Margin Type"
-                    />
-                  </div>
-                  <Select
-                    value={localStrategy.marginType || "isolated"}
-                    onValueChange={(value) => {
-                      updateField("marginType", value);
-                      saveField("marginType", value);
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="isolated">Isolated</SelectItem>
-                      <SelectItem value="cross">Cross</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>Min Liquidation Percentile</Label>
-                  <ApplyFieldButton
-                    field="minLiquidationPercentile"
-                    value={localStrategy.minLiquidationPercentile}
-                    label="Min Liquidation Percentile"
-                  />
-                </div>
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={localStrategy.minLiquidationPercentile || ""}
-                  onChange={(e) => updateField("minLiquidationPercentile", parseInt(e.target.value))}
-                  onBlur={(e) => saveField("minLiquidationPercentile", parseInt(e.target.value))}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Only trade on liquidations above this percentile
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>Base Position Size (% of Balance)</Label>
-                  <ApplyFieldButton
-                    field="basePositionSizePercent"
-                    value={localStrategy.basePositionSizePercent}
-                    label="Base Position Size"
-                  />
-                </div>
-                <Input
-                  type="number"
-                  min="0.1"
-                  max="100"
-                  step="0.1"
-                  value={localStrategy.basePositionSizePercent || ""}
-                  onChange={(e) => updateField("basePositionSizePercent", e.target.value)}
-                  onBlur={(e) => saveField("basePositionSizePercent", e.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Percentage of available margin balance per trade
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label>DCA Multiplier</Label>
-                    <ApplyFieldButton
-                      field="dcaMultiplier"
-                      value={localStrategy.dcaMultiplier}
-                      label="DCA Multiplier"
-                    />
-                  </div>
-                  <Input
-                    type="number"
-                    min="1"
-                    max="5"
-                    step="0.1"
-                    value={localStrategy.dcaMultiplier || ""}
-                    onChange={(e) => updateField("dcaMultiplier", e.target.value)}
-                    onBlur={(e) => saveField("dcaMultiplier", e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Max Position Size (% of Balance)</Label>
-                    <ApplyFieldButton
-                      field="maxPositionSizePercent"
-                      value={localStrategy.maxPositionSizePercent}
-                      label="Max Position Size"
-                    />
-                  </div>
-                  <Input
-                    type="number"
-                    min="0.1"
-                    max="100"
-                    step="0.1"
-                    value={localStrategy.maxPositionSizePercent || ""}
-                    onChange={(e) => updateField("maxPositionSizePercent", e.target.value)}
-                    onBlur={(e) => saveField("maxPositionSizePercent", e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>Cooldown Period (seconds)</Label>
-                  <ApplyFieldButton
-                    field="cooldownSeconds"
-                    value={localStrategy.cooldownSeconds}
-                    label="Cooldown Period"
-                  />
-                </div>
-                <Input
-                  type="number"
-                  min="0"
-                  max="3600"
-                  value={localStrategy.cooldownSeconds || ""}
-                  onChange={(e) => updateField("cooldownSeconds", parseInt(e.target.value))}
-                  onBlur={(e) => saveField("cooldownSeconds", parseInt(e.target.value))}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Time to wait between trades for this asset
-                </p>
-              </div>
-
-              <Separator className="my-4" />
-
-              <Button
-                onClick={() => applyToAllMutation.mutate()}
-                disabled={applyToAllMutation.isPending || enabledAssets.length === 0}
-                className="w-full"
-                variant="secondary"
-              >
-                {applyToAllMutation.isPending ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                    Applying...
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-4 h-4 mr-2" />
-                    Apply to All Enabled Assets ({enabledAssets.length})
-                  </>
-                )}
-              </Button>
-              <p className="text-xs text-muted-foreground text-center mt-2">
-                This will apply the current settings to all {enabledAssets.length} enabled asset(s)
-              </p>
-            </>
-          ) : (
-            <div className="text-center py-8 text-muted-foreground">
-              Select an asset to configure its strategy
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Strategy Summary */}
-      <Card className="md:col-span-2">
         <CardHeader>
           <CardTitle>Active Strategies</CardTitle>
           <CardDescription>
-            {strategies.filter((s) => s.enabled).length} of {strategies.length} assets have active strategies
+            {strategies.filter((s) => s.enabled).length} of {strategies.length} assets have active strategies. Click to expand and modify settings.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {strategies
               .filter((s) => s.enabled)
-              .map((strategy) => (
-                <Card key={strategy.symbol} className="border-primary/20">
-                  <CardContent className="pt-4 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">{strategy.symbol}</span>
-                      <Badge>{strategy.leverage}x</Badge>
-                    </div>
-                    <div className="text-sm text-muted-foreground space-y-1">
-                      <div>TP: {strategy.takeProfitPercent}% / SL: {strategy.stopLossPercent}%</div>
-                      <div>Base: {strategy.basePositionSizePercent}% of balance</div>
-                      <div>Max: {strategy.maxPositionSizePercent}% of balance</div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+              .map((strategy) => {
+                const isExpanded = expandedSymbol === strategy.symbol;
+                const isSelected = selectedSymbol === strategy.symbol;
+
+                return (
+                  <Collapsible
+                    key={strategy.symbol}
+                    open={isExpanded}
+                    onOpenChange={(open) => {
+                      setExpandedSymbol(open ? strategy.symbol : null);
+                      if (open) {
+                        setSelectedSymbol(strategy.symbol);
+                      }
+                    }}
+                  >
+                    <Card className="border-primary/20">
+                      <CollapsibleTrigger asChild>
+                        <CardContent className="pt-4 space-y-2 cursor-pointer hover:bg-zinc-800/30 transition-colors">
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold">{strategy.symbol}</span>
+                            <div className="flex items-center gap-2">
+                              <Badge>{strategy.leverage}x</Badge>
+                              {isExpanded ? (
+                                <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                              ) : (
+                                <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-sm text-muted-foreground space-y-1">
+                            <div>TP: {strategy.takeProfitPercent}% / SL: {strategy.stopLossPercent}%</div>
+                            <div>Base: {strategy.basePositionSizePercent}% of balance</div>
+                            <div>Max: {strategy.maxPositionSizePercent}% of balance</div>
+                          </div>
+                        </CardContent>
+                      </CollapsibleTrigger>
+
+                      <CollapsibleContent>
+                        <CardContent className="pt-0 space-y-4 border-t border-zinc-700/50">
+                          <div className="pt-4 space-y-4">
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-xs">Take Profit (%)</Label>
+                                  <ApplyFieldButton
+                                    field="takeProfitPercent"
+                                    value={isSelected ? localStrategy.takeProfitPercent : strategy.takeProfitPercent}
+                                    label="Take Profit"
+                                  />
+                                </div>
+                                <Input
+                                  type="number"
+                                  min="0.1"
+                                  max="50"
+                                  step="0.1"
+                                  value={isSelected ? (localStrategy.takeProfitPercent || "") : strategy.takeProfitPercent}
+                                  onChange={(e) => updateField("takeProfitPercent", e.target.value)}
+                                  onBlur={(e) => saveField("takeProfitPercent", e.target.value)}
+                                  className="h-8 text-sm"
+                                />
+                              </div>
+
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-xs">Stop Loss (%)</Label>
+                                  <ApplyFieldButton
+                                    field="stopLossPercent"
+                                    value={isSelected ? localStrategy.stopLossPercent : strategy.stopLossPercent}
+                                    label="Stop Loss"
+                                  />
+                                </div>
+                                <Input
+                                  type="number"
+                                  min="0.1"
+                                  max="50"
+                                  step="0.1"
+                                  value={isSelected ? (localStrategy.stopLossPercent || "") : strategy.stopLossPercent}
+                                  onChange={(e) => updateField("stopLossPercent", e.target.value)}
+                                  onBlur={(e) => saveField("stopLossPercent", e.target.value)}
+                                  className="h-8 text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <div className="flex items-center gap-1">
+                                    <Label className="text-xs">Leverage</Label>
+                                    {leverageBrackets[strategy.symbol] && (
+                                      <Badge variant="outline" className="text-[10px] px-1 py-0">
+                                        Max: {leverageBrackets[strategy.symbol]}x
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <ApplyFieldButton
+                                    field="leverage"
+                                    value={isSelected ? localStrategy.leverage : strategy.leverage}
+                                    label="Leverage"
+                                  />
+                                </div>
+                                <Select
+                                  value={isSelected ? (localStrategy.leverage?.toString() || strategy.leverage.toString()) : strategy.leverage.toString()}
+                                  onValueChange={(value) => {
+                                    updateField("leverage", parseInt(value));
+                                    saveField("leverage", parseInt(value));
+                                  }}
+                                >
+                                  <SelectTrigger className="h-8 text-sm">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {getLeverageOptions(strategy.symbol).map((lev) => (
+                                      <SelectItem key={lev} value={lev.toString()}>
+                                        {lev}x
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-xs">Margin Type</Label>
+                                  <ApplyFieldButton
+                                    field="marginType"
+                                    value={isSelected ? localStrategy.marginType : strategy.marginType}
+                                    label="Margin Type"
+                                  />
+                                </div>
+                                <Select
+                                  value={isSelected ? (localStrategy.marginType || strategy.marginType) : strategy.marginType}
+                                  onValueChange={(value) => {
+                                    updateField("marginType", value);
+                                    saveField("marginType", value);
+                                  }}
+                                >
+                                  <SelectTrigger className="h-8 text-sm">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="isolated">Isolated</SelectItem>
+                                    <SelectItem value="cross">Cross</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <Label className="text-xs">Min Liquidation Percentile</Label>
+                                <ApplyFieldButton
+                                  field="minLiquidationPercentile"
+                                  value={isSelected ? localStrategy.minLiquidationPercentile : strategy.minLiquidationPercentile}
+                                  label="Min Liquidation Percentile"
+                                />
+                              </div>
+                              <Input
+                                type="number"
+                                min="0"
+                                max="100"
+                                value={isSelected ? (localStrategy.minLiquidationPercentile || "") : strategy.minLiquidationPercentile}
+                                onChange={(e) => updateField("minLiquidationPercentile", parseInt(e.target.value))}
+                                onBlur={(e) => saveField("minLiquidationPercentile", parseInt(e.target.value))}
+                                className="h-8 text-sm"
+                              />
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <Label className="text-xs">Base Position Size (% of Balance)</Label>
+                                <ApplyFieldButton
+                                  field="basePositionSizePercent"
+                                  value={isSelected ? localStrategy.basePositionSizePercent : strategy.basePositionSizePercent}
+                                  label="Base Position Size"
+                                />
+                              </div>
+                              <Input
+                                type="number"
+                                min="0.1"
+                                max="100"
+                                step="0.1"
+                                value={isSelected ? (localStrategy.basePositionSizePercent || "") : strategy.basePositionSizePercent}
+                                onChange={(e) => updateField("basePositionSizePercent", e.target.value)}
+                                onBlur={(e) => saveField("basePositionSizePercent", e.target.value)}
+                                className="h-8 text-sm"
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-xs">DCA Multiplier</Label>
+                                  <ApplyFieldButton
+                                    field="dcaMultiplier"
+                                    value={isSelected ? localStrategy.dcaMultiplier : strategy.dcaMultiplier}
+                                    label="DCA Multiplier"
+                                  />
+                                </div>
+                                <Input
+                                  type="number"
+                                  min="1"
+                                  max="5"
+                                  step="0.1"
+                                  value={isSelected ? (localStrategy.dcaMultiplier || "") : strategy.dcaMultiplier}
+                                  onChange={(e) => updateField("dcaMultiplier", e.target.value)}
+                                  onBlur={(e) => saveField("dcaMultiplier", e.target.value)}
+                                  className="h-8 text-sm"
+                                />
+                              </div>
+
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-xs">Max Position Size (%)</Label>
+                                  <ApplyFieldButton
+                                    field="maxPositionSizePercent"
+                                    value={isSelected ? localStrategy.maxPositionSizePercent : strategy.maxPositionSizePercent}
+                                    label="Max Position Size"
+                                  />
+                                </div>
+                                <Input
+                                  type="number"
+                                  min="0.1"
+                                  max="100"
+                                  step="0.1"
+                                  value={isSelected ? (localStrategy.maxPositionSizePercent || "") : strategy.maxPositionSizePercent}
+                                  onChange={(e) => updateField("maxPositionSizePercent", e.target.value)}
+                                  onBlur={(e) => saveField("maxPositionSizePercent", e.target.value)}
+                                  className="h-8 text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <Label className="text-xs">Cooldown Period (seconds)</Label>
+                                <ApplyFieldButton
+                                  field="cooldownSeconds"
+                                  value={isSelected ? localStrategy.cooldownSeconds : strategy.cooldownSeconds}
+                                  label="Cooldown Period"
+                                  />
+                              </div>
+                              <Input
+                                type="number"
+                                min="0"
+                                max="3600"
+                                value={isSelected ? (localStrategy.cooldownSeconds || "") : strategy.cooldownSeconds}
+                                onChange={(e) => updateField("cooldownSeconds", parseInt(e.target.value))}
+                                onBlur={(e) => saveField("cooldownSeconds", parseInt(e.target.value))}
+                                className="h-8 text-sm"
+                              />
+                            </div>
+
+                            <Separator />
+
+                            <Button
+                              onClick={() => applyToAllMutation.mutate()}
+                              disabled={applyToAllMutation.isPending || enabledAssets.length === 0 || !isSelected}
+                              className="w-full h-8 text-xs"
+                              variant="secondary"
+                              size="sm"
+                            >
+                              {applyToAllMutation.isPending ? (
+                                <>
+                                  <RefreshCw className="w-3 h-3 mr-2 animate-spin" />
+                                  Applying...
+                                </>
+                              ) : (
+                                <>
+                                  <Save className="w-3 h-3 mr-2" />
+                                  Apply to All ({enabledAssets.length})
+                                </>
+                              )}
+                            </Button>
+                          </div>
+                        </CardContent>
+                      </CollapsibleContent>
+                    </Card>
+                  </Collapsible>
+                );
+              })}
           </div>
           {strategies.filter((s) => s.enabled).length === 0 && (
             <div className="text-center py-8 text-muted-foreground">
@@ -690,7 +711,6 @@ export function StrategyConfig() {
           )}
         </CardContent>
       </Card>
-      </div>
     </div>
   );
 }

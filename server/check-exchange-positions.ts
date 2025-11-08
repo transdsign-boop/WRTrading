@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { apiCredentials } from "@shared/schema";
 import { AsterClient } from "./aster-client";
+import { eq, or } from "drizzle-orm";
 
 async function checkExchangePositions() {
   console.log("🔍 CHECKING EXCHANGE POSITIONS\n");
@@ -9,7 +10,7 @@ async function checkExchangePositions() {
   const credentials = await db
     .select()
     .from(apiCredentials)
-    .where((cred) => cred.name === "MPI TRST" || cred.name === "MPI3");
+    .where(or(eq(apiCredentials.name, "MPI TRST"), eq(apiCredentials.name, "MPI3")));
 
   for (const credential of credentials) {
     console.log(`${"=".repeat(70)}`);

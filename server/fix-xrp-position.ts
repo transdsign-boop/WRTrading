@@ -120,8 +120,8 @@ async function fixXrpPosition() {
   console.log(`   Mark Price: $${liveMarkPrice.toFixed(4)}\n`);
 
   // Get strategy config
-  const strategyConfigResults = await db.query.assetStrategyConfigs.findFirst({
-    where: (configs, { eq }) => eq(configs.symbol, position.symbol)
+  const strategyConfigResults = await db.query.assetStrategyConfig.findFirst({
+    where: (configs: any, { eq }: any) => eq(configs.symbol, position.symbol)
   });
 
   if (!strategyConfigResults) {

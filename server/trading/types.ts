@@ -51,7 +51,10 @@ export interface OrderResult {
   executedPrice?: number;
   executedSize?: number;
   error?: string;
-  timestamp: Date;
+  tradeId?: string;
+  takeProfitOrderId?: string;
+  stopLossOrderId?: string;
+  timestamp?: Date;
 }
 
 // Position with calculated P&L
@@ -67,6 +70,8 @@ export interface PositionWithPnL {
   marginType: string;
   takeProfitPrice: number;
   stopLossPrice: number;
+  takeProfitOrderId?: string | null;
+  stopLossOrderId?: string | null;
   unrealizedPnl: number;
   unrealizedPnlPercent: number;
   shouldTakeProfit: boolean;

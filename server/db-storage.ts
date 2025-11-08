@@ -94,6 +94,9 @@ export class DbStorage implements IStorage {
 
   async createTrade(trade: InsertTrade, credentialId?: string): Promise<Trade> {
     const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) {
+      throw new Error("No credential ID available");
+    }
     const result = await db.insert(trades).values({ ...trade, credentialId: targetCredentialId }).returning();
     return result[0];
   }
@@ -132,6 +135,9 @@ export class DbStorage implements IStorage {
 
   async createPosition(position: InsertPosition, credentialId?: string): Promise<Position> {
     const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) {
+      throw new Error("No credential ID available");
+    }
     const result = await db.insert(positions).values({ ...position, credentialId: targetCredentialId }).returning();
     return result[0];
   }
@@ -218,6 +224,11 @@ export class DbStorage implements IStorage {
       .values({ ...config, credentialId: targetCredentialId })
       .returning();
     return result[0];
+  }
+
+  async setInitialBalance(balance: number): Promise<void> {
+    // TODO: Implement initial balance tracking
+    console.log(`setInitialBalance called with ${balance} - not yet implemented`);
   }
 
   // Asset Strategy Config

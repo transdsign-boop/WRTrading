@@ -737,6 +737,11 @@ export class PositionMonitor {
         return;
       }
 
+      if (!this.asterClient) {
+        console.warn('⚠️  Aster client not initialized, skipping TP/SL update');
+        return;
+      }
+
       // Fetch LIVE positions from exchange to get actual entry prices
       const exchangePositions = await this.asterClient.getPositions();
 
@@ -844,7 +849,31 @@ export class PositionMonitor {
             // CRITICAL: Check if position still has size on exchange
             if (livePositionSize === 0) {
               console.log(`⚠️  Position ${position.symbol} ${position.side} has 0 size on exchange, marking as closed`);
-              await this.closePositionWithReason(position, "CLOSED_ON_EXCHANGE");
+              // Convert position to PositionWithPnL for closing
+              const currentPrice = parseFloat(livePosition.markPrice);
+              const unrealizedPnl = parseFloat(livePosition.unRealizedProfit || '0');
+              const positionWithPnL: PositionWithPnL = {
+                id: position.id,
+                symbol: position.symbol,
+                side: position.side as "LONG" | "SHORT",
+                entryPrice: liveEntryPrice,
+                currentPrice,
+                currentSize: livePositionSize,
+                totalCostUsd: parseFloat(position.totalCostUsd),
+                leverage: position.leverage,
+                marginType: position.marginType,
+                takeProfitPrice: parseFloat(position.takeProfitPrice),
+                stopLossPrice: parseFloat(position.stopLossPrice),
+                takeProfitOrderId: position.takeProfitOrderId,
+                stopLossOrderId: position.stopLossOrderId,
+                unrealizedPnl,
+                unrealizedPnlPercent: 0,
+                shouldTakeProfit: false,
+                shouldStopLoss: false,
+                status: position.status,
+                createdAt: position.createdAt
+              };
+              await this.closePositionWithReason(positionWithPnL, "MANUAL");
               continue; // Skip TP/SL update for closed position
             }
 
@@ -853,7 +882,31 @@ export class PositionMonitor {
             const minQty = symbolInfo?.minQuantity ?? 0;
             if (livePositionSize < minQty) {
               console.log(`⚠️  Position ${position.symbol} ${position.side} size ${livePositionSize} below minimum ${minQty}, marking as closed`);
-              await this.closePositionWithReason(position, "BELOW_MIN_SIZE");
+              // Convert position to PositionWithPnL for closing
+              const currentPrice = parseFloat(livePosition.markPrice);
+              const unrealizedPnl = parseFloat(livePosition.unRealizedProfit || '0');
+              const positionWithPnL: PositionWithPnL = {
+                id: position.id,
+                symbol: position.symbol,
+                side: position.side as "LONG" | "SHORT",
+                entryPrice: liveEntryPrice,
+                currentPrice,
+                currentSize: livePositionSize,
+                totalCostUsd: parseFloat(position.totalCostUsd),
+                leverage: position.leverage,
+                marginType: position.marginType,
+                takeProfitPrice: parseFloat(position.takeProfitPrice),
+                stopLossPrice: parseFloat(position.stopLossPrice),
+                takeProfitOrderId: position.takeProfitOrderId,
+                stopLossOrderId: position.stopLossOrderId,
+                unrealizedPnl,
+                unrealizedPnlPercent: 0,
+                shouldTakeProfit: false,
+                shouldStopLoss: false,
+                status: position.status,
+                createdAt: position.createdAt
+              };
+              await this.closePositionWithReason(positionWithPnL, "MANUAL");
               continue;
             }
 
@@ -905,12 +958,6 @@ export class PositionMonitor {
       return;
     }
 
-    // CRITICAL: Disable orphaned order cleanup when multiple credentials share the same exchange account
-    // This prevents one credential's cleanup from cancelling another credential's TP/SL orders
-    // TODO: Re-enable this with proper credential isolation once we have separate exchange accounts
-    console.log('🧹 Orphaned order cleanup disabled (multiple credentials share same exchange account)');
-    return;
-
     try {
       // Get all open positions from database
       const openPositions = await storage.getOpenPositions(this.credentialId!);
@@ -926,7 +973,9 @@ export class PositionMonitor {
         let totalCanceled = 0;
         for (const symbol of symbolsToCheck) {
           try {
-            const orders = await this.asterClient.getOpenOrders(symbol);
+            const client = this.asterClient;
+            if (!client) continue;
+            const orders = await client!.getOpenOrders(symbol);
             const tpSlOrders = orders.filter(order =>
               order.type === "TAKE_PROFIT" ||
               order.type === "STOP_MARKET" ||
@@ -936,7 +985,7 @@ export class PositionMonitor {
 
             for (const order of tpSlOrders) {
               try {
-                await this.asterClient.cancelOrder({ symbol, orderId: order.orderId });
+                await client!.cancelOrder({ symbol, orderId: order.orderId });
                 console.log(`   ✅ Canceled orphaned order: ${symbol} ${order.type} #${order.orderId}`);
                 totalCanceled++;
               } catch (error: any) {
@@ -957,8 +1006,8 @@ export class PositionMonitor {
       // Collect all valid order IDs from open positions
       const validOrderIds = new Set<string>();
       for (const pos of openPositions) {
-        if (pos.takeProfitOrderId) validOrderIds.add(pos.takeProfitOrderId);
-        if (pos.stopLossOrderId) validOrderIds.add(pos.stopLossOrderId);
+        if (pos.takeProfitOrderId && pos.takeProfitOrderId !== null) validOrderIds.add(pos.takeProfitOrderId!);
+        if (pos.stopLossOrderId && pos.stopLossOrderId !== null) validOrderIds.add(pos.stopLossOrderId!);
       }
 
       // Get unique symbols from open positions
@@ -967,7 +1016,9 @@ export class PositionMonitor {
       let totalCanceled = 0;
       for (const symbol of symbols) {
         try {
-          const orders = await this.asterClient.getOpenOrders(symbol);
+          const client = this.asterClient;
+          if (!client) continue;
+          const orders = await client!.getOpenOrders(symbol);
 
           // Filter for TP/SL type orders
           const tpSlOrders = orders.filter(order =>
@@ -982,7 +1033,7 @@ export class PositionMonitor {
             const orderIdStr = order.orderId.toString();
             if (!validOrderIds.has(orderIdStr)) {
               try {
-                await this.asterClient.cancelOrder({ symbol, orderId: order.orderId });
+                await client!.cancelOrder({ symbol, orderId: order.orderId });
                 console.log(`🧹 Canceled orphaned order: ${symbol} ${order.type} #${order.orderId}`);
                 totalCanceled++;
               } catch (error: any) {

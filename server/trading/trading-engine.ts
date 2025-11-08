@@ -1,9 +1,9 @@
 import type { LiquidationEvent } from "@shared/schema";
 import { signalGenerator } from "./signal-generator";
 import { riskManager } from "./risk-manager";
-import { positionManager } from "./position-manager";
-import { orderExecutor } from "./order-executor";
-import { positionMonitor } from "./position-monitor";
+import { PositionManager } from "./position-manager";
+import { OrderExecutor } from "./order-executor";
+import { PositionMonitor } from "./position-monitor";
 import { storage } from "../storage";
 import type { AsterClient } from "../aster-client";
 import { errorLogger } from "../error-logger";
@@ -13,11 +13,23 @@ export class TradingEngine {
   private asterClient: AsterClient | null = null;
   private credentialId: string | null = null;
 
+  // Per-engine instances to prevent cross-credential contamination
+  private positionManager: PositionManager;
+  private orderExecutor: OrderExecutor;
+  private positionMonitor: PositionMonitor;
+
   // CRITICAL: Prevent race conditions and duplicates
   private processingLocks: Map<string, Promise<void>> = new Map();
   private lastEntryTime: Map<string, number> = new Map();
   private processedSignals: Set<string> = new Set();
   private readonly MIN_ENTRY_SPACING_MS = 3000; // 3 seconds minimum between entries for same symbol
+
+  constructor() {
+    // Create per-engine instances to ensure complete isolation
+    this.positionManager = new PositionManager();
+    this.orderExecutor = new OrderExecutor();
+    this.positionMonitor = new PositionMonitor();
+  }
 
   /**
    * Initialize trading engine with Aster client and credential ID
@@ -25,9 +37,15 @@ export class TradingEngine {
   async initialize(asterClient: AsterClient, credentialId: string): Promise<void> {
     this.asterClient = asterClient;
     this.credentialId = credentialId;
-    await orderExecutor.setAsterClient(asterClient, credentialId);
-    positionMonitor.setAsterClient(asterClient, credentialId);
-    positionManager.setCredentialId(credentialId);
+
+    // Initialize per-engine instances with this engine's credentials
+    await this.orderExecutor.setAsterClient(asterClient, credentialId);
+    this.positionMonitor.setAsterClient(asterClient, credentialId);
+    this.positionManager.setCredentialId(credentialId);
+
+    // Pass dependencies to position monitor
+    this.positionMonitor.setDependencies(this.positionManager, this.orderExecutor);
+
     console.log("🚀 Trading engine initialized");
   }
 
@@ -41,7 +59,7 @@ export class TradingEngine {
     }
 
     // Check if trading is enabled
-    const config = await storage.getTradingConfig();
+    const config = await storage.getTradingConfig(this.credentialId!);
     if (!config?.enabled) {
       console.log("❌ Trading is disabled in config");
       return;
@@ -63,7 +81,7 @@ export class TradingEngine {
     }
 
     // Start position monitor (will sync every 10 seconds)
-    positionMonitor.start(10000); // Check every 10 seconds
+    this.positionMonitor.start(10000); // Check every 10 seconds
   }
 
   /**
@@ -71,7 +89,7 @@ export class TradingEngine {
    */
   stop(): void {
     this.isRunning = false;
-    positionMonitor.stop();
+    this.positionMonitor.stop();
     console.log("🛑 Trading engine stopped");
   }
 
@@ -91,7 +109,7 @@ export class TradingEngine {
       const exchangePositions = await this.asterClient.getPositions();
 
       // Get our open positions from database
-      const dbPositions = await storage.getOpenPositions();
+      const dbPositions = await storage.getOpenPositions(this.credentialId!);
 
       if (dbPositions.length === 0) {
         console.log("   No open positions in database to sync");
@@ -124,12 +142,12 @@ export class TradingEngine {
           console.log(`   ❌ Found orphaned: ${dbPos.symbol} ${dbPos.side}`);
 
           // Get final P&L from position
-          const currentPrice = await orderExecutor.getCurrentPrice(dbPos.symbol);
+          const currentPrice = await this.orderExecutor.getCurrentPrice(dbPos.symbol);
           if (currentPrice) {
-            const pnlData = positionManager.calculatePnL(dbPos, currentPrice);
+            const pnlData = this.positionManager.calculatePnL(dbPos, currentPrice);
 
             // Mark as closed with MANUAL reason (we don't know if it was TP/SL)
-            await positionManager.closePosition(
+            await this.positionManager.closePosition(
               dbPos.id,
               "MANUAL",
               pnlData.unrealizedPnl
@@ -227,8 +245,8 @@ export class TradingEngine {
 
     try {
 
-      // 1. Get strategy config for this asset
-      const strategyConfig = await storage.getAssetStrategyConfig(symbol);
+      // 1. Get strategy config for this asset (CRITICAL: Use this engine's credential ID)
+      const strategyConfig = await storage.getAssetStrategyConfig(symbol, this.credentialId!);
 
       if (!strategyConfig) {
         // No strategy configured for this asset, skip
@@ -273,7 +291,7 @@ export class TradingEngine {
       );
 
       // 3. Check hedge mode and find existing position
-      const tradingConfig = await storage.getTradingConfig();
+      const tradingConfig = await storage.getTradingConfig(this.credentialId!);
       const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
       let existingPosition;
@@ -282,13 +300,15 @@ export class TradingEngine {
         existingPosition = await storage.getPositionBySymbolStatusAndSide(
           symbol,
           "OPEN",
-          signal.side
+          signal.side,
+          this.credentialId!
         );
       } else {
         // Normal mode: Look for any position with matching symbol
         existingPosition = await storage.getPositionBySymbolAndStatus(
           symbol,
-          "OPEN"
+          "OPEN",
+          this.credentialId!
         );
 
         // If found and direction conflicts, skip the signal
@@ -385,8 +405,7 @@ export class TradingEngine {
       }
 
       // 5.5. CRITICAL: Force immediate sync with exchange after trade
-      const { positionMonitor } = await import("./position-monitor");
-      await positionMonitor.forceSyncWithExchange();
+      await this.positionMonitor.forceSyncWithExchange();
     } catch (error: any) {
       console.error("Error processing liquidation:", error);
       errorLogger.logError("LIQUIDATION", "Error processing liquidation", error.message);
@@ -405,7 +424,7 @@ export class TradingEngine {
       console.log(`🆕 Opening new position: ${signal.side} ${signal.symbol}`);
 
       // Execute order
-      const orderResult = await orderExecutor.executeSignal(signal);
+      const orderResult = await this.orderExecutor.executeSignal(signal);
 
       if (!orderResult.success) {
         console.error(`Failed to execute order: ${orderResult.error}`);
@@ -414,7 +433,7 @@ export class TradingEngine {
       }
 
       // Create position record
-      const position = await positionManager.createPosition(
+      const position = await this.positionManager.createPosition(
         signal,
         orderResult.orderId,
         orderResult.takeProfitOrderId,
@@ -498,7 +517,7 @@ export class TradingEngine {
       const dcaSignal = { ...signal, size: dcaSize };
 
       // Execute DCA order
-      const orderResult = await orderExecutor.executeSignal(
+      const orderResult = await this.orderExecutor.executeSignal(
         dcaSignal,
         existingPosition.id
       );
@@ -510,7 +529,7 @@ export class TradingEngine {
       }
 
       // Update position with new size and entry
-      await positionManager.addToPosition(
+      await this.positionManager.addToPosition(
         existingPosition.id,
         dcaSize,
         orderResult.executedPrice ?? signal.entryPrice
@@ -536,15 +555,15 @@ export class TradingEngine {
     totalCapitalDeployed: number;
     positionMonitorStatus: any;
   }> {
-    const config = await storage.getTradingConfig();
-    const stats = await positionManager.getPositionStats();
+    const config = await storage.getTradingConfig(this.credentialId!);
+    const stats = await this.positionManager.getPositionStats();
 
     return {
       isRunning: this.isRunning,
       tradingEnabled: config?.enabled ?? false,
       openPositions: stats.totalOpenPositions,
       totalCapitalDeployed: stats.totalCapitalDeployed,
-      positionMonitorStatus: positionMonitor.getStatus(),
+      positionMonitorStatus: this.positionMonitor.getStatus(),
     };
   }
 
@@ -581,5 +600,3 @@ export class TradingEngine {
   }
 
 }
-
-export const tradingEngine = new TradingEngine();

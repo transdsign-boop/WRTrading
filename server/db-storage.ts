@@ -106,11 +106,11 @@ export class DbStorage implements IStorage {
     return result[0];
   }
 
-  async getPositions(openOnly?: boolean): Promise<Position[]> {
-    const credentialId = await this.getActiveCredentialId();
-    if (!credentialId) return [];
+  async getPositions(credentialId?: string, openOnly?: boolean): Promise<Position[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
 
-    const conditions = [eq(positions.credentialId, credentialId)];
+    const conditions = [eq(positions.credentialId, targetCredentialId)];
     if (openOnly) {
       conditions.push(eq(positions.status, "OPEN"));
     }
@@ -120,12 +120,12 @@ export class DbStorage implements IStorage {
       .orderBy(desc(positions.createdAt));
   }
 
-  async getPosition(id: string): Promise<Position | undefined> {
-    const credentialId = await this.getActiveCredentialId();
-    if (!credentialId) return undefined;
+  async getPosition(id: string, credentialId?: string): Promise<Position | undefined> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return undefined;
 
     const result = await db.select().from(positions)
-      .where(and(eq(positions.id, id), eq(positions.credentialId, credentialId)))
+      .where(and(eq(positions.id, id), eq(positions.credentialId, targetCredentialId)))
       .limit(1);
     return result[0];
   }
@@ -307,26 +307,26 @@ export class DbStorage implements IStorage {
   }
 
   // Enhanced Position methods
-  async getPositionBySymbolAndStatus(symbol: string, status: string): Promise<Position | undefined> {
-    const credentialId = await this.getActiveCredentialId();
-    if (!credentialId) return undefined;
+  async getPositionBySymbolAndStatus(symbol: string, status: string, credentialId?: string): Promise<Position | undefined> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return undefined;
 
     const result = await db
       .select()
       .from(positions)
-      .where(and(eq(positions.credentialId, credentialId), eq(positions.symbol, symbol), eq(positions.status, status)))
+      .where(and(eq(positions.credentialId, targetCredentialId), eq(positions.symbol, symbol), eq(positions.status, status)))
       .limit(1);
     return result[0];
   }
 
-  async getPositionBySymbolStatusAndSide(symbol: string, status: string, side: string): Promise<Position | undefined> {
-    const credentialId = await this.getActiveCredentialId();
-    if (!credentialId) return undefined;
+  async getPositionBySymbolStatusAndSide(symbol: string, status: string, side: string, credentialId?: string): Promise<Position | undefined> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return undefined;
 
     const result = await db
       .select()
       .from(positions)
-      .where(and(eq(positions.credentialId, credentialId), eq(positions.symbol, symbol), eq(positions.status, status), eq(positions.side, side)))
+      .where(and(eq(positions.credentialId, targetCredentialId), eq(positions.symbol, symbol), eq(positions.status, status), eq(positions.side, side)))
       .limit(1);
     return result[0];
   }
@@ -378,14 +378,14 @@ export class DbStorage implements IStorage {
   }
 
   // Enhanced Trade methods
-  async getTradesByPosition(positionId: string): Promise<Trade[]> {
-    const credentialId = await this.getActiveCredentialId();
-    if (!credentialId) return [];
+  async getTradesByPosition(positionId: string, credentialId?: string): Promise<Trade[]> {
+    const targetCredentialId = credentialId || await this.getActiveCredentialId();
+    if (!targetCredentialId) return [];
 
     return db
       .select()
       .from(trades)
-      .where(and(eq(trades.credentialId, credentialId), eq(trades.positionId, positionId)))
+      .where(and(eq(trades.credentialId, targetCredentialId), eq(trades.positionId, positionId)))
       .orderBy(desc(trades.executedAt));
   }
 

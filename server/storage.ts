@@ -32,8 +32,8 @@ export interface IStorage {
   createTrade(trade: InsertTrade, credentialId?: string): Promise<Trade>;
   updateTrade(id: string, trade: Partial<InsertTrade>): Promise<Trade | undefined>;
 
-  getPositions(openOnly?: boolean): Promise<Position[]>;
-  getPosition(id: string): Promise<Position | undefined>;
+  getPositions(credentialId?: string, openOnly?: boolean): Promise<Position[]>;
+  getPosition(id: string, credentialId?: string): Promise<Position | undefined>;
   createPosition(position: InsertPosition, credentialId?: string): Promise<Position>;
   updatePosition(id: string, position: Partial<InsertPosition>): Promise<Position | undefined>;
 
@@ -44,8 +44,8 @@ export interface IStorage {
   getEnabledAssets(): Promise<string[]>;
 
   // Trading Config
-  getTradingConfig(): Promise<TradingConfig | undefined>;
-  upsertTradingConfig(config: Partial<InsertTradingConfig>): Promise<TradingConfig>;
+  getTradingConfig(credentialId?: string): Promise<TradingConfig | undefined>;
+  upsertTradingConfig(config: Partial<InsertTradingConfig>, credentialId?: string): Promise<TradingConfig>;
   setInitialBalance(balance: number): Promise<void>;
 
   // Asset Strategy Config
@@ -56,14 +56,14 @@ export interface IStorage {
   updateAssetStrategyConfig(symbol: string, config: Partial<InsertAssetStrategyConfig>, credentialId?: string): Promise<AssetStrategyConfig | undefined>;
 
   // Enhanced Position methods
-  getPositionBySymbolAndStatus(symbol: string, status: string): Promise<Position | undefined>;
-  getPositionBySymbolStatusAndSide(symbol: string, status: string, side: string): Promise<Position | undefined>;
+  getPositionBySymbolAndStatus(symbol: string, status: string, credentialId?: string): Promise<Position | undefined>;
+  getPositionBySymbolStatusAndSide(symbol: string, status: string, side: string, credentialId?: string): Promise<Position | undefined>;
   getOpenPositions(credentialId?: string): Promise<Position[]>;
   getClosedPositions(credentialId?: string): Promise<Position[]>;
   closePosition(id: string, closeReason: string, realizedPnl: string): Promise<Position | undefined>;
 
   // Enhanced Trade methods
-  getTradesByPosition(positionId: string): Promise<Trade[]>;
+  getTradesByPosition(positionId: string, credentialId?: string): Promise<Trade[]>;
   getTradesByType(tradeType: string, limit?: number, credentialId?: string): Promise<Trade[]>;
 
   // Error Log methods

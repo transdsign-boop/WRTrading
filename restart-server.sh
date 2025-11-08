@@ -25,30 +25,7 @@ if ss -tlnp 2>/dev/null | grep -q :5000 || netstat -tlnp 2>/dev/null | grep -q :
 fi
 
 echo "✅ Port is free"
-echo "🚀 Starting server..."
-
-# Start server with a lockfile to prevent duplicates
-LOCKFILE="/tmp/server.lock"
-if [ -f "$LOCKFILE" ]; then
-    echo "⚠️  Removing stale lockfile..."
-    rm -f "$LOCKFILE"
-fi
-
-touch "$LOCKFILE"
-npm run dev > /tmp/server.log 2>&1 &
-SERVER_PID=$!
-
-echo "⏳ Waiting for server to start (PID: $SERVER_PID)..."
-sleep 8
-
-# Check if server started successfully
-if curl -s http://localhost:5000/api/trading/status > /dev/null 2>&1; then
-    echo "✅ Server started successfully on port 5000"
-    echo "📊 Both trading engines are running"
-    echo "🔒 Server PID: $SERVER_PID"
-else
-    echo "❌ Server failed to start. Last 50 lines of logs:"
-    tail -50 /tmp/server.log
-    rm -f "$LOCKFILE"
-    exit 1
-fi
+echo ""
+echo "✅ All processes killed successfully"
+echo "👉 Now click the green 'Run' button at the top to start the server"
+echo ""

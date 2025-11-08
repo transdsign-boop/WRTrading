@@ -21,6 +21,7 @@ interface EngineInstance {
 export class TradingEngineManager {
   private engines: Map<string, EngineInstance> = new Map();
   private connectedClients: Set<WebSocket> = new Set();
+  private sharedLiquidationWs: WebSocket | null = null;
 
   /**
    * Initialize all engines from stored credentials
@@ -51,10 +52,45 @@ export class TradingEngineManager {
       }
 
       console.log(`✅ Trading Engine Manager initialized with ${this.engines.size} engine(s)`);
+
+      // Create a SINGLE shared liquidation WebSocket for ALL engines
+      if (this.engines.size > 0) {
+        this.initializeSharedLiquidationStream();
+      }
     } catch (error: any) {
       console.error("Failed to initialize Trading Engine Manager:", error);
       errorLogger.logError("ENGINE_MANAGER", "Failed to initialize engine manager", error.message);
     }
+  }
+
+  /**
+   * Initialize the shared liquidation WebSocket that broadcasts to all engines
+   */
+  private initializeSharedLiquidationStream(): void {
+    // Get any engine's asterClient to create the WebSocket (they all connect to the same public stream)
+    const firstEngine = Array.from(this.engines.values())[0];
+    if (!firstEngine) return;
+
+    console.log("🔗 Creating shared liquidation stream for all credentials...");
+
+    this.sharedLiquidationWs = firstEngine.asterClient.createLiquidationStream(
+      (liquidation) => {
+        // Broadcast this liquidation to ALL engines
+        for (const [credentialId, instance] of this.engines) {
+          this.handleLiquidation(credentialId, instance.credentialName, liquidation);
+        }
+      },
+      (error) => {
+        console.error("Shared liquidation stream error:", error);
+        errorLogger.logError(
+          "LIQUIDATION_STREAM",
+          "Shared liquidation stream error",
+          error
+        );
+      }
+    );
+
+    console.log("✅ Shared liquidation stream created - broadcasting to all credentials");
   }
 
   /**
@@ -84,28 +120,13 @@ export class TradingEngineManager {
     const tradingEngine = new TradingEngine();
     await tradingEngine.initialize(asterClient, credentialId);
 
-    // Create liquidation stream
-    const liquidationWs = asterClient.createLiquidationStream(
-      (liquidation) => {
-        this.handleLiquidation(credentialId, credential.name, liquidation);
-      },
-      (error) => {
-        console.error(`[${credential.name}] Liquidation stream error:`, error);
-        errorLogger.logError(
-          "LIQUIDATION_STREAM",
-          `Liquidation stream error for ${credential.name}`,
-          error
-        );
-      }
-    );
-
-    // Store engine instance
+    // Store engine instance (no individual liquidation WebSocket)
     const instance: EngineInstance = {
       credentialId,
       credentialName: credential.name,
       asterClient,
       tradingEngine,
-      liquidationWs,
+      liquidationWs: null, // No longer used - we use shared WebSocket
       isRunning: false,
     };
 
@@ -239,13 +260,15 @@ export class TradingEngineManager {
       await this.stopEngine(credentialId);
     }
 
-    // Close WebSocket connection
-    if (instance.liquidationWs) {
-      instance.liquidationWs.close();
-    }
-
     this.engines.delete(credentialId);
     console.log(`🗑️  [${instance.credentialName}] Engine removed`);
+
+    // If this was the last engine, close the shared WebSocket
+    if (this.engines.size === 0 && this.sharedLiquidationWs) {
+      this.sharedLiquidationWs.close();
+      this.sharedLiquidationWs = null;
+      console.log("🔌 Closed shared liquidation stream");
+    }
   }
 
   /**
@@ -311,6 +334,13 @@ export class TradingEngineManager {
       } catch (error: any) {
         console.error(`Error stopping engine for ${instance.credentialName}:`, error);
       }
+    }
+
+    // Close the shared liquidation WebSocket
+    if (this.sharedLiquidationWs) {
+      this.sharedLiquidationWs.close();
+      this.sharedLiquidationWs = null;
+      console.log("🔌 Closed shared liquidation stream");
     }
   }
 }

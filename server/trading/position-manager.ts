@@ -48,7 +48,7 @@ export class PositionManager {
     additionalSize: number,
     entryPrice: number
   ): Promise<Position | undefined> {
-    const position = await storage.getPosition(positionId);
+    const position = await storage.getPosition(positionId, this.credentialId!);
 
     if (!position || position.status !== "OPEN") {
       return undefined;
@@ -95,7 +95,7 @@ export class PositionManager {
     positionId: string,
     currentPrice: number
   ): Promise<Position | undefined> {
-    const position = await storage.getPosition(positionId);
+    const position = await storage.getPosition(positionId, this.credentialId!);
 
     if (!position || position.status !== "OPEN") {
       return undefined;
@@ -166,7 +166,7 @@ export class PositionManager {
     positionId: string,
     currentPrice?: number
   ): Promise<PositionWithPnL | null> {
-    const position = await storage.getPosition(positionId);
+    const position = await storage.getPosition(positionId, this.credentialId!);
 
     if (!position) {
       return null;
@@ -203,7 +203,7 @@ export class PositionManager {
   async getAllOpenPositionsWithPnL(
     priceMap?: Map<string, number>
   ): Promise<PositionWithPnL[]> {
-    const positions = await storage.getOpenPositions();
+    const positions = await storage.getOpenPositions(this.credentialId!);
 
     return positions.map((position) => {
       const currentPrice = priceMap?.get(position.symbol);
@@ -267,7 +267,7 @@ export class PositionManager {
     avgPnlPercent: number;
     positionsBySymbol: Map<string, number>;
   }> {
-    const openPositions = await storage.getOpenPositions();
+    const openPositions = await storage.getOpenPositions(this.credentialId!);
 
     let totalCapitalDeployed = 0;
     let totalUnrealizedPnl = 0;
@@ -301,4 +301,3 @@ export class PositionManager {
   }
 }
 
-export const positionManager = new PositionManager();

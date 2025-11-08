@@ -1,5 +1,5 @@
-import { positionManager } from "./position-manager";
-import { orderExecutor } from "./order-executor";
+import type { PositionManager } from "./position-manager";
+import type { OrderExecutor } from "./order-executor";
 import { riskManager } from "./risk-manager";
 import { storage } from "../storage";
 import type { PositionWithPnL } from "./types";
@@ -18,9 +18,18 @@ export class PositionMonitor {
   private credentialId: string | null = null;
   private isSyncing = false; // Prevent concurrent syncs
 
+  // Per-engine dependencies
+  private positionManager: PositionManager | null = null;
+  private orderExecutor: OrderExecutor | null = null;
+
   setAsterClient(client: AsterClient, credentialId: string): void {
     this.asterClient = client;
     this.credentialId = credentialId;
+  }
+
+  setDependencies(positionManager: PositionManager, orderExecutor: OrderExecutor): void {
+    this.positionManager = positionManager;
+    this.orderExecutor = orderExecutor;
   }
 
   /**
@@ -96,7 +105,7 @@ export class PositionMonitor {
       await this.syncWithExchange();
 
       // Get all open positions
-      const openPositions = await storage.getOpenPositions();
+      const openPositions = await storage.getOpenPositions(this.credentialId!);
 
       if (openPositions.length === 0) {
         return;
@@ -105,7 +114,7 @@ export class PositionMonitor {
       // Get current prices for all symbols
       const symbolSet = new Set(openPositions.map((p) => p.symbol));
       const symbols = Array.from(symbolSet);
-      const priceMap = await orderExecutor.getCurrentPrices(symbols);
+      const priceMap = await this.orderExecutor!.getCurrentPrices(symbols);
 
       // Check each position
       for (const position of openPositions) {
@@ -117,10 +126,10 @@ export class PositionMonitor {
         }
 
         // Update position with current price
-        await positionManager.updatePositionPrice(position.id, currentPrice);
+        await this.positionManager!.updatePositionPrice(position.id, currentPrice);
 
         // Get position with P&L
-        const positionWithPnL = await positionManager.getPositionWithPnL(
+        const positionWithPnL = await this.positionManager!.getPositionWithPnL(
           position.id,
           currentPrice
         );
@@ -226,8 +235,8 @@ export class PositionMonitor {
       const livePositionSize = Math.abs(parseFloat(livePosition.positionAmt));
       const side = position.side as "LONG" | "SHORT";
 
-      // Get strategy config to calculate TP/SL percentages
-      const strategyConfig = await storage.getAssetStrategyConfig(position.symbol);
+      // Get strategy config to calculate TP/SL percentages (CRITICAL: Use this engine's credential ID)
+      const strategyConfig = await storage.getAssetStrategyConfig(position.symbol, this.credentialId!);
       if (!strategyConfig) {
         console.error(`❌ No strategy config found for ${position.symbol}`);
         return;
@@ -252,7 +261,7 @@ export class PositionMonitor {
 
       try {
         // Use cleanup method to ensure exactly 1 TP and 1 SL
-        const result = await orderExecutor.cleanupAndPlaceTpSlOrders(
+        const result = await this.orderExecutor!.cleanupAndPlaceTpSlOrders(
           position.symbol,
           side,
           livePositionSize,
@@ -309,14 +318,14 @@ export class PositionMonitor {
   ): Promise<void> {
     try {
       // Mark as closing
-      await positionManager.markPositionClosing(position.id);
+      await this.positionManager!.markPositionClosing(position.id);
 
       // Cancel any remaining TP/SL orders at the exchange
       if (position.takeProfitOrderId || position.stopLossOrderId) {
         console.log(
           `🔄 Cancelling exchange TP/SL orders for ${position.symbol}...`
         );
-        await orderExecutor.cancelTpSlOrders(
+        await this.orderExecutor!.cancelTpSlOrders(
           position.symbol,
           position.takeProfitOrderId ?? undefined,
           position.stopLossOrderId ?? undefined
@@ -324,7 +333,7 @@ export class PositionMonitor {
       }
 
       // Execute close order
-      const closeResult = await orderExecutor.closePosition(
+      const closeResult = await this.orderExecutor!.closePosition(
         position.symbol,
         position.side,
         position.currentSize,
@@ -346,7 +355,7 @@ export class PositionMonitor {
       const realizedPnl = position.unrealizedPnl;
 
       // Mark as closed
-      await positionManager.closePosition(position.id, reason, realizedPnl);
+      await this.positionManager!.closePosition(position.id, reason, realizedPnl);
 
       console.log(
         `📊 Position ${position.id} closed: ${reason}, P&L: $${realizedPnl.toFixed(2)} (${position.unrealizedPnlPercent.toFixed(2)}%)`
@@ -365,7 +374,7 @@ export class PositionMonitor {
     message: string;
   }> {
     try {
-      const position = await positionManager.getPositionWithPnL(positionId);
+      const position = await this.positionManager!.getPositionWithPnL(positionId);
 
       if (!position) {
         return {
@@ -406,7 +415,7 @@ export class PositionMonitor {
     closedCount: number;
     errors: string[];
   }> {
-    const openPositions = await storage.getOpenPositions();
+    const openPositions = await storage.getOpenPositions(this.credentialId!);
     const errors: string[] = [];
     let closedCount = 0;
 
@@ -434,7 +443,7 @@ export class PositionMonitor {
     fixed: number;
     errors: string[];
   }> {
-    const openPositions = await storage.getOpenPositions();
+    const openPositions = await storage.getOpenPositions(this.credentialId!);
     const errors: string[] = [];
     let fixed = 0;
 
@@ -483,7 +492,7 @@ export class PositionMonitor {
       console.log("🔧 RECONCILIATION: Checking for exchange positions missing from database...");
 
       const exchangePositions = await this.asterClient.getPositions();
-      const dbPositions = await storage.getOpenPositions();
+      const dbPositions = await storage.getOpenPositions(this.credentialId!);
 
       // Create a map of DB positions by symbol+side
       const dbPositionMap = new Map<string, any>();
@@ -506,8 +515,8 @@ export class PositionMonitor {
           console.log(`⚠️  RECONCILIATION: Found exchange position without DB record!`);
           console.log(`   Creating DB record for ${exPos.symbol} ${side} (marking as IMPORTED)`);
 
-          // Get strategy config for this symbol
-          const configs = await storage.getAssetStrategyConfigs();
+          // Get strategy config for this symbol (CRITICAL: Use this engine's credential ID)
+          const configs = await storage.getAssetStrategyConfigs(this.credentialId!);
           const config = configs.find(c => c.symbol === exPos.symbol);
 
           const entryPrice = parseFloat(exPos.entryPrice);
@@ -583,7 +592,7 @@ export class PositionMonitor {
       const exchangePositions = await this.asterClient.getPositions();
 
       // Get our open positions from database
-      const dbPositions = await storage.getOpenPositions();
+      const dbPositions = await storage.getOpenPositions(this.credentialId!);
 
       // Create a map of exchange positions by symbol+side (for hedge mode support)
       const exchangePositionMap = new Map<string, { size: number; positionSide: string }>();
@@ -625,9 +634,9 @@ export class PositionMonitor {
           console.log(`🔄 Detected closed position on exchange: ${dbPos.symbol} ${dbPos.side}`);
 
           // Get final P&L from position
-          const currentPrice = await orderExecutor.getCurrentPrice(dbPos.symbol);
+          const currentPrice = await this.orderExecutor!.getCurrentPrice(dbPos.symbol);
           if (currentPrice) {
-            const pnlData = positionManager.calculatePnL(dbPos, currentPrice);
+            const pnlData = this.positionManager!.calculatePnL(dbPos, currentPrice);
 
             // Determine if this was a TP or SL by comparing close price to targets
             const takeProfitPrice = parseFloat(dbPos.takeProfitPrice);
@@ -672,7 +681,7 @@ export class PositionMonitor {
             await storage.createTrade(tradeData, this.credentialId!);
 
             // Mark as closed
-            await positionManager.closePosition(
+            await this.positionManager!.closePosition(
               dbPos.id,
               closeReason,
               pnlData.unrealizedPnl
@@ -722,7 +731,7 @@ export class PositionMonitor {
    */
   private async updateTpSlOrders(): Promise<void> {
     try {
-      const openPositions = await storage.getOpenPositions();
+      const openPositions = await storage.getOpenPositions(this.credentialId!);
 
       if (openPositions.length === 0) {
         return;
@@ -740,8 +749,8 @@ export class PositionMonitor {
         allOpenOrdersBySymbol.set(symbol, orders);
       }
 
-      // Get all strategy configs to recalculate TP/SL
-      const allConfigs = await storage.getAssetStrategyConfigs();
+      // Get all strategy configs to recalculate TP/SL (CRITICAL: Use this engine's credential ID)
+      const allConfigs = await storage.getAssetStrategyConfigs(this.credentialId!);
 
       for (const position of openPositions) {
         try {
@@ -856,7 +865,7 @@ export class PositionMonitor {
 
             // Use cleanup method to cancel ALL old TP/SL orders and place new ones
             // This ensures exactly 1 TP and 1 SL order
-            const result = await orderExecutor.cleanupAndPlaceTpSlOrders(
+            const result = await this.orderExecutor!.cleanupAndPlaceTpSlOrders(
               position.symbol,
               side,
               livePositionSize,
@@ -898,14 +907,14 @@ export class PositionMonitor {
 
     try {
       // Get all open positions from database
-      const openPositions = await storage.getOpenPositions();
+      const openPositions = await storage.getOpenPositions(this.credentialId!);
 
       if (openPositions.length === 0) {
         // No open positions, so cancel ALL TP/SL orders
         console.log('🧹 No open positions - checking for orphaned orders to clean up...');
 
         // Get unique symbols from recent positions to check
-        const recentPositions = await storage.getPositions(20);
+        const recentPositions = await storage.getPositions(this.credentialId!, false);
         const symbolsToCheck = new Set(recentPositions.map(p => p.symbol));
 
         let totalCanceled = 0;
@@ -996,7 +1005,7 @@ export class PositionMonitor {
    */
   private async getSymbolInfo(symbol: string): Promise<{ minQuantity: number } | null> {
     try {
-      const minQuantity = orderExecutor.getMinQuantity(symbol);
+      const minQuantity = this.orderExecutor!.getMinQuantity(symbol);
       return { minQuantity };
     } catch (error: any) {
       console.error(`Error getting symbol info for ${symbol}:`, error.message);
@@ -1005,4 +1014,3 @@ export class PositionMonitor {
   }
 }
 
-export const positionMonitor = new PositionMonitor();

@@ -137,11 +137,11 @@ export function LiveLiquidations() {
                 {/* Liquidation Type Label */}
                 <div className="text-center">
                   <span className={`text-[10px] sm:text-xs font-light tracking-wide uppercase ${
-                    liq.side === "SELL"
+                    liq.side.toUpperCase() === "SELL"
                       ? "text-red-400 dark:text-red-400 light:text-red-600"
                       : "text-lime-400 dark:text-lime-400 light:text-lime-600"
                   }`}>
-                    {liq.side === "SELL" ? "Long" : "Short"} Liquidated
+                    {liq.side.toUpperCase() === "SELL" ? "Long" : "Short"} Liquidated
                   </span>
                 </div>
 
@@ -486,11 +486,11 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                           {liq.pair.replace("USDT", "")}
                         </div>
                         <div className={`text-[9px] sm:text-[10px] font-light tracking-wide uppercase ${
-                          liq.side === "SELL"
+                          liq.side.toUpperCase() === "SELL"
                             ? "text-red-400 dark:text-red-400 light:text-red-600"
                             : "text-lime-400 dark:text-lime-400 light:text-lime-600"
                         }`}>
-                          {liq.side === "SELL" ? "Long" : "Short"} Liquidated
+                          {liq.side.toUpperCase() === "SELL" ? "Long" : "Short"} Liquidated
                         </div>
                       </div>
 

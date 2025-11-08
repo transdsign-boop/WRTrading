@@ -158,7 +158,7 @@ export class OrderExecutor {
       const orderSide = signal.side === "LONG" ? "BUY" : "SELL";
 
       // 4. Check if hedge mode is enabled
-      const tradingConfig = await storage.getTradingConfig();
+      const tradingConfig = await storage.getTradingConfig(this.credentialId!);
       const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
       // 5. Place market order
@@ -212,8 +212,8 @@ export class OrderExecutor {
 
           console.log(`📊 Live exchange position: Entry=$${actualEntryPrice.toFixed(4)}, Size=${actualPositionSize}`);
 
-          // Get strategy config to calculate correct TP/SL percentages
-          const strategyConfig = await storage.getAssetStrategyConfig(signal.symbol);
+          // Get strategy config to calculate correct TP/SL percentages (CRITICAL: Use this engine's credential ID)
+          const strategyConfig = await storage.getAssetStrategyConfig(signal.symbol, this.credentialId!);
           const tpPercent = strategyConfig ? parseFloat(strategyConfig.takeProfitPercent) : 1.0;
           const slPercent = strategyConfig ? parseFloat(strategyConfig.stopLossPercent) : 1.0;
 
@@ -310,7 +310,7 @@ export class OrderExecutor {
       const orderSide = side === "LONG" ? "SELL" : "BUY";
 
       // Check if hedge mode is enabled
-      const tradingConfig = await storage.getTradingConfig();
+      const tradingConfig = await storage.getTradingConfig(this.credentialId!);
       const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
       const orderResult = await this.placeOrderWithRetry({
@@ -569,7 +569,7 @@ export class OrderExecutor {
     console.log(`   SL Price: ${slPriceStr} (rounded to tick size)`);
 
     // Check hedge mode - only send positionSide in hedge mode
-    const tradingConfig = await storage.getTradingConfig();
+    const tradingConfig = await storage.getTradingConfig(this.credentialId!);
     const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
     // Build base TP order params
@@ -686,7 +686,7 @@ export class OrderExecutor {
       const openOrders = await this.asterClient.getOpenOrders(symbol);
 
       // Check if hedge mode is enabled
-      const tradingConfig = await storage.getTradingConfig();
+      const tradingConfig = await storage.getTradingConfig(this.credentialId!);
       const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
       // 2. Find TP/SL orders FOR THIS POSITION SIDE ONLY (in hedge mode)
@@ -763,4 +763,3 @@ export class OrderExecutor {
   }
 }
 
-export const orderExecutor = new OrderExecutor();

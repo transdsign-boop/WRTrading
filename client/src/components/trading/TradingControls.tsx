@@ -29,7 +29,7 @@ export function TradingControls() {
       if (!res.ok) throw new Error("Failed to fetch trading status");
       return res.json();
     },
-    refetchInterval: 5000, // Refresh every 5 seconds
+    refetchInterval: 15000, // Refresh every 15 seconds
   });
 
   const startMutation = useMutation({

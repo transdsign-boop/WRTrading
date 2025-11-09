@@ -48,7 +48,7 @@ export function TradeHistory() {
       if (!res.ok) throw new Error("Failed to fetch trades");
       return res.json();
     },
-    refetchInterval: 10000, // Refresh every 10 seconds
+    refetchInterval: 30000, // Refresh every 30 seconds
   });
 
   const formatPrice = (price: string | number): string => {

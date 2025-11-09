@@ -31,7 +31,7 @@ export function useAccount(credentialId?: string | null) {
       return response.json();
     },
     enabled: !!credentialId, // Only run if we have a credentialId
-    refetchInterval: 5000, // Refresh every 5 seconds
+    refetchInterval: 20000, // Refresh every 20 seconds
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
     retry: false,
   });

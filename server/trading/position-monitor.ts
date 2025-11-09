@@ -11,12 +11,14 @@ export class PositionMonitor {
   private tpSlUpdateInterval: NodeJS.Timeout | null = null;
   private orphanedOrderCleanupInterval: NodeJS.Timeout | null = null;
   private isMonitoring = false;
-  private checkIntervalMs = 5000; // 5 seconds - CRITICAL: Must be fast to prevent DB/exchange drift
-  private tpSlUpdateIntervalMs = 30000; // 30 seconds for TP/SL updates
-  private orphanedOrderCleanupIntervalMs = 30000; // 30 seconds for orphaned order cleanup
+  private checkIntervalMs = 60000; // 60 seconds - Balanced to avoid IP bans while staying responsive
+  private tpSlUpdateIntervalMs = 120000; // 2 minutes for TP/SL updates
+  private orphanedOrderCleanupIntervalMs = 300000; // 5 minutes for orphaned order cleanup
   private asterClient: AsterClient | null = null;
   private credentialId: string | null = null;
   private isSyncing = false; // Prevent concurrent syncs
+  private isBanned = false; // Track if IP is banned
+  private bannedUntil: number = 0; // Timestamp when ban expires
 
   // Per-engine dependencies
   private positionManager: PositionManager | null = null;
@@ -35,18 +37,21 @@ export class PositionMonitor {
   /**
    * Start monitoring positions
    */
-  start(intervalMs: number = 5000): void {
+  start(intervalMs: number = 60000): void {
     if (this.isMonitoring) {
       console.log("Position monitor already running");
       return;
     }
 
-    this.checkIntervalMs = intervalMs;
+    // Use the provided interval (minimum 60 seconds to prevent IP bans)
+    this.checkIntervalMs = Math.max(intervalMs, 60000);
     this.isMonitoring = true;
 
-    console.log(`🔍 Starting position monitor (interval: ${intervalMs}ms) - CRITICAL SYNC`);
-    console.log(`🔄 Starting TP/SL update monitor (interval: ${this.tpSlUpdateIntervalMs}ms)`);
-    console.log(`🧹 Starting orphaned order cleanup (interval: ${this.orphanedOrderCleanupIntervalMs}ms)`);
+    const mode = this.checkIntervalMs >= 240000 ? "WebSocket-assisted" : "Optimized polling";
+    console.log(`🔍 Position monitor mode: ${mode}`);
+    console.log(`   - Position sync: every ${this.checkIntervalMs / 1000}s`);
+    console.log(`   - TP/SL updates: every ${this.tpSlUpdateIntervalMs / 1000}s`);
+    console.log(`   - Order cleanup: every ${this.orphanedOrderCleanupIntervalMs / 1000}s`);
 
     // Run startup reconciliation immediately
     console.log(`🔧 Running startup reconciliation to ensure DB matches exchange...`);
@@ -60,14 +65,14 @@ export class PositionMonitor {
     // Then run on interval
     this.monitorInterval = setInterval(() => {
       this.checkPositions();
-    }, intervalMs);
+    }, this.checkIntervalMs);
 
-    // Separate interval for TP/SL updates (every 30 seconds)
+    // Separate interval for TP/SL updates
     this.tpSlUpdateInterval = setInterval(() => {
       this.updateTpSlOrders();
     }, this.tpSlUpdateIntervalMs);
 
-    // Separate interval for orphaned order cleanup (every 30 seconds)
+    // Separate interval for orphaned order cleanup
     this.orphanedOrderCleanupInterval = setInterval(() => {
       this.cleanupOrphanedOrders();
     }, this.orphanedOrderCleanupIntervalMs);
@@ -100,6 +105,13 @@ export class PositionMonitor {
    * Check all open positions for TP/SL conditions
    */
   private async checkPositions(): Promise<void> {
+    // Check if we're banned before making any API calls
+    if (this.isBanned && Date.now() < this.bannedUntil) {
+      const remainingTime = Math.ceil((this.bannedUntil - Date.now()) / 1000);
+      console.warn(`⏸️  Skipping position check - IP banned for ${remainingTime} more seconds`);
+      return;
+    }
+
     try {
       // Sync with exchange positions (detect manual closes)
       await this.syncWithExchange();
@@ -138,10 +150,21 @@ export class PositionMonitor {
           continue;
         }
 
-        // Check TP/SL conditions (monitoring only, orders are managed by 30s update cycle)
+        // Check TP/SL conditions (monitoring only, orders are managed by update cycle)
         await this.checkTpSlConditions(positionWithPnL);
       }
     } catch (error: any) {
+      // Handle 418 IP ban
+      if (error.message?.includes("418") || error.message?.includes("banned")) {
+        console.error(`🚫 IP BANNED during position check: ${error.message}`);
+        const match = error.message.match(/until (\d+)/);
+        if (match) {
+          this.bannedUntil = parseInt(match[1]);
+          this.isBanned = true;
+          console.log(`🛑 Stopping position monitor due to IP ban...`);
+          this.stop();
+        }
+      }
       console.error("Error in position monitor:", error);
       errorLogger.logError("POSITION_MONITOR", "Error in position monitor", error.message);
     }
@@ -482,8 +505,9 @@ export class PositionMonitor {
   /**
    * Reconcile database with exchange on startup
    * Creates missing DB records for exchange positions
+   * PUBLIC: Can be called by WebSocket event handlers for real-time sync
    */
-  private async reconcileWithExchange(): Promise<void> {
+  async reconcileWithExchange(): Promise<void> {
     if (!this.asterClient) {
       return;
     }
@@ -580,6 +604,17 @@ export class PositionMonitor {
       return;
     }
 
+    // Check if we're currently IP banned
+    if (this.isBanned && Date.now() < this.bannedUntil) {
+      const remainingTime = Math.ceil((this.bannedUntil - Date.now()) / 1000);
+      console.warn(`⏸️  Skipping sync - IP banned for ${remainingTime} more seconds`);
+      return;
+    } else if (this.isBanned && Date.now() >= this.bannedUntil) {
+      console.log(`✅ IP ban expired, resuming operations`);
+      this.isBanned = false;
+      this.bannedUntil = 0;
+    }
+
     // Prevent concurrent syncs
     if (this.isSyncing) {
       return;
@@ -617,21 +652,7 @@ export class PositionMonitor {
 
         // Position no longer exists on exchange (closed manually or by TP/SL)
         if (!exchangePos || exchangePos.size < 0.0001) {
-          // Double-check by querying the exchange directly for this specific position
-          // This prevents false positives from temporary API issues
-          const verifyPositions = await this.asterClient.getPositions();
-          const verifyPos = verifyPositions.find(p => {
-            const size = parseFloat(p.positionAmt);
-            const side = size > 0 ? "LONG" : size < 0 ? "SHORT" : null;
-            return p.symbol === dbPos.symbol && side === dbPos.side && Math.abs(size) > 0.0001;
-          });
-
-          // If position actually exists on exchange, skip closing
-          if (verifyPos) {
-            console.log(`✅ Position ${dbPos.symbol} ${dbPos.side} still exists on exchange (false alarm)`);
-            continue;
-          }
-
+          // Position has been closed on exchange
           console.log(`🔄 Detected closed position on exchange: ${dbPos.symbol} ${dbPos.side}`);
 
           // Get final P&L from position
@@ -750,6 +771,25 @@ export class PositionMonitor {
         }
       }
     } catch (error: any) {
+      // Handle 418 IP ban errors
+      if (error.message?.includes("418") || error.message?.includes("banned")) {
+        console.error(`🚫 IP BANNED: ${error.message}`);
+
+        // Extract ban expiry timestamp from error message
+        const match = error.message.match(/until (\d+)/);
+        if (match) {
+          this.bannedUntil = parseInt(match[1]);
+          this.isBanned = true;
+          const waitTime = Math.ceil((this.bannedUntil - Date.now()) / 1000);
+          console.error(`⏸️  IP banned for ${waitTime} seconds. Stopping all REST API polling.`);
+          console.error(`💡 TIP: Use WebSocket streams for real-time updates to avoid bans.`);
+
+          // Stop the monitor to prevent further API calls
+          console.log(`🛑 Stopping position monitor due to IP ban...`);
+          this.stop();
+        }
+      }
+
       console.error("Error syncing with exchange:", error.message);
       errorLogger.logError("POSITION_MONITOR", "Error syncing with exchange", error.message);
     } finally {
@@ -772,9 +812,16 @@ export class PositionMonitor {
 
   /**
    * Update TP/SL orders for all positions based on current entry prices
-   * This runs every 30 seconds to adjust TP/SL after DCA entries
+   * This runs every 5 minutes to adjust TP/SL after DCA entries
    */
   private async updateTpSlOrders(): Promise<void> {
+    // Check if we're banned before making any API calls
+    if (this.isBanned && Date.now() < this.bannedUntil) {
+      const remainingTime = Math.ceil((this.bannedUntil - Date.now()) / 1000);
+      console.warn(`⏸️  Skipping TP/SL update - IP banned for ${remainingTime} more seconds`);
+      return;
+    }
+
     try {
       const openPositions = await storage.getOpenPositions(this.credentialId!);
 
@@ -989,6 +1036,17 @@ export class PositionMonitor {
         }
       }
     } catch (error: any) {
+      // Handle 418 IP ban
+      if (error.message?.includes("418") || error.message?.includes("banned")) {
+        console.error(`🚫 IP BANNED during TP/SL update: ${error.message}`);
+        const match = error.message.match(/until (\d+)/);
+        if (match) {
+          this.bannedUntil = parseInt(match[1]);
+          this.isBanned = true;
+          console.log(`🛑 Stopping position monitor due to IP ban...`);
+          this.stop();
+        }
+      }
       console.error("Error updating TP/SL orders:", error);
       errorLogger.logError("POSITION_MONITOR", "Error updating TP/SL orders", error.message);
     }
@@ -996,10 +1054,17 @@ export class PositionMonitor {
 
   /**
    * Clean up orphaned orders (orders that don't belong to any open position)
-   * Runs every 30 seconds to keep the exchange clean
+   * Runs every 10 minutes to keep the exchange clean
    */
   private async cleanupOrphanedOrders(): Promise<void> {
     if (!this.asterClient) {
+      return;
+    }
+
+    // Check if we're banned before making any API calls
+    if (this.isBanned && Date.now() < this.bannedUntil) {
+      const remainingTime = Math.ceil((this.bannedUntil - Date.now()) / 1000);
+      console.warn(`⏸️  Skipping orphaned order cleanup - IP banned for ${remainingTime} more seconds`);
       return;
     }
 
@@ -1104,6 +1169,17 @@ export class PositionMonitor {
         console.log(`✅ Orphaned order cleanup: canceled ${totalCanceled} order(s)`);
       }
     } catch (error: any) {
+      // Handle 418 IP ban
+      if (error.message?.includes("418") || error.message?.includes("banned")) {
+        console.error(`🚫 IP BANNED during orphaned order cleanup: ${error.message}`);
+        const match = error.message.match(/until (\d+)/);
+        if (match) {
+          this.bannedUntil = parseInt(match[1]);
+          this.isBanned = true;
+          console.log(`🛑 Stopping position monitor due to IP ban...`);
+          this.stop();
+        }
+      }
       console.error("Error cleaning up orphaned orders:", error.message);
     }
   }

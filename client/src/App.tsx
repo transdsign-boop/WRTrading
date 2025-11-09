@@ -136,7 +136,7 @@ function CompactTradingControls() {
       if (!res.ok) throw new Error("Failed to fetch trading status");
       return res.json();
     },
-    refetchInterval: 5000,
+    refetchInterval: 20000,
   });
 
   // Check for recent errors (last 30 minutes)
@@ -148,7 +148,7 @@ function CompactTradingControls() {
       if (!res.ok) throw new Error("Failed to fetch error logs");
       return res.json();
     },
-    refetchInterval: 10000, // Check every 10 seconds
+    refetchInterval: 30000, // Check every 30 seconds
   });
 
   const hasRecentErrors = (errorData?.logs?.length ?? 0) > 0;

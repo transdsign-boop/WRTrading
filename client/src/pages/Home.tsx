@@ -51,7 +51,7 @@ export default function Home() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 5000,
+    refetchInterval: 15000,
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
@@ -66,7 +66,7 @@ export default function Home() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 5000,
+    refetchInterval: 15000,
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
@@ -81,7 +81,7 @@ export default function Home() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 10000,
+    refetchInterval: 30000,
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 

@@ -357,7 +357,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
       console.log("Historical liquidations fetched:", data.length);
       return data;
     },
-    refetchInterval: 2000, // Refetch every 2 seconds to stay in sync
+    refetchInterval: 10000, // Refetch every 2 seconds to stay in sync
     placeholderData: keepPreviousData, // Keep showing previous data while loading
   });
 
@@ -372,7 +372,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 2000,
+    refetchInterval: 10000,
     placeholderData: keepPreviousData, // Keep showing previous credential's trades while loading
   });
 

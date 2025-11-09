@@ -79,7 +79,7 @@ export function ActivePositions() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 5000, // Refresh every 5 seconds
+    refetchInterval: 15000, // Refresh every 15 seconds
   });
 
   const { data: stats } = useQuery<PositionStats>({
@@ -93,7 +93,7 @@ export function ActivePositions() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 5000,
+    refetchInterval: 20000,
   });
 
   const { data: allTrades = [] } = useQuery<Trade[]>({
@@ -107,7 +107,7 @@ export function ActivePositions() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 5000,
+    refetchInterval: 20000,
   });
 
   const closePositionMutation = useMutation({

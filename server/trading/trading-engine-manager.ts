@@ -149,6 +149,19 @@ export class TradingEngineManager {
     credentialName: string,
     liquidation: any
   ): Promise<void> {
+    // Validate liquidation data before processing
+    if (!liquidation?.symbol || !liquidation?.side || !liquidation?.originalQuantity || !liquidation?.price || !liquidation?.orderTradeTime) {
+      console.error(`[${credentialName}] Invalid liquidation data received:`, JSON.stringify(liquidation));
+      return;
+    }
+
+    // Validate timestamp is a valid number
+    const timestamp = Number(liquidation.orderTradeTime);
+    if (isNaN(timestamp) || timestamp <= 0) {
+      console.error(`[${credentialName}] Invalid timestamp in liquidation: ${liquidation.orderTradeTime}`);
+      return;
+    }
+
     console.log(
       `📊 [${credentialName}] Liquidation: ${liquidation.symbol} ${liquidation.side} ${liquidation.originalQuantity} @ ${liquidation.price}`
     );
@@ -162,7 +175,7 @@ export class TradingEngineManager {
         amount: liquidation.originalQuantity,
         price: liquidation.price,
         exchange: "aster",
-        timestamp: new Date(liquidation.orderTradeTime),
+        timestamp: new Date(timestamp),
       });
 
       // Process through the appropriate trading engine
@@ -181,7 +194,7 @@ export class TradingEngineManager {
           side: liquidation.side.toLowerCase(),
           amount: liquidation.originalQuantity,
           price: liquidation.price,
-          timestamp: new Date(liquidation.orderTradeTime),
+          timestamp: new Date(timestamp),
         },
       });
 

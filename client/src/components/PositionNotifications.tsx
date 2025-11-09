@@ -57,7 +57,7 @@ export function PositionNotifications() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 3000,
+    refetchInterval: 15000,
   });
 
   // Detect new position events

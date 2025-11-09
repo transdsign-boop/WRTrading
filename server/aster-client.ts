@@ -53,6 +53,10 @@ export class AsterClient {
   private lastTimeSyncAt: number = 0; // Last time we synced with server
   private syncPromise: Promise<void> | null = null; // Track ongoing sync
 
+  // Request caching to reduce API calls
+  private positionsCache: { data: AsterPosition[], timestamp: number } | null = null;
+  private positionsCacheTTL = 5000; // 5 seconds cache for positions
+
   constructor(credentials: AsterCredentials) {
     this.credentials = credentials;
   }
@@ -80,9 +84,17 @@ export class AsterClient {
         const after = Date.now();
 
         if (!response.ok) {
-          // If we get rate limited (429), don't spam logs - this is expected with high API usage
+          // If we get rate limited (429), don't retry - just use existing or default offset
           if (response.status === 429) {
-            // Set lastTimeSyncAt to now + 5 minutes to avoid retrying too soon
+            // Don't spam logs - rate limiting is expected with high traffic
+            if (this.timeOffset !== 0) {
+              // We have an existing offset, just use it
+              this.lastTimeSyncAt = Date.now(); // Update timestamp to avoid immediate retry
+              return;
+            }
+            // No offset yet - use conservative default
+            console.warn(`⚠️  Rate limited on time sync. Using default offset of -2000ms`);
+            this.timeOffset = -2000;
             this.lastTimeSyncAt = Date.now();
             return;
           }
@@ -105,7 +117,13 @@ export class AsterClient {
         if (!error.message?.includes("429")) {
           console.error("Failed to sync server time:", error.message);
         }
-        // Don't throw - use best effort with existing offset
+        // If no offset exists, use conservative default
+        if (this.timeOffset === 0) {
+          this.timeOffset = -2000;
+          console.warn("Using default time offset of -2000ms");
+        }
+        // Update lastTimeSyncAt to avoid hammering the API
+        this.lastTimeSyncAt = Date.now();
       } finally {
         this.syncPromise = null;
       }
@@ -118,17 +136,30 @@ export class AsterClient {
    * Get synchronized timestamp
    */
   private async getSyncedTimestamp(): Promise<number> {
-    // Ensure we have synced at least once
+    // Ensure we have synced at least once (or use conservative default)
     if (this.lastTimeSyncAt === 0) {
-      await this.syncServerTime();
+      // Try to sync, but don't block if it fails - use default offset
+      try {
+        await this.syncServerTime();
+      } catch (error) {
+        // If initial sync fails, use conservative default (-2 seconds)
+        if (this.timeOffset === 0) {
+          console.warn("⚠️  Initial time sync failed, using default offset of -2000ms");
+          this.timeOffset = -2000;
+          this.lastTimeSyncAt = Date.now();
+        }
+      }
     }
 
-    // Re-sync every 10 minutes (increased to reduce API calls and avoid 429 errors)
+    // Re-sync every 60 minutes (very infrequent to avoid 429 errors)
     // The large recvWindow (60s) means we don't need frequent sync
-    if (Date.now() - this.lastTimeSyncAt > 10 * 60 * 1000) {
+    const SYNC_INTERVAL = 60 * 60 * 1000; // 60 minutes
+    if (Date.now() - this.lastTimeSyncAt > SYNC_INTERVAL) {
       // Don't wait for sync, just trigger it in background
+      // If it fails due to rate limiting, we'll use existing offset
       this.syncServerTime().catch(() => {
         // Silent fail, use existing offset
+        console.warn("⚠️  Background time sync failed, using existing offset");
       });
     }
 
@@ -167,6 +198,26 @@ export class AsterClient {
       const error = await response.json().catch(() => ({}));
       const errorMessage = error.msg || response.statusText;
 
+      // Handle 418 IP ban - need to wait much longer
+      if (response.status === 418) {
+        const waitTime = 60000; // Wait 60 seconds for IP ban
+        console.error(`🚫 IP BANNED (418) on ${endpoint}. Your IP has been auto-banned for violating rate limits. Waiting ${waitTime/1000}s...`);
+        if (retryCount < 1) {
+          await new Promise(resolve => setTimeout(resolve, waitTime));
+          return this.makeRequest<T>(endpoint, params, method, retryCount + 1);
+        } else {
+          throw new Error(`IP banned (418) - Please reduce API request frequency. You are making too many requests.`);
+        }
+      }
+
+      // Retry on rate limiting (429) with exponential backoff
+      if (response.status === 429 && retryCount < 3) {
+        const waitTime = Math.min(1000 * Math.pow(2, retryCount), 8000); // Max 8 seconds
+        console.warn(`⚠️  Rate limited (429) on ${endpoint}. Retrying in ${waitTime}ms (attempt ${retryCount + 1}/3)...`);
+        await new Promise(resolve => setTimeout(resolve, waitTime));
+        return this.makeRequest<T>(endpoint, params, method, retryCount + 1);
+      }
+
       // Retry on timestamp errors (includes both "recvWindow" and "ahead of" errors)
       if ((errorMessage.includes("recvWindow") || errorMessage.includes("ahead of") || errorMessage.includes("Timestamp")) && retryCount < 2) {
         console.warn(`⚠️  Timestamp error detected (attempt ${retryCount + 1}), re-syncing time and retrying...`);
@@ -200,8 +251,25 @@ export class AsterClient {
     return this.makeRequest("/fapi/v2/balance");
   }
 
-  async getPositions(): Promise<AsterPosition[]> {
-    return this.makeRequest<AsterPosition[]>("/fapi/v2/positionRisk");
+  async getPositions(useCache: boolean = true): Promise<AsterPosition[]> {
+    // Check cache first to reduce API calls
+    if (useCache && this.positionsCache) {
+      const age = Date.now() - this.positionsCache.timestamp;
+      if (age < this.positionsCacheTTL) {
+        return this.positionsCache.data;
+      }
+    }
+
+    // Fetch fresh data
+    const positions = await this.makeRequest<AsterPosition[]>("/fapi/v2/positionRisk");
+
+    // Update cache
+    this.positionsCache = {
+      data: positions,
+      timestamp: Date.now()
+    };
+
+    return positions;
   }
 
   async getHistoricalLiquidations(params?: {
@@ -344,7 +412,15 @@ export class AsterClient {
   }
 
   async getUserDataStreamKey(): Promise<{ listenKey: string }> {
-    return this.makeRequest("/fapi/v1/userDataStream", {}, "POST");
+    try {
+      return await this.makeRequest("/fapi/v1/userDataStream", {}, "POST");
+    } catch (error: any) {
+      // If 404, this exchange doesn't support user data streams
+      if (error.message?.includes("404")) {
+        throw new Error("User data streams not supported by this exchange (404)");
+      }
+      throw error;
+    }
   }
 
   async getLeverageBrackets(): Promise<Array<{

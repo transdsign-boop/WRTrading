@@ -29,7 +29,7 @@ export function usePerformance(credentialId?: string | null) {
     queryKey: ["performance", credentialId],
     queryFn: () => fetchPerformance(credentialId || undefined),
     enabled: !!credentialId, // Only run if we have a credentialId
-    refetchInterval: 10000, // Refetch every 10 seconds
+    refetchInterval: 30000, // Refetch every 30 seconds
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 }

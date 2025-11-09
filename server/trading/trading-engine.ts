@@ -7,6 +7,7 @@ import { PositionMonitor } from "./position-monitor";
 import { storage } from "../storage";
 import type { AsterClient } from "../aster-client";
 import { errorLogger } from "../error-logger";
+import type WebSocket from "ws";
 
 export class TradingEngine {
   private isRunning = false;
@@ -17,6 +18,11 @@ export class TradingEngine {
   private positionManager: PositionManager;
   private orderExecutor: OrderExecutor;
   private positionMonitor: PositionMonitor;
+
+  // WebSocket user data stream for real-time updates
+  private userDataStream: WebSocket | null = null;
+  private userDataListenKey: string | null = null;
+  private keepAliveInterval: NodeJS.Timeout | null = null;
 
   // CRITICAL: Prevent race conditions and duplicates
   private processingLocks: Map<string, Promise<void>> = new Map();
@@ -80,8 +86,28 @@ export class TradingEngine {
       // Continue anyway - position monitor will keep trying
     }
 
-    // Start position monitor (will sync every 10 seconds)
-    this.positionMonitor.start(10000); // Check every 10 seconds
+    // Try to start WebSocket user data stream for real-time updates
+    // If not supported by exchange, fall back to polling mode
+    let wsSupported = false;
+    try {
+      await this.startUserDataStream();
+      wsSupported = true;
+    } catch (error: any) {
+      if (error.message?.includes("404")) {
+        console.warn("⚠️  User data streams not supported by this exchange");
+        console.warn("📊 Falling back to optimized polling mode (60-second intervals)");
+      } else {
+        console.error("⚠️  Failed to start user data stream:", error.message);
+        errorLogger.logError("WEBSOCKET", "Failed to start user data stream", error.message);
+      }
+    }
+
+    // Start position monitor
+    // If WebSocket is active: Very infrequent polling (5 min) - only for backup sync
+    // If no WebSocket: Moderate polling (60s) - balanced to avoid IP bans
+    const pollInterval = wsSupported ? 300000 : 60000;
+    console.log(`🔍 Starting position monitor (interval: ${pollInterval / 1000}s)`);
+    this.positionMonitor.start(pollInterval);
   }
 
   /**
@@ -90,6 +116,10 @@ export class TradingEngine {
   stop(): void {
     this.isRunning = false;
     this.positionMonitor.stop();
+
+    // Clean up WebSocket
+    this.stopUserDataStream();
+
     console.log("🛑 Trading engine stopped");
   }
 
@@ -597,6 +627,132 @@ export class TradingEngine {
 
     // Return actual percentile (1-100)
     return Math.max(1, Math.min(100, percentile));
+  }
+
+  /**
+   * Start WebSocket user data stream for real-time position/order updates
+   * This prevents IP bans by avoiding REST API polling
+   */
+  private async startUserDataStream(): Promise<void> {
+    if (!this.asterClient) {
+      throw new Error("Aster client not initialized");
+    }
+
+    try {
+      // Get listen key for user data stream
+      console.log("🔑 Requesting user data stream listen key...");
+      const { listenKey } = await this.asterClient.getUserDataStreamKey();
+      this.userDataListenKey = listenKey;
+      console.log(`✅ Received listen key: ${listenKey.substring(0, 8)}...`);
+
+      // Create WebSocket connection
+      console.log("🔌 Connecting to user data stream...");
+      this.userDataStream = this.asterClient.createUserDataStream(
+        listenKey,
+        (data) => this.handleUserDataUpdate(data),
+        (error) => {
+          console.error("❌ User data stream error:", error);
+          errorLogger.logError("WEBSOCKET", "User data stream error", error.message);
+
+          // Attempt to reconnect after 5 seconds
+          setTimeout(() => {
+            console.log("🔄 Attempting to reconnect user data stream...");
+            this.startUserDataStream().catch(err => {
+              console.error("Failed to reconnect:", err);
+            });
+          }, 5000);
+        }
+      );
+
+      // Keep listen key alive (refresh every 30 minutes)
+      this.keepAliveInterval = setInterval(async () => {
+        if (this.userDataListenKey && this.asterClient) {
+          try {
+            await this.asterClient.keepAliveUserDataStream(this.userDataListenKey);
+            console.log("💓 User data stream keep-alive sent");
+          } catch (error: any) {
+            console.error("⚠️  Failed to keep alive user data stream:", error.message);
+          }
+        }
+      }, 30 * 60 * 1000); // Every 30 minutes
+
+      console.log("✅ User data stream connected - real-time updates active!");
+      console.log("📡 Listening for: ORDER_TRADE_UPDATE, ACCOUNT_UPDATE events");
+    } catch (error: any) {
+      console.error("❌ Failed to start user data stream:", error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * Stop WebSocket user data stream
+   */
+  private stopUserDataStream(): void {
+    // Clear keep-alive interval
+    if (this.keepAliveInterval) {
+      clearInterval(this.keepAliveInterval);
+      this.keepAliveInterval = null;
+    }
+
+    // Close WebSocket
+    if (this.userDataStream) {
+      this.userDataStream.close();
+      this.userDataStream = null;
+      console.log("🔌 User data stream disconnected");
+    }
+
+    this.userDataListenKey = null;
+  }
+
+  /**
+   * Handle user data stream updates (ORDER_TRADE_UPDATE, ACCOUNT_UPDATE)
+   */
+  private async handleUserDataUpdate(data: any): Promise<void> {
+    try {
+      const eventType = data.e;
+
+      if (eventType === "ORDER_TRADE_UPDATE") {
+        // Order update event
+        const order = data.o;
+        console.log(`📬 ORDER UPDATE: ${order.s} ${order.S} ${order.o} - Status: ${order.X}`);
+
+        // If order is filled, it might affect our positions
+        if (order.X === "FILLED" || order.X === "PARTIALLY_FILLED") {
+          // Trigger a quick reconciliation to update position data
+          console.log("🔄 Order filled, triggering position reconciliation...");
+          await this.positionMonitor.reconcileWithExchange();
+        }
+      } else if (eventType === "ACCOUNT_UPDATE") {
+        // Account update event (balance changes, position updates)
+        const accountData = data.a;
+        console.log(`📬 ACCOUNT UPDATE: ${accountData.m} - ${accountData.B?.length || 0} balances, ${accountData.P?.length || 0} positions`);
+
+        // Position updates
+        if (accountData.P && accountData.P.length > 0) {
+          for (const pos of accountData.P) {
+            const symbol = pos.s;
+            const positionAmt = parseFloat(pos.pa);
+            const entryPrice = parseFloat(pos.ep);
+            const side = positionAmt > 0 ? "LONG" : positionAmt < 0 ? "SHORT" : null;
+
+            if (side && Math.abs(positionAmt) > 0.0001) {
+              console.log(`  📊 Position: ${symbol} ${side} ${Math.abs(positionAmt)} @ $${entryPrice}`);
+            } else if (Math.abs(positionAmt) < 0.0001) {
+              // Position closed
+              console.log(`  🔄 Position closed: ${symbol}`);
+              // Trigger reconciliation to update database
+              await this.positionMonitor.reconcileWithExchange();
+            }
+          }
+        }
+      } else {
+        // Log unknown event types for debugging
+        console.log(`📬 Unknown event type: ${eventType}`);
+      }
+    } catch (error: any) {
+      console.error("Error handling user data update:", error);
+      errorLogger.logError("WEBSOCKET", "Error handling user data update", error.message);
+    }
   }
 
 }

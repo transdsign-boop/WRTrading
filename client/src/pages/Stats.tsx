@@ -35,6 +35,12 @@ export default function Stats() {
   const [isEditingInitialBalance, setIsEditingInitialBalance] = useState(false);
   const [editedInitialBalance, setEditedInitialBalance] = useState("");
 
+  // Chart colors based on theme
+  const lineColor = resolvedTheme === "light" ? "#000000" : "#ffffff";
+  const tooltipBg = resolvedTheme === "light" ? "#ffffff" : "#18181b";
+  const tooltipBorder = resolvedTheme === "light" ? "#e4e4e7" : "#27272a";
+  const tooltipColor = resolvedTheme === "light" ? "#18181b" : "#fafafa";
+
   const { data: stats } = useQuery<PositionStats>({
     queryKey: ["trading-stats", selectedCredentialId],
     queryFn: async () => {
@@ -257,10 +263,10 @@ export default function Stats() {
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: resolvedTheme === "light" ? '#ffffff' : '#18181b',
-                    border: resolvedTheme === "light" ? '1px solid #e4e4e7' : '1px solid #27272a',
+                    backgroundColor: tooltipBg,
+                    border: `1px solid ${tooltipBorder}`,
                     borderRadius: '8px',
-                    color: resolvedTheme === "light" ? '#18181b' : '#fafafa',
+                    color: tooltipColor,
                   }}
                   labelFormatter={(label) => new Date(label).toLocaleDateString()}
                   formatter={(value: number) => [`$${value.toFixed(2)}`, 'Balance']}
@@ -268,7 +274,7 @@ export default function Stats() {
                 <Line
                   type="monotone"
                   dataKey="pnl"
-                  stroke={resolvedTheme === "light" ? "#000000" : "#ffffff"}
+                  stroke={lineColor}
                   strokeWidth={2}
                   dot={false}
                   animationDuration={1000}

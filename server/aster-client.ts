@@ -7,11 +7,10 @@ export interface AsterCredentials {
 }
 
 export interface AsterAccountInfo {
-  totalWalletBalance: string;
-  totalUnrealizedProfit: string;
-  totalMarginBalance: string;
-  totalBalance: string;
-  availableBalance: string;
+  totalWalletBalance: string; // Wallet balance (without unrealized PnL)
+  totalUnrealizedProfit: string; // Current unrealized PnL
+  totalMarginBalance: string; // Total balance including unrealized PnL (use this for position sizing)
+  availableBalance: string; // Available for trading (margin balance - used margin)
   assets: Array<{
     asset: string;
     walletBalance: string;

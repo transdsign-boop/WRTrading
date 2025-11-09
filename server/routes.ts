@@ -1178,13 +1178,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         limit: 1000
       });
 
-      // Add all transfers (deposits/withdrawals) to initial balance
-      const transfers = incomeHistory.filter(income => income.incomeType === "TRANSFER");
-      for (const transfer of transfers) {
-        initialBalance += parseFloat(transfer.income);
-      }
-
       // Filter out TRANSFER events (deposits/withdrawals) - only show trading results
+      // Transfers are NOT added to initial balance - we show pure trading performance
       const filteredIncome = incomeHistory.filter(income => income.incomeType !== "TRANSFER");
 
       // Sort by time

@@ -58,6 +58,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Save credentials to storage
       const credential = await storage.createApiCredential(validated);
 
+      // Create default trading config (disabled by default)
+      await storage.upsertTradingConfig({
+        enabled: false,
+        hedgeModeEnabled: true,
+      }, credential.id);
+
       // Initialize a new trading engine for this credential
       await tradingEngineManager.initializeEngine(credential.id);
 
@@ -829,13 +835,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/trading/strategies", async (req, res) => {
     try {
       const { credentialId, ...strategyData } = req.body;
+      const symbol = strategyData.symbol.toUpperCase();
+
+      // Get existing strategy to check if TP/SL changed
+      const existingStrategy = await storage.getAssetStrategyConfig(symbol, credentialId);
+
       const strategy = await storage.upsertAssetStrategyConfig(
         {
           ...strategyData,
-          symbol: strategyData.symbol.toUpperCase(),
+          symbol,
         },
         credentialId
       );
+
+      // If TP/SL percentages changed, update existing positions and their orders
+      const tpChanged = existingStrategy && strategyData.takeProfitPercent !== undefined &&
+                        strategyData.takeProfitPercent !== existingStrategy.takeProfitPercent;
+      const slChanged = existingStrategy && strategyData.stopLossPercent !== undefined &&
+                        strategyData.stopLossPercent !== existingStrategy.stopLossPercent;
+
+      if ((tpChanged || slChanged) && credentialId) {
+        console.log(`🔄 TP/SL settings changed for ${symbol}, updating existing positions...`);
+
+        // Get open positions for this symbol
+        const positions = await storage.getOpenPositions(credentialId);
+        const symbolPositions = positions.filter(p => p.symbol === symbol);
+
+        if (symbolPositions.length > 0) {
+          // Get the trading engine for this credential
+          const engine = tradingEngineManager.getEngine(credentialId);
+
+          if (engine) {
+            // Trigger immediate TP/SL update for this symbol
+            console.log(`   Updating ${symbolPositions.length} position(s) for ${symbol}`);
+            await engine.positionMonitor.updateTpSlForSymbol(symbol);
+          }
+        }
+      }
+
       res.json(strategy);
     } catch (error: any) {
       console.error("Error creating/updating strategy:", error);

@@ -17,7 +17,7 @@ export class TradingEngine {
   // Per-engine instances to prevent cross-credential contamination
   private positionManager: PositionManager;
   private orderExecutor: OrderExecutor;
-  private positionMonitor: PositionMonitor;
+  public positionMonitor: PositionMonitor;
 
   // WebSocket user data stream for real-time updates
   private userDataStream: WebSocket | null = null;

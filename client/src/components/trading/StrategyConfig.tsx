@@ -227,7 +227,7 @@ export function StrategyConfig() {
         title: "Applied to All Assets",
         description: `Strategy settings applied to ${enabledAssets.length} enabled asset(s)`,
       });
-      queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
     },
     onError: (error: any) => {
       toast({
@@ -243,6 +243,7 @@ export function StrategyConfig() {
   const applyFieldToAllMutation = useMutation({
     mutationFn: async ({ field, value, label }: { field: string; value: any; label: string }) => {
       setApplyingField(field);
+      console.log(`Applying ${field}=${value} to ${enabledAssets.length} enabled assets:`, enabledAssets);
       const promises = enabledAssets.map((symbol) =>
         fetch("/api/trading/strategies", {
           method: "POST",
@@ -257,14 +258,16 @@ export function StrategyConfig() {
           return res.json();
         })
       );
-      return { promises: await Promise.all(promises), label };
+      const results = await Promise.all(promises);
+      console.log(`Successfully applied ${field} to ${results.length} assets`);
+      return { promises: results, label };
     },
     onSuccess: (data) => {
       toast({
         title: "Field Applied to All Assets",
         description: `${data.label} applied to ${enabledAssets.length} enabled asset(s)`,
       });
-      queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
       setApplyingField(null);
     },
     onError: (error: any) => {
@@ -468,7 +471,7 @@ export function StrategyConfig() {
                                   <Label className="text-xs">Take Profit (%)</Label>
                                   <ApplyFieldButton
                                     field="takeProfitPercent"
-                                    value={isSelected ? localStrategy.takeProfitPercent : strategy.takeProfitPercent}
+                                    value={strategy.takeProfitPercent}
                                     label="Take Profit"
                                   />
                                 </div>
@@ -478,8 +481,12 @@ export function StrategyConfig() {
                                   max="50"
                                   step="0.1"
                                   value={isSelected ? (localStrategy.takeProfitPercent || "") : strategy.takeProfitPercent}
-                                  onChange={(e) => updateField("takeProfitPercent", e.target.value)}
-                                  onBlur={(e) => saveField("takeProfitPercent", e.target.value)}
+                                  onChange={(e) => {
+                                    updateField("takeProfitPercent", e.target.value);
+                                  }}
+                                  onBlur={(e) => {
+                                    saveField("takeProfitPercent", e.target.value);
+                                  }}
                                   className="h-8 text-sm"
                                 />
                               </div>
@@ -489,7 +496,7 @@ export function StrategyConfig() {
                                   <Label className="text-xs">Stop Loss (%)</Label>
                                   <ApplyFieldButton
                                     field="stopLossPercent"
-                                    value={isSelected ? localStrategy.stopLossPercent : strategy.stopLossPercent}
+                                    value={strategy.stopLossPercent}
                                     label="Stop Loss"
                                   />
                                 </div>
@@ -499,8 +506,12 @@ export function StrategyConfig() {
                                   max="50"
                                   step="0.1"
                                   value={isSelected ? (localStrategy.stopLossPercent || "") : strategy.stopLossPercent}
-                                  onChange={(e) => updateField("stopLossPercent", e.target.value)}
-                                  onBlur={(e) => saveField("stopLossPercent", e.target.value)}
+                                  onChange={(e) => {
+                                    updateField("stopLossPercent", e.target.value);
+                                  }}
+                                  onBlur={(e) => {
+                                    saveField("stopLossPercent", e.target.value);
+                                  }}
                                   className="h-8 text-sm"
                                 />
                               </div>
@@ -519,7 +530,7 @@ export function StrategyConfig() {
                                   </div>
                                   <ApplyFieldButton
                                     field="leverage"
-                                    value={isSelected ? localStrategy.leverage : strategy.leverage}
+                                    value={strategy.leverage}
                                     label="Leverage"
                                   />
                                 </div>
@@ -548,7 +559,7 @@ export function StrategyConfig() {
                                   <Label className="text-xs">Margin Type</Label>
                                   <ApplyFieldButton
                                     field="marginType"
-                                    value={isSelected ? localStrategy.marginType : strategy.marginType}
+                                    value={strategy.marginType}
                                     label="Margin Type"
                                   />
                                 </div>
@@ -575,7 +586,7 @@ export function StrategyConfig() {
                                 <Label className="text-xs">Min Liquidation Percentile</Label>
                                 <ApplyFieldButton
                                   field="minLiquidationPercentile"
-                                  value={isSelected ? localStrategy.minLiquidationPercentile : strategy.minLiquidationPercentile}
+                                  value={strategy.minLiquidationPercentile}
                                   label="Min Liquidation Percentile"
                                 />
                               </div>
@@ -595,7 +606,7 @@ export function StrategyConfig() {
                                 <Label className="text-xs">Base Position Size (% of Balance)</Label>
                                 <ApplyFieldButton
                                   field="basePositionSizePercent"
-                                  value={isSelected ? localStrategy.basePositionSizePercent : strategy.basePositionSizePercent}
+                                  value={strategy.basePositionSizePercent}
                                   label="Base Position Size"
                                 />
                               </div>
@@ -617,7 +628,7 @@ export function StrategyConfig() {
                                   <Label className="text-xs">DCA Multiplier</Label>
                                   <ApplyFieldButton
                                     field="dcaMultiplier"
-                                    value={isSelected ? localStrategy.dcaMultiplier : strategy.dcaMultiplier}
+                                    value={strategy.dcaMultiplier}
                                     label="DCA Multiplier"
                                   />
                                 </div>
@@ -638,7 +649,7 @@ export function StrategyConfig() {
                                   <Label className="text-xs">Max Position Size (%)</Label>
                                   <ApplyFieldButton
                                     field="maxPositionSizePercent"
-                                    value={isSelected ? localStrategy.maxPositionSizePercent : strategy.maxPositionSizePercent}
+                                    value={strategy.maxPositionSizePercent}
                                     label="Max Position Size"
                                   />
                                 </div>
@@ -660,7 +671,7 @@ export function StrategyConfig() {
                                 <Label className="text-xs">Cooldown Period (seconds)</Label>
                                 <ApplyFieldButton
                                   field="cooldownSeconds"
-                                  value={isSelected ? localStrategy.cooldownSeconds : strategy.cooldownSeconds}
+                                  value={strategy.cooldownSeconds}
                                   label="Cooldown Period"
                                   />
                               </div>

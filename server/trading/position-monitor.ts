@@ -10,10 +10,12 @@ export class PositionMonitor {
   private monitorInterval: NodeJS.Timeout | null = null;
   private tpSlUpdateInterval: NodeJS.Timeout | null = null;
   private orphanedOrderCleanupInterval: NodeJS.Timeout | null = null;
+  private reconciliationInterval: NodeJS.Timeout | null = null;
   private isMonitoring = false;
   private checkIntervalMs = 60000; // 60 seconds - Balanced to avoid IP bans while staying responsive
   private tpSlUpdateIntervalMs = 120000; // 2 minutes for TP/SL updates
   private orphanedOrderCleanupIntervalMs = 300000; // 5 minutes for orphaned order cleanup
+  private reconciliationIntervalMs = 180000; // 3 minutes for reconciliation (ensures DB always matches exchange)
   private asterClient: AsterClient | null = null;
   private credentialId: string | null = null;
   private isSyncing = false; // Prevent concurrent syncs
@@ -52,6 +54,7 @@ export class PositionMonitor {
     console.log(`   - Position sync: every ${this.checkIntervalMs / 1000}s`);
     console.log(`   - TP/SL updates: every ${this.tpSlUpdateIntervalMs / 1000}s`);
     console.log(`   - Order cleanup: every ${this.orphanedOrderCleanupIntervalMs / 1000}s`);
+    console.log(`   - Reconciliation: every ${this.reconciliationIntervalMs / 1000}s`);
 
     // Run startup reconciliation immediately
     console.log(`🔧 Running startup reconciliation to ensure DB matches exchange...`);
@@ -76,6 +79,11 @@ export class PositionMonitor {
     this.orphanedOrderCleanupInterval = setInterval(() => {
       this.cleanupOrphanedOrders();
     }, this.orphanedOrderCleanupIntervalMs);
+
+    // Separate interval for reconciliation (ensures DB always matches exchange)
+    this.reconciliationInterval = setInterval(() => {
+      this.reconcileWithExchange();
+    }, this.reconciliationIntervalMs);
   }
 
   /**
@@ -95,6 +103,11 @@ export class PositionMonitor {
     if (this.orphanedOrderCleanupInterval) {
       clearInterval(this.orphanedOrderCleanupInterval);
       this.orphanedOrderCleanupInterval = null;
+    }
+
+    if (this.reconciliationInterval) {
+      clearInterval(this.reconciliationInterval);
+      this.reconciliationInterval = null;
     }
 
     this.isMonitoring = false;
@@ -556,7 +569,7 @@ export class PositionMonitor {
             : entryPrice * (1 + slPercent / 100);
 
           // Create position record marked as IMPORTED
-          await storage.createPosition({
+          const newPosition = await storage.createPosition({
             symbol: exPos.symbol,
             side,
             entryPrice: exPos.entryPrice,
@@ -578,17 +591,41 @@ export class PositionMonitor {
 
           created++;
           console.log(`✅ Created DB record for ${exPos.symbol} ${side} (IMPORTED)`);
+
+          // Immediately place TP/SL orders for the imported position
+          if (this.orderExecutor) {
+            try {
+              console.log(`   Placing TP/SL orders for imported ${exPos.symbol} ${side}...`);
+              const result = await this.orderExecutor.cleanupAndPlaceTpSlOrders(
+                exPos.symbol,
+                side,
+                Math.abs(size),
+                tpPrice,
+                slPrice
+              );
+
+              // Update position with order IDs
+              await storage.updatePosition(newPosition.id, {
+                takeProfitOrderId: result.takeProfitOrderId,
+                stopLossOrderId: result.stopLossOrderId,
+              });
+
+              console.log(`   ✅ TP/SL orders placed: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
+            } catch (error: any) {
+              console.error(`   ⚠️ Failed to place TP/SL orders for imported position: ${error.message}`);
+              errorLogger.logError("RECONCILIATION", "Failed to place TP/SL for imported position", error.message, exPos.symbol);
+            }
+          }
         }
       }
 
       if (created > 0) {
         console.log(`🔧 RECONCILIATION COMPLETE: Created ${created} missing position records (all marked as IMPORTED)`);
+        // Don't sync immediately after creating positions - let the regular sync cycle handle it
+        // This prevents race conditions where we close positions we just created
       } else {
         console.log(`✅ RECONCILIATION COMPLETE: All exchange positions are tracked`);
       }
-
-      // Now run normal sync to handle closures
-      await this.syncWithExchange();
 
     } catch (error: any) {
       console.error("Error in reconciliation:", error.message);
@@ -1049,6 +1086,106 @@ export class PositionMonitor {
       }
       console.error("Error updating TP/SL orders:", error);
       errorLogger.logError("POSITION_MONITOR", "Error updating TP/SL orders", error.message);
+    }
+  }
+
+  /**
+   * Update TP/SL orders for a specific symbol (called when user changes TP/SL settings)
+   */
+  async updateTpSlForSymbol(symbol: string): Promise<void> {
+    if (!this.asterClient || !this.credentialId) {
+      console.warn('⚠️  Aster client not initialized, skipping TP/SL update');
+      return;
+    }
+
+    try {
+      console.log(`🔄 Updating TP/SL orders for ${symbol}...`);
+
+      // Get open positions for this symbol
+      const openPositions = await storage.getOpenPositions(this.credentialId);
+      const symbolPositions = openPositions.filter(p => p.symbol === symbol);
+
+      if (symbolPositions.length === 0) {
+        console.log(`   No open positions for ${symbol}`);
+        return;
+      }
+
+      // Fetch LIVE positions from exchange
+      const exchangePositions = await this.asterClient.getPositions();
+
+      // Get strategy config for this symbol
+      const strategyConfig = await storage.getAssetStrategyConfig(symbol, this.credentialId);
+      if (!strategyConfig) {
+        console.log(`   No strategy config found for ${symbol}`);
+        return;
+      }
+
+      const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+      const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+      // Update each position for this symbol
+      for (const position of symbolPositions) {
+        // Find the LIVE exchange position
+        const livePosition = exchangePositions.find(pos => {
+          const matchesSymbol = pos.symbol === position.symbol;
+          const hasPosition = parseFloat(pos.positionAmt) !== 0;
+
+          if (pos.positionSide && pos.positionSide !== "BOTH") {
+            return matchesSymbol && hasPosition && pos.positionSide === position.side;
+          }
+
+          const isLong = parseFloat(pos.positionAmt) > 0;
+          const matchesSide = (position.side === "LONG" && isLong) || (position.side === "SHORT" && !isLong);
+          return matchesSymbol && hasPosition && matchesSide;
+        });
+
+        if (!livePosition) {
+          console.log(`   Position ${position.symbol} ${position.side} not found on exchange`);
+          continue;
+        }
+
+        const liveEntryPrice = parseFloat(livePosition.entryPrice);
+        const livePositionSize = Math.abs(parseFloat(livePosition.positionAmt));
+        const side = position.side as "LONG" | "SHORT";
+
+        // Calculate new TP/SL prices
+        let takeProfitPrice: number;
+        let stopLossPrice: number;
+
+        if (side === "LONG") {
+          takeProfitPrice = liveEntryPrice * (1 + tpPercent / 100);
+          stopLossPrice = liveEntryPrice * (1 - slPercent / 100);
+        } else {
+          takeProfitPrice = liveEntryPrice * (1 - tpPercent / 100);
+          stopLossPrice = liveEntryPrice * (1 + slPercent / 100);
+        }
+
+        console.log(`   ${position.symbol} ${position.side}: TP=${takeProfitPrice.toFixed(4)} (${tpPercent}%), SL=${stopLossPrice.toFixed(4)} (${slPercent}%)`);
+
+        // Place new TP/SL orders
+        const result = await this.orderExecutor!.cleanupAndPlaceTpSlOrders(
+          position.symbol,
+          side,
+          livePositionSize,
+          takeProfitPrice,
+          stopLossPrice
+        );
+
+        // Update position in database
+        await storage.updatePosition(position.id, {
+          takeProfitPrice: takeProfitPrice.toString(),
+          stopLossPrice: stopLossPrice.toString(),
+          takeProfitOrderId: result.takeProfitOrderId,
+          stopLossOrderId: result.stopLossOrderId,
+        });
+
+        console.log(`   ✅ Updated TP/SL orders for ${position.symbol} ${position.side}`);
+      }
+
+      console.log(`✅ TP/SL update complete for ${symbol}`);
+    } catch (error: any) {
+      console.error(`Error updating TP/SL for ${symbol}:`, error.message);
+      errorLogger.logError("POSITION_MONITOR", `Error updating TP/SL for ${symbol}`, error.message);
     }
   }
 

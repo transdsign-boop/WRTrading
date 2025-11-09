@@ -217,15 +217,26 @@ export class TradingEngineManager {
    * Start a specific engine
    */
   async startEngine(credentialId: string): Promise<void> {
-    const instance = this.engines.get(credentialId);
+    let instance = this.engines.get(credentialId);
+
+    // If engine doesn't exist, initialize it first
     if (!instance) {
-      throw new Error(`No engine found for credential ${credentialId}`);
+      console.log(`Engine for ${credentialId} not found, initializing...`);
+      await this.initializeEngine(credentialId);
+      instance = this.engines.get(credentialId);
+
+      if (!instance) {
+        throw new Error(`Failed to initialize engine for credential ${credentialId}`);
+      }
     }
 
     if (instance.isRunning) {
       console.log(`[${instance.credentialName}] Engine already running`);
       return;
     }
+
+    // Enable trading in config
+    await storage.upsertTradingConfig({ enabled: true }, credentialId);
 
     await instance.tradingEngine.start();
     instance.isRunning = true;
@@ -250,6 +261,9 @@ export class TradingEngineManager {
       return;
     }
 
+    // Disable trading in config
+    await storage.upsertTradingConfig({ enabled: false }, credentialId);
+
     instance.tradingEngine.stop();
     instance.isRunning = false;
     console.log(`🛑 [${instance.credentialName}] Trading engine stopped`);
@@ -257,6 +271,14 @@ export class TradingEngineManager {
       "ENGINE_STOP",
       `Trading engine stopped for ${instance.credentialName}`
     );
+  }
+
+  /**
+   * Get an engine instance
+   */
+  getEngine(credentialId: string): TradingEngine | null {
+    const instance = this.engines.get(credentialId);
+    return instance?.tradingEngine ?? null;
   }
 
   /**

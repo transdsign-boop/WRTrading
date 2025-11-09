@@ -106,12 +106,13 @@ export class AsterClient {
         const latency = after - before;
         const localTime = before + Math.floor(latency / 2);
 
-        // Calculate offset and subtract 1000ms buffer to be conservative
+        // Calculate offset and subtract 2000ms buffer to be conservative
         // This ensures we're always slightly BEHIND server time, never ahead
-        this.timeOffset = serverTime - localTime - 1000;
+        // Increased from 1000ms to 2000ms to handle clock drift better
+        this.timeOffset = serverTime - localTime - 2000;
         this.lastTimeSyncAt = Date.now();
 
-        console.log(`🕐 Time synced with Aster DEX. Offset: ${this.timeOffset}ms (includes 1000ms safety buffer, latency: ${latency}ms)`);
+        console.log(`🕐 Time synced with Aster DEX. Offset: ${this.timeOffset}ms (includes 2000ms safety buffer, latency: ${latency}ms)`);
       } catch (error: any) {
         // Only log non-429 errors
         if (!error.message?.includes("429")) {
@@ -151,9 +152,9 @@ export class AsterClient {
       }
     }
 
-    // Re-sync every 60 minutes (very infrequent to avoid 429 errors)
-    // The large recvWindow (60s) means we don't need frequent sync
-    const SYNC_INTERVAL = 60 * 60 * 1000; // 60 minutes
+    // Re-sync every 15 minutes to handle clock drift on virtual machines
+    // The large recvWindow (60s) provides tolerance, but regular sync prevents drift accumulation
+    const SYNC_INTERVAL = 15 * 60 * 1000; // 15 minutes
     if (Date.now() - this.lastTimeSyncAt > SYNC_INTERVAL) {
       // Don't wait for sync, just trigger it in background
       // If it fails due to rate limiting, we'll use existing offset
@@ -219,13 +220,13 @@ export class AsterClient {
       }
 
       // Retry on timestamp errors (includes both "recvWindow" and "ahead of" errors)
-      if ((errorMessage.includes("recvWindow") || errorMessage.includes("ahead of") || errorMessage.includes("Timestamp")) && retryCount < 2) {
-        console.warn(`⚠️  Timestamp error detected (attempt ${retryCount + 1}), re-syncing time and retrying...`);
+      if ((errorMessage.includes("recvWindow") || errorMessage.includes("ahead of") || errorMessage.includes("Timestamp")) && retryCount < 3) {
+        console.warn(`⚠️  Timestamp error on ${endpoint}: "${errorMessage}" (attempt ${retryCount + 1}/3), re-syncing time and retrying...`);
         // Force a fresh sync
         this.lastTimeSyncAt = 0;
         await this.syncServerTime();
         // Wait a bit for the sync to settle
-        await new Promise(resolve => setTimeout(resolve, 100));
+        await new Promise(resolve => setTimeout(resolve, 150));
         return this.makeRequest<T>(endpoint, params, method, retryCount + 1);
       }
 

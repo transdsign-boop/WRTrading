@@ -245,7 +245,7 @@ export default function Stats() {
             Account Balance
           </h2>
           <div className="w-full h-48 md:h-64">
-            <ResponsiveContainer width="100%" height="100%" key={theme}>
+            <ResponsiveContainer width="100%" height="100%" key={resolvedTheme}>
               <LineChart data={pnlHistory} margin={{ top: 5, right: 5, bottom: 5, left: 5 }}>
                 <XAxis
                   dataKey="timestamp"
@@ -257,10 +257,10 @@ export default function Stats() {
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: (theme || "dark") === "light" ? '#ffffff' : '#18181b',
-                    border: (theme || "dark") === "light" ? '1px solid #e4e4e7' : '1px solid #27272a',
+                    backgroundColor: resolvedTheme === "light" ? '#ffffff' : '#18181b',
+                    border: resolvedTheme === "light" ? '1px solid #e4e4e7' : '1px solid #27272a',
                     borderRadius: '8px',
-                    color: (theme || "dark") === "light" ? '#18181b' : '#fafafa',
+                    color: resolvedTheme === "light" ? '#18181b' : '#fafafa',
                   }}
                   labelFormatter={(label) => new Date(label).toLocaleDateString()}
                   formatter={(value: number) => [`$${value.toFixed(2)}`, 'Balance']}
@@ -268,7 +268,7 @@ export default function Stats() {
                 <Line
                   type="monotone"
                   dataKey="pnl"
-                  stroke={(theme || "dark") === "light" ? "#000000" : "#ffffff"}
+                  stroke={resolvedTheme === "light" ? "#000000" : "#ffffff"}
                   strokeWidth={2}
                   dot={false}
                   animationDuration={1000}

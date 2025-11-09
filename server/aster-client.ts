@@ -365,6 +365,19 @@ export class AsterClient {
     await this.makeRequest("/fapi/v1/userDataStream", { listenKey }, "PUT");
   }
 
+  async getIncomeHistory(params: { symbol?: string; incomeType?: string; startTime?: number; endTime?: number; limit?: number } = {}): Promise<Array<{
+    symbol: string;
+    incomeType: string;
+    income: string;
+    asset: string;
+    time: number;
+    info: string;
+    tranId: string;
+    tradeId: string;
+  }>> {
+    return this.makeRequest("/fapi/v1/income", { limit: 1000, ...params }, "GET");
+  }
+
   createLiquidationStream(
     onLiquidation: (liquidation: AsterLiquidation) => void,
     onError?: (error: Error) => void

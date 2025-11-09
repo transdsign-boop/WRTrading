@@ -595,7 +595,7 @@ export class PositionMonitor {
       const dbPositions = await storage.getOpenPositions(this.credentialId!);
 
       // Create a map of exchange positions by symbol+side (for hedge mode support)
-      const exchangePositionMap = new Map<string, { size: number; positionSide: string }>();
+      const exchangePositionMap = new Map<string, { size: number; entryPrice: number; positionSide: string }>();
 
       for (const p of exchangePositions) {
         const size = parseFloat(p.positionAmt);
@@ -604,6 +604,7 @@ export class PositionMonitor {
           const key = `${p.symbol}-${side}`;
           exchangePositionMap.set(key, {
             size: Math.abs(size),
+            entryPrice: parseFloat(p.entryPrice),
             positionSide: p.positionSide || side,
           });
         }
@@ -692,16 +693,60 @@ export class PositionMonitor {
             );
           }
         }
-        // Position size changed (partial close or DCA)
-        else if (Math.abs(exchangePos.size - parseFloat(dbPos.currentSize)) > 0.0001) {
-          console.log(
-            `🔄 Position size changed on exchange: ${dbPos.symbol} ${dbPos.side} (DB: ${dbPos.currentSize}, Exchange: ${exchangePos.size})`
-          );
+        // Position size or entry price changed (partial close, DCA, or averaging)
+        else {
+          const sizeChanged = Math.abs(exchangePos.size - parseFloat(dbPos.currentSize)) > 0.0001;
+          const entryChanged = Math.abs(exchangePos.entryPrice - parseFloat(dbPos.entryPrice)) > 0.01;
 
-          // Update position size in database
-          await storage.updatePosition(dbPos.id, {
-            currentSize: exchangePos.size.toString(),
-          });
+          if (sizeChanged || entryChanged) {
+            console.log(
+              `🔄 Position data changed on exchange: ${dbPos.symbol} ${dbPos.side}`
+            );
+
+            if (sizeChanged) {
+              console.log(`   Size: DB=${dbPos.currentSize}, Exchange=${exchangePos.size}`);
+            }
+
+            if (entryChanged) {
+              console.log(`   Entry: DB=${dbPos.entryPrice}, Exchange=${exchangePos.entryPrice}`);
+            }
+
+            // If entry price changed, recalculate TP/SL from new entry price
+            const updates: any = {
+              currentSize: exchangePos.size.toString(),
+              entryPrice: exchangePos.entryPrice.toString(),
+            };
+
+            if (entryChanged) {
+              // Get strategy config to recalculate TP/SL
+              const strategyConfig = await storage.getAssetStrategyConfig(dbPos.symbol, this.credentialId!);
+              if (strategyConfig) {
+                const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+                const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+                // Recalculate TP/SL from new entry price
+                let newTp: number;
+                let newSl: number;
+
+                if (dbPos.side === "LONG") {
+                  newTp = exchangePos.entryPrice * (1 + tpPercent / 100);
+                  newSl = exchangePos.entryPrice * (1 - slPercent / 100);
+                } else {
+                  newTp = exchangePos.entryPrice * (1 - tpPercent / 100);
+                  newSl = exchangePos.entryPrice * (1 + slPercent / 100);
+                }
+
+                updates.takeProfitPrice = newTp.toString();
+                updates.stopLossPrice = newSl.toString();
+
+                console.log(`   Recalculated TP/SL: TP=${newTp.toFixed(2)}, SL=${newSl.toFixed(2)}`);
+              }
+            }
+
+            // Update position in database
+            await storage.updatePosition(dbPos.id, updates);
+            console.log(`   ✅ Database synced with exchange`);
+          }
         }
       }
     } catch (error: any) {
@@ -1010,8 +1055,14 @@ export class PositionMonitor {
         if (pos.stopLossOrderId && pos.stopLossOrderId !== null) validOrderIds.add(pos.stopLossOrderId!);
       }
 
-      // Get unique symbols from open positions
+      // Get unique symbols from open positions AND recently closed positions
+      // (to catch orphaned orders from recently closed positions)
       const symbols = new Set(openPositions.map(p => p.symbol));
+      const recentPositions = await storage.getPositions(this.credentialId!, false);
+      const recentlyClosed = recentPositions.filter(p => p.status === "CLOSED");
+      for (const pos of recentlyClosed) {
+        symbols.add(pos.symbol);
+      }
 
       let totalCanceled = 0;
       for (const symbol of symbols) {

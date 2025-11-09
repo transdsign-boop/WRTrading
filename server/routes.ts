@@ -1155,6 +1155,93 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/trading/pnl-history - Get account balance over time
+  app.get("/api/trading/pnl-history", async (req, res) => {
+    try {
+      const { credentialId } = req.query;
+
+      // Get credential for initial balance
+      const targetCredentialId = credentialId as string || await getActiveCredential().then(c => c?.id);
+      if (!targetCredentialId) {
+        return res.json([]);
+      }
+
+      const credential = await storage.getApiCredential(targetCredentialId);
+      let initialBalance = credential?.initialBalance ? parseFloat(credential.initialBalance) : 0;
+
+      // Get all income history from exchange (including fees, funding, realized PNL, etc.)
+      // Only get income from when the credential was created
+      const asterClient = new AsterClient(credential!);
+      const credentialCreatedTime = new Date(credential!.createdAt).getTime();
+      const incomeHistory = await asterClient.getIncomeHistory({
+        startTime: credentialCreatedTime,
+        limit: 1000
+      });
+
+      // Add all transfers (deposits/withdrawals) to initial balance
+      const transfers = incomeHistory.filter(income => income.incomeType === "TRANSFER");
+      for (const transfer of transfers) {
+        initialBalance += parseFloat(transfer.income);
+      }
+
+      // Filter out TRANSFER events (deposits/withdrawals) - only show trading results
+      const filteredIncome = incomeHistory.filter(income => income.incomeType !== "TRANSFER");
+
+      // Sort by time
+      const sortedIncome = filteredIncome.sort((a, b) => a.time - b.time);
+
+      // Build balance history - sample every hour to reduce jumpiness
+      const balanceHistory: Array<{ timestamp: string; pnl: number }> = [];
+      let cumulativeIncome = 0;
+
+      // Start point: initial balance
+      if (sortedIncome.length > 0) {
+        balanceHistory.push({
+          timestamp: new Date(sortedIncome[0].time).toISOString(),
+          pnl: initialBalance
+        });
+      } else {
+        // No trades yet, just show initial balance
+        balanceHistory.push({
+          timestamp: credential!.createdAt.toString(),
+          pnl: initialBalance
+        });
+      }
+
+      // Group income events by hour and sum them to create smoother curve
+      const hourlyData = new Map<number, number>();
+      for (const income of sortedIncome) {
+        cumulativeIncome += parseFloat(income.income);
+        const hourTimestamp = Math.floor(income.time / (60 * 60 * 1000)) * (60 * 60 * 1000);
+        hourlyData.set(hourTimestamp, cumulativeIncome);
+      }
+
+      // Add hourly data points
+      for (const [timestamp, cumulative] of Array.from(hourlyData.entries()).sort((a, b) => a[0] - b[0])) {
+        balanceHistory.push({
+          timestamp: new Date(timestamp).toISOString(),
+          pnl: initialBalance + cumulative
+        });
+      }
+
+      // Get current balance and unrealized PNL
+      const accountInfo = await asterClient.getAccountInfo();
+      const currentUnrealizedPnl = parseFloat(accountInfo.totalUnrealizedProfit);
+      const currentBalance = parseFloat(accountInfo.totalWalletBalance);
+
+      // End point: current balance (realized + unrealized)
+      balanceHistory.push({
+        timestamp: new Date().toISOString(),
+        pnl: currentBalance
+      });
+
+      res.json(balanceHistory);
+    } catch (error: any) {
+      console.error("Error fetching PNL history:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/trading/performance - Get trading performance stats
   app.get("/api/trading/performance", async (req, res) => {
     try {

@@ -5,6 +5,7 @@ import { TrendingUp, TrendingDown, Edit2, Check, X } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useCredentialContext } from "@/lib/credential-context";
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
 
 interface PositionStats {
   totalOpenPositions: number;
@@ -60,6 +61,21 @@ export default function Stats() {
     enabled: !!selectedCredentialId,
     refetchInterval: 10000,
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
+  });
+
+  const { data: pnlHistory = [] } = useQuery<Array<{ timestamp: string; pnl: number }>>({
+    queryKey: ["pnl-history", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/trading/pnl-history?credentialId=${selectedCredentialId}`
+        : "/api/trading/pnl-history";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch PNL history");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 10000,
+    placeholderData: keepPreviousData,
   });
 
   const winRate = performance?.winRate ?? 0;
@@ -219,6 +235,47 @@ export default function Stats() {
           )}
         </div>
       </section>
+
+      {/* Account Balance Curve */}
+      {pnlHistory.length > 0 && (
+        <section className="space-y-6 md:space-y-8">
+          <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
+            Account Balance
+          </h2>
+          <div className="w-full h-48 md:h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={pnlHistory} margin={{ top: 5, right: 5, bottom: 5, left: 5 }}>
+                <XAxis
+                  dataKey="timestamp"
+                  hide
+                />
+                <YAxis
+                  hide
+                  domain={['dataMin - 10', 'dataMax + 10']}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#18181b',
+                    border: '1px solid #27272a',
+                    borderRadius: '8px',
+                    color: '#fafafa',
+                  }}
+                  labelFormatter={(label) => new Date(label).toLocaleDateString()}
+                  formatter={(value: number) => [`$${value.toFixed(2)}`, 'Balance']}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="pnl"
+                  stroke="#ffffff"
+                  strokeWidth={2}
+                  dot={false}
+                  animationDuration={1000}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      )}
 
       {/* Win Rate Circle */}
       <section className="flex flex-col items-center space-y-6 md:space-y-8">

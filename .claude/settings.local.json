@@ -52,7 +52,8 @@
       "Bash(timeout 60 tail:*)",
       "Bash(exec npm run dev)",
       "Bash(timeout 2 curl:*)",
-      "Bash(cut:*)"
+      "Bash(cut:*)",
+      "Bash(timeout 3 curl:*)"
     ],
     "deny": [],
     "ask": []

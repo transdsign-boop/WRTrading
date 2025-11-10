@@ -470,8 +470,20 @@ export class AsterClient {
         console.log("📨 Raw message:", JSON.stringify(message, null, 2));
 
         if (message.stream === "!forceOrder@arr") {
+          // Validate message structure
+          if (!message.data?.o) {
+            console.error("Invalid liquidation message structure - missing data.o:", JSON.stringify(message));
+            return;
+          }
+
           const rawLiquidation = message.data.o;
           console.log("🔍 Parsed liquidation:", JSON.stringify(rawLiquidation, null, 2));
+
+          // Validate all required fields are present
+          if (!rawLiquidation.s || !rawLiquidation.S || !rawLiquidation.q || !rawLiquidation.p || !rawLiquidation.T) {
+            console.error("Invalid liquidation data - missing required fields:", JSON.stringify(rawLiquidation));
+            return;
+          }
 
           // Map abbreviated field names to full names
           const liquidation: AsterLiquidation = {

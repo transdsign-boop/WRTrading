@@ -155,10 +155,17 @@ export class TradingEngineManager {
       return;
     }
 
-    // Validate timestamp is a valid number
+    // Validate timestamp is a valid number and creates a valid Date
     const timestamp = Number(liquidation.orderTradeTime);
     if (isNaN(timestamp) || timestamp <= 0) {
       console.error(`[${credentialName}] Invalid timestamp in liquidation: ${liquidation.orderTradeTime}`);
+      return;
+    }
+
+    // Validate that the timestamp creates a valid Date object
+    const dateObj = new Date(timestamp);
+    if (isNaN(dateObj.getTime())) {
+      console.error(`[${credentialName}] Timestamp does not create valid Date: ${timestamp}`);
       return;
     }
 
@@ -175,7 +182,7 @@ export class TradingEngineManager {
         amount: liquidation.originalQuantity,
         price: liquidation.price,
         exchange: "aster",
-        timestamp: new Date(timestamp),
+        timestamp: dateObj,
       });
 
       // Process through the appropriate trading engine
@@ -194,7 +201,7 @@ export class TradingEngineManager {
           side: liquidation.side.toLowerCase(),
           amount: liquidation.originalQuantity,
           price: liquidation.price,
-          timestamp: new Date(timestamp),
+          timestamp: dateObj,
         },
       });
 

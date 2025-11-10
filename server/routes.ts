@@ -2,10 +2,12 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { AsterClient } from "./aster-client";
-import { insertApiCredentialSchema, type InsertApiCredential } from "@shared/schema";
+import { insertApiCredentialSchema, type InsertApiCredential, positions } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngineManager } from "./trading/trading-engine-manager";
 import { errorLogger } from "./error-logger";
+import { db } from "./db";
+import { eq } from "drizzle-orm";
 
 // Helper to get the active credential
 async function getActiveCredential() {
@@ -1002,8 +1004,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/trading/positions/:id/close", async (req, res) => {
     try {
       const { id } = req.params;
-      // TODO: Implement manual close through trading engine manager
-      res.status(501).json({ message: "Manual position close not yet implemented" });
+
+      // Query the position directly from DB to get its credentialId
+      const result = await db.select().from(positions).where(eq(positions.id, id)).limit(1);
+      const position = result[0];
+
+      if (!position) {
+        return res.status(404).json({ message: "Position not found" });
+      }
+
+      // Get the trading engine for this position's credential
+      const engine = tradingEngineManager.getEngine(position.credentialId);
+
+      if (!engine) {
+        return res.status(400).json({
+          message: "Trading engine not available for this credential"
+        });
+      }
+
+      // Close the position using the position monitor
+      const closeResult = await engine.positionMonitor.manualClosePosition(id);
+
+      if (closeResult.success) {
+        res.json({
+          success: true,
+          message: closeResult.message
+        });
+      } else {
+        res.status(400).json({
+          success: false,
+          message: closeResult.message
+        });
+      }
     } catch (error: any) {
       console.error("Error closing position:", error);
       res.status(500).json({ message: error.message });
@@ -1013,8 +1045,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/positions/close-all - Close all positions
   app.post("/api/trading/positions/close-all", async (req, res) => {
     try {
-      // TODO: Implement close all through trading engine manager
-      res.status(501).json({ message: "Close all positions not yet implemented" });
+      // Get credentialId from query params or body, or use active credential
+      const credentialId = (req.query.credentialId || req.body?.credentialId) as string | undefined;
+
+      let targetCredentialId: string;
+      if (credentialId) {
+        // Verify the credential exists
+        const credentials = await storage.getApiCredentials();
+        const credential = credentials.find(c => c.id === credentialId);
+        if (!credential) {
+          return res.status(404).json({ message: "Credential not found" });
+        }
+        targetCredentialId = credentialId;
+      } else {
+        // Use active credential
+        const activeCredential = await getActiveCredential();
+        targetCredentialId = activeCredential.id;
+      }
+
+      // Get the trading engine for this credential
+      const engine = tradingEngineManager.getEngine(targetCredentialId);
+
+      if (!engine) {
+        return res.status(400).json({
+          message: "Trading engine not available for this credential"
+        });
+      }
+
+      // Close all positions using the position monitor
+      const result = await engine.positionMonitor.manualCloseAll();
+
+      res.json({
+        success: result.success,
+        closedCount: result.closedCount,
+        errors: result.errors,
+        message: `Closed ${result.closedCount} position(s)${result.errors.length > 0 ? ` with ${result.errors.length} error(s)` : ''}`
+      });
     } catch (error: any) {
       console.error("Error closing all positions:", error);
       res.status(500).json({ message: error.message });

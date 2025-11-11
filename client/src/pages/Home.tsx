@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tansta
 import { useAccount } from "@/hooks/use-account";
 import { useCredentialContext } from "@/lib/credential-context";
 import { ArrowUpRight, ArrowDownRight, Circle, X } from "lucide-react";
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 
 interface Position {
   id: string;
@@ -28,6 +28,17 @@ interface Trade {
   executedAt: string;
 }
 
+interface ClosedPosition {
+  id: string;
+  symbol: string;
+  side: string;
+  entryPrice: string;
+  currentSize: string;
+  realizedPnl: string;
+  closeReason: string;
+  closedAt: string;
+}
+
 interface StrategyConfig {
   symbol: string;
   takeProfitPercent: string;
@@ -39,6 +50,12 @@ export default function Home() {
   const { data: account } = useAccount(selectedCredentialId);
   const queryClient = useQueryClient();
   const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
+
+  // Drag-to-scroll state and refs for completed trades feed
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [startY, setStartY] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
 
   const { data: positions = [] } = useQuery<Position[]>({
     queryKey: ["trading-positions", selectedCredentialId],
@@ -68,6 +85,21 @@ export default function Home() {
     enabled: !!selectedCredentialId,
     refetchInterval: 15000,
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
+  });
+
+  const { data: closedPositions = [] } = useQuery<ClosedPosition[]>({
+    queryKey: ["trading-positions-closed", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/trading/positions?status=CLOSED&limit=20&credentialId=${selectedCredentialId}`
+        : "/api/trading/positions?status=CLOSED&limit=20";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch closed positions");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 30000,
+    placeholderData: keepPreviousData,
   });
 
   const { data: strategyConfigs = [] } = useQuery<StrategyConfig[]>({
@@ -113,6 +145,30 @@ export default function Home() {
       setClosingPositionId(positionId);
       closePositionMutation.mutate(positionId);
     }
+  };
+
+  // Drag-to-scroll handlers
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (!scrollRef.current) return;
+    setIsDragging(true);
+    setStartY(e.pageY - scrollRef.current.offsetTop);
+    setScrollTop(scrollRef.current.scrollTop);
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!isDragging || !scrollRef.current) return;
+    e.preventDefault();
+    const y = e.pageY - scrollRef.current.offsetTop;
+    const walk = (y - startY) * 2; // Scroll speed multiplier
+    scrollRef.current.scrollTop = scrollTop - walk;
+  };
+
+  const handleMouseUp = () => {
+    setIsDragging(false);
+  };
+
+  const handleMouseLeave = () => {
+    setIsDragging(false);
   };
 
   const totalPnl = positions.reduce((sum, pos) => sum + parseFloat(pos.unrealizedPnl), 0);
@@ -184,25 +240,90 @@ export default function Home() {
 
   return (
     <div className="space-y-8 md:space-y-12">
-      {/* Large PnL Display */}
-      <div className="text-center space-y-3 md:space-y-4">
-        <div className="flex items-center justify-center gap-2 md:gap-4">
-          <div className={`text-4xl md:text-6xl font-extralight tracking-tight ${isPnlPositive ? "text-lime-400" : "text-red-500"}`}>
-            {isPnlPositive ? "+" : ""}${totalPnl.toFixed(2)}
+      {/* Large PnL Display with Completed Trades Feed */}
+      <div className="grid grid-cols-1 md:grid-cols-[1fr_280px] gap-4 md:gap-6">
+        {/* Left: PnL Display */}
+        <div className="text-center space-y-3 md:space-y-4">
+          <div className="flex items-center justify-center gap-2 md:gap-4">
+            <div className={`text-4xl md:text-6xl font-extralight tracking-tight ${isPnlPositive ? "text-lime-400" : "text-red-500"}`}>
+              {isPnlPositive ? "+" : ""}${totalPnl.toFixed(2)}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <div className={`text-base md:text-lg ${isPnlPositive ? "text-lime-400/60" : "text-red-500/60"}`}>
+              {totalPnlAccountPercent >= 0 ? "+" : ""}{totalPnlAccountPercent.toFixed(2)}% of account
+            </div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950 tracking-wide uppercase">
+              {positions.length} Active {positions.length === 1 ? "Position" : "Positions"}
+            </div>
+            {account?.totalBalance && (
+              <div className="text-sm text-zinc-600 dark:text-zinc-600 light:text-zinc-950">
+                ${parseFloat(account.totalBalance).toFixed(2)} Balance
+              </div>
+            )}
           </div>
         </div>
-        <div className="space-y-1">
-          <div className={`text-base md:text-lg ${isPnlPositive ? "text-lime-400/60" : "text-red-500/60"}`}>
-            {totalPnlAccountPercent >= 0 ? "+" : ""}{totalPnlAccountPercent.toFixed(2)}% of account
+
+        {/* Right: Completed Trades Feed */}
+        <div>
+          <div className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950 mb-2 tracking-wide uppercase">
+            Recent Trades
           </div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950 tracking-wide uppercase">
-            {positions.length} Active {positions.length === 1 ? "Position" : "Positions"}
+          <div
+            ref={scrollRef}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseLeave}
+            className={`h-[120px] md:h-[280px] overflow-y-auto space-y-1 ${isDragging ? "cursor-grabbing" : "cursor-grab"} select-none`}
+          >
+            {closedPositions.length === 0 ? (
+              <div className="text-center py-8 text-zinc-700 dark:text-zinc-700 light:text-zinc-600 text-xs">
+                No completed trades
+              </div>
+            ) : (
+              closedPositions.map((position) => {
+                // Parse position details
+                const pnl = parseFloat(position.realizedPnl);
+                const isProfit = pnl >= 0;
+                const closeReason = position.closeReason?.replace("_", " ") || "CLOSED";
+                const closedDate = position.closedAt
+                  ? new Date(position.closedAt).toLocaleString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "";
+
+                return (
+                  <div
+                    key={position.id}
+                    className="grid grid-cols-[auto_auto_auto_1fr_auto] gap-1.5 text-[10px] font-light items-center"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    <span className="text-zinc-400 dark:text-zinc-400 light:text-zinc-700 text-right">
+                      {position.symbol.replace("USDT", "")}
+                    </span>
+                    {position.side === "LONG" ? (
+                      <span className="text-lime-400">▲</span>
+                    ) : (
+                      <span className="text-red-500">▼</span>
+                    )}
+                    <span className={`text-right ${isProfit ? "text-lime-400" : "text-red-500"}`}>
+                      {isProfit ? "+" : ""}${pnl.toFixed(2)}
+                    </span>
+                    <span className="text-zinc-600 dark:text-zinc-600 light:text-zinc-500 uppercase text-[9px] text-center">
+                      {closeReason}
+                    </span>
+                    <span className="text-zinc-700 dark:text-zinc-700 light:text-zinc-500 text-right">
+                      {closedDate}
+                    </span>
+                  </div>
+                );
+              })
+            )}
           </div>
-          {account?.totalBalance && (
-            <div className="text-sm text-zinc-600 dark:text-zinc-600 light:text-zinc-950">
-              ${parseFloat(account.totalBalance).toFixed(2)} Balance
-            </div>
-          )}
         </div>
       </div>
 

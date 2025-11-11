@@ -601,8 +601,8 @@ export class TradingEngine {
    * Calculate percentile for a liquidation (for display purposes)
    */
   async calculateLiquidationPercentile(sizeUsd: number): Promise<number> {
-    // Fetch up to 5000 recent liquidations for accurate percentile
-    const recentLiquidations = await storage.getLiquidationEvents(5000);
+    // Fetch up to 200 recent liquidations for percentile calculation
+    const recentLiquidations = await storage.getLiquidationEvents(200);
     const values = recentLiquidations
       .map((l) => parseFloat(l.amount) * parseFloat(l.price))
       .filter((v) => !isNaN(v) && v > 0)

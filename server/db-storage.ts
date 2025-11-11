@@ -16,6 +16,8 @@ import {
   type InsertAssetStrategyConfig,
   type ErrorLog,
   type InsertErrorLog,
+  type BalanceSnapshot,
+  type InsertBalanceSnapshot,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -24,6 +26,7 @@ import {
   tradingConfig,
   assetStrategyConfig,
   errorLogs,
+  balanceSnapshots,
 } from "@shared/schema";
 import { eq, desc, sql, and, gte } from "drizzle-orm";
 import type { IStorage } from "./storage";
@@ -357,12 +360,12 @@ export class DbStorage implements IStorage {
       .orderBy(desc(positions.createdAt));
   }
 
-  async getClosedPositions(credentialId?: string): Promise<Position[]> {
+  async getClosedPositions(credentialId?: string, limit?: number): Promise<Position[]> {
     const targetCredentialId = credentialId || await this.getActiveCredentialId();
     if (!targetCredentialId) return [];
 
     // Only return BOT_CREATED positions for stats/performance tracking
-    return db
+    const query = db
       .select()
       .from(positions)
       .where(and(
@@ -371,6 +374,12 @@ export class DbStorage implements IStorage {
         eq(positions.source, "BOT_CREATED")
       ))
       .orderBy(desc(positions.closedAt));
+
+    if (limit) {
+      return query.limit(limit);
+    }
+
+    return query;
   }
 
   async closePosition(id: string, closeReason: string, realizedPnl: string): Promise<Position | undefined> {
@@ -473,5 +482,36 @@ export class DbStorage implements IStorage {
       info: allLogs.filter(l => l.level === "INFO").length,
       total: allLogs.length,
     };
+  }
+
+  // Balance Snapshots - for continuous PnL graphing
+  async saveBalanceSnapshot(snapshot: InsertBalanceSnapshot): Promise<BalanceSnapshot> {
+    const [result] = await db.insert(balanceSnapshots).values(snapshot).returning();
+    return result;
+  }
+
+  async getBalanceSnapshots(credentialId: string, limit?: number): Promise<BalanceSnapshot[]> {
+    const query = db
+      .select()
+      .from(balanceSnapshots)
+      .where(eq(balanceSnapshots.credentialId, credentialId))
+      .orderBy(desc(balanceSnapshots.timestamp));
+
+    if (limit) {
+      return query.limit(limit);
+    }
+
+    return query;
+  }
+
+  async getBalanceSnapshotsSince(credentialId: string, since: Date): Promise<BalanceSnapshot[]> {
+    return db
+      .select()
+      .from(balanceSnapshots)
+      .where(and(
+        eq(balanceSnapshots.credentialId, credentialId),
+        gte(balanceSnapshots.timestamp, since)
+      ))
+      .orderBy(balanceSnapshots.timestamp);
   }
 }

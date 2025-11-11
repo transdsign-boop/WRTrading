@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Settings2, Save, RefreshCw, Copy, ChevronDown, ChevronUp } from "lucide-react";
+import { Settings2, Save, RefreshCw, Copy, ChevronDown, ChevronUp, Trash2 } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -136,6 +136,30 @@ export function StrategyConfig() {
     onSuccess: () => {
       toast({ title: "Strategy Updated", description: "Asset strategy saved" });
       queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
+    },
+  });
+
+  const deleteStrategyMutation = useMutation({
+    mutationFn: async (symbol: string) => {
+      const res = await fetch("/api/trading/strategies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbol,
+          enabled: false,
+          credentialId: selectedCredentialId,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to delete strategy");
+      return res.json();
+    },
+    onSuccess: (_, symbol) => {
+      toast({ title: "Strategy Removed", description: `${symbol} removed from active strategies` });
+      queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
+      if (selectedSymbol === symbol) {
+        setSelectedSymbol("");
+        setExpandedSymbol(null);
+      }
     },
   });
 
@@ -334,9 +358,8 @@ export function StrategyConfig() {
         </div>
       )}
 
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* Global Configuration */}
-        <Card>
+      {/* Global Configuration */}
+      <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Settings2 className="h-5 w-5" />
@@ -346,82 +369,65 @@ export function StrategyConfig() {
             System-wide trading parameters
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="global-enabled">Trading Enabled</Label>
-            <Switch
-              id="global-enabled"
-              checked={globalConfig?.enabled ?? false}
-              onCheckedChange={(enabled) =>
-                updateGlobalMutation.mutate({ enabled })
-              }
-            />
-          </div>
-
-          <div className="flex items-center justify-between">
-            <div className="space-y-0.5">
-              <Label htmlFor="hedge-mode">Hedge Mode</Label>
-              <p className="text-xs text-muted-foreground">
-                Allow both LONG and SHORT positions on the same asset
-              </p>
+        <CardContent>
+          <div className="grid gap-6 md:grid-cols-3">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="global-enabled">Trading Enabled</Label>
+              <Switch
+                id="global-enabled"
+                checked={globalConfig?.enabled ?? false}
+                onCheckedChange={(enabled) =>
+                  updateGlobalMutation.mutate({ enabled })
+                }
+              />
             </div>
-            <Switch
-              id="hedge-mode"
-              checked={globalConfig?.hedgeModeEnabled ?? false}
-              onCheckedChange={(hedgeModeEnabled) =>
-                updateGlobalMutation.mutate({ hedgeModeEnabled })
-              }
-            />
-          </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="max-positions">Max Concurrent Positions</Label>
-            <Input
-              id="max-positions"
-              type="number"
-              min="1"
-              max="20"
-              value={localGlobalConfig?.maxConcurrentPositions ?? ""}
-              onChange={(e) => updateGlobalField("maxConcurrentPositions", parseInt(e.target.value))}
-              onBlur={(e) => saveGlobalField("maxConcurrentPositions", parseInt(e.target.value))}
-            />
-          </div>
+            <div className="flex items-center justify-between">
+              <div className="space-y-0.5">
+                <Label htmlFor="hedge-mode">Hedge Mode</Label>
+                <p className="text-xs text-muted-foreground">
+                  Allow both LONG and SHORT positions on the same asset
+                </p>
+              </div>
+              <Switch
+                id="hedge-mode"
+                checked={globalConfig?.hedgeModeEnabled ?? false}
+                onCheckedChange={(hedgeModeEnabled) =>
+                  updateGlobalMutation.mutate({ hedgeModeEnabled })
+                }
+              />
+            </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="max-capital">Max Capital Per Asset (% of Balance)</Label>
-            <Input
-              id="max-capital"
-              type="number"
-              min="0.1"
-              max="100"
-              step="0.1"
-              value={localGlobalConfig?.maxCapitalPerAssetPercent ?? ""}
-              onChange={(e) => updateGlobalField("maxCapitalPerAssetPercent", e.target.value)}
-              onBlur={(e) => saveGlobalField("maxCapitalPerAssetPercent", e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              Maximum percentage of available balance allocated per asset
-            </p>
+            <div className="space-y-2">
+              <Label htmlFor="max-positions">Max Concurrent Positions</Label>
+              <Input
+                id="max-positions"
+                type="number"
+                min="1"
+                max="20"
+                value={localGlobalConfig?.maxConcurrentPositions ?? ""}
+                onChange={(e) => updateGlobalField("maxConcurrentPositions", parseInt(e.target.value))}
+                onBlur={(e) => saveGlobalField("maxConcurrentPositions", parseInt(e.target.value))}
+              />
+            </div>
           </div>
-
         </CardContent>
       </Card>
-
-      {/* Asset Selection */}
-      <div>
-        <AssetSelector />
-      </div>
-      </div>
 
       {/* Active Strategies with Expandable Settings */}
       <Card>
         <CardHeader>
           <CardTitle>Active Strategies</CardTitle>
           <CardDescription>
-            {strategies.filter((s) => s.enabled).length} of {strategies.length} assets have active strategies. Click to expand and modify settings.
+            {strategies.filter((s) => s.enabled).length} active strateg{strategies.filter((s) => s.enabled).length === 1 ? 'y' : 'ies'}. Click to expand and modify settings.
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {/* Search to Add Assets */}
+          <AssetSelector />
+
+          <Separator />
+
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {strategies
               .filter((s) => s.enabled)
@@ -446,6 +452,18 @@ export function StrategyConfig() {
                           <div className="flex items-center justify-between">
                             <span className="font-semibold">{strategy.symbol}</span>
                             <div className="flex items-center gap-2">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 w-6 p-0 hover:bg-red-500/20 hover:text-red-500"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  deleteStrategyMutation.mutate(strategy.symbol);
+                                }}
+                                disabled={deleteStrategyMutation.isPending}
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </Button>
                               <Badge>{strategy.leverage}x</Badge>
                               {isExpanded ? (
                                 <ChevronUp className="h-4 w-4 text-muted-foreground" />

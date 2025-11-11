@@ -5,6 +5,7 @@ import { AsterClient } from "./aster-client";
 import { insertApiCredentialSchema, type InsertApiCredential, positions } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngineManager } from "./trading/trading-engine-manager";
+import { BalanceSnapshotService } from "./services/balance-snapshot-service";
 import { errorLogger } from "./error-logger";
 import { db } from "./db";
 import { eq } from "drizzle-orm";
@@ -23,6 +24,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Initialize Trading Engine Manager on startup
   await tradingEngineManager.initializeAll();
+
+  // Initialize Balance Snapshot Service for continuous PnL graphing
+  const balanceSnapshotService = new BalanceSnapshotService(storage as any);
+  await balanceSnapshotService.start();
 
   // Create WebSocket server for real-time updates
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
@@ -351,8 +356,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       res.json({
-        totalBalance: accountInfo.totalWalletBalance,
-        availableBalance: accountInfo.totalMarginBalance,
+        totalBalance: accountInfo.totalMarginBalance,
+        availableBalance: accountInfo.availableBalance,
         totalPnl: accountInfo.totalUnrealizedProfit,
         initialBalance: initialBalance?.toString(),
         profitPercentage: profitPercentage,
@@ -377,7 +382,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/liquidations - Get recent liquidations
   app.get("/api/liquidations", async (req, res) => {
     try {
-      const limit = parseInt(req.query.limit as string) || 100;
+      const limit = parseInt(req.query.limit as string) || 200;
       const liquidations = await storage.getLiquidationEvents(limit);
       console.log(`GET /api/liquidations - returning ${liquidations.length} liquidations`);
       res.json(liquidations);
@@ -905,7 +910,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/trading/positions - Get positions from database
   app.get("/api/trading/positions", async (req, res) => {
     try {
-      const { status, credentialId } = req.query;
+      const { status, credentialId, limit } = req.query;
 
       // For open positions, ALWAYS fetch from exchange for live data
       if (status === "OPEN") {
@@ -974,7 +979,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json(updatedPositions);
       } else {
         // For closed positions, get from database
-        const positions = await storage.getClosedPositions(credentialId as string);
+        const limitNum = limit ? parseInt(limit as string) : undefined;
+        const positions = await storage.getClosedPositions(credentialId as string, limitNum);
         res.json(positions);
       }
     } catch (error: any) {
@@ -1165,8 +1171,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { credentialId } = req.query;
       const openPositions = await storage.getOpenPositions(credentialId as string);
 
-      // Filter out stale positions by checking against exchange
+      // Filter out stale positions by checking against exchange and get account data
       let actualOpenPositions = openPositions;
+      let marginInUse = 0;
+      let totalNotionalExposure = 0;
+
       try {
         const { AsterClient } = await import("./aster-client");
         const credentials = await storage.getApiCredentials();
@@ -1182,7 +1191,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           if (!targetCredential) {
             return res.json({
               totalOpenPositions: 0,
-              totalCapitalDeployed: 0,
+              marginInUse: 0,
+              totalNotionalExposure: 0,
               totalUnrealizedPnl: 0,
               winningPositions: 0,
               losingPositions: 0,
@@ -1190,7 +1200,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           const client = new AsterClient(targetCredential);
-          const exchangePositions = await client.getPositions();
+          const [exchangePositions, accountInfo] = await Promise.all([
+            client.getPositions(),
+            client.getAccountInfo()
+          ]);
+
+          // Debug: Log account info
+          console.log(`[STATS_DEBUG] Account info for ${targetCredential.name}:`);
+          console.log(`  totalWalletBalance: ${accountInfo.totalWalletBalance}`);
+          console.log(`  totalMarginBalance: ${accountInfo.totalMarginBalance}`);
+          console.log(`  availableBalance: ${accountInfo.availableBalance}`);
+          console.log(`  totalUnrealizedProfit: ${accountInfo.totalUnrealizedProfit}`);
+
+          // Calculate actual margin in use from account
+          const totalBalance = parseFloat(accountInfo.totalMarginBalance);
+          const availableBalance = parseFloat(accountInfo.availableBalance);
+          marginInUse = totalBalance - availableBalance;
+
+          console.log(`  Calculated marginInUse: ${marginInUse} (${totalBalance} - ${availableBalance})`);
+
+          // Calculate total notional exposure
+          for (const ep of exchangePositions) {
+            const size = Math.abs(parseFloat(ep.positionAmt));
+            const markPrice = parseFloat(ep.markPrice);
+            if (size > 0.0001) {
+              totalNotionalExposure += size * markPrice;
+            }
+          }
 
           // Create a map of exchange positions
           const exchangeMap = new Map<string, any>();
@@ -1222,20 +1258,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
             });
         }
       } catch (error) {
-        console.error("Failed to filter positions against exchange:", error);
-        // If exchange check fails, use DB positions
+        console.error("Failed to get account info from exchange:", error);
+        // If exchange check fails, fall back to calculating from DB positions
+        // Note: This is less accurate than using exchange account data
+        for (const position of openPositions) {
+          const cost = parseFloat(position.totalCostUsd);
+          const leverage = position.leverage || 1;
+          marginInUse += cost;
+          totalNotionalExposure += cost * leverage;
+        }
+        console.log("[STATS_FALLBACK] Using DB-based calculation due to exchange error");
       }
 
-      let totalCapitalDeployed = 0;
       let totalUnrealizedPnl = 0;
       let winningPositions = 0;
       let losingPositions = 0;
 
       for (const position of actualOpenPositions) {
-        const cost = parseFloat(position.totalCostUsd);
         const pnl = parseFloat(position.unrealizedPnl || "0");
-
-        totalCapitalDeployed += cost;
         totalUnrealizedPnl += pnl;
 
         if (pnl > 0) {
@@ -1247,7 +1287,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({
         totalOpenPositions: actualOpenPositions.length,
-        totalCapitalDeployed,
+        marginInUse,
+        totalNotionalExposure,
         totalUnrealizedPnl,
         winningPositions,
         losingPositions,
@@ -1270,68 +1311,62 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const credential = await storage.getApiCredential(targetCredentialId);
-      let initialBalance = credential?.initialBalance ? parseFloat(credential.initialBalance) : 0;
+      if (!credential) {
+        return res.json([]);
+      }
 
-      // Get all income history from exchange (including fees, funding, realized PNL, etc.)
-      // Only get income from when the credential was created
-      const asterClient = new AsterClient(credential!);
-      const credentialCreatedTime = new Date(credential!.createdAt).getTime();
-      const incomeHistory = await asterClient.getIncomeHistory({
-        startTime: credentialCreatedTime,
-        limit: 1000
-      });
+      let initialBalance = credential.initialBalance ? parseFloat(credential.initialBalance) : 0;
 
-      // Filter out TRANSFER events (deposits/withdrawals) - only show trading results
-      // Transfers are NOT added to initial balance - we show pure trading performance
-      const filteredIncome = incomeHistory.filter(income => income.incomeType !== "TRANSFER");
+      // Get balance snapshots from database
+      const snapshots = await storage.getBalanceSnapshots(targetCredentialId);
 
-      // Sort by time
-      const sortedIncome = filteredIncome.sort((a, b) => a.time - b.time);
-
-      // Build balance history - sample every hour to reduce jumpiness
+      // Build balance history from snapshots
       const balanceHistory: Array<{ timestamp: string; pnl: number }> = [];
-      let cumulativeIncome = 0;
 
-      // Start point: initial balance
-      if (sortedIncome.length > 0) {
+      // If we have no snapshots yet, create initial point
+      if (snapshots.length === 0) {
         balanceHistory.push({
-          timestamp: new Date(sortedIncome[0].time).toISOString(),
+          timestamp: credential.createdAt.toString(),
           pnl: initialBalance
         });
+
+        // Get current balance as fallback
+        try {
+          const asterClient = new AsterClient(credential);
+          const accountInfo = await asterClient.getAccountInfo();
+          const currentBalance = parseFloat(accountInfo.totalMarginBalance);
+
+          balanceHistory.push({
+            timestamp: new Date().toISOString(),
+            pnl: currentBalance
+          });
+        } catch (error: any) {
+          console.error("Error fetching current balance:", error.message);
+        }
       } else {
-        // No trades yet, just show initial balance
-        balanceHistory.push({
-          timestamp: credential!.createdAt.toString(),
-          pnl: initialBalance
-        });
+        // Use snapshots from database (already includes unrealized P&L)
+        // Snapshots are returned in DESC order, so reverse them
+        for (const snapshot of snapshots.reverse()) {
+          balanceHistory.push({
+            timestamp: snapshot.timestamp.toISOString(),
+            pnl: parseFloat(snapshot.balance)
+          });
+        }
+
+        // Add current balance as the latest point
+        try {
+          const asterClient = new AsterClient(credential);
+          const accountInfo = await asterClient.getAccountInfo();
+          const currentBalance = parseFloat(accountInfo.totalMarginBalance);
+
+          balanceHistory.push({
+            timestamp: new Date().toISOString(),
+            pnl: currentBalance
+          });
+        } catch (error: any) {
+          console.error("Error fetching current balance:", error.message);
+        }
       }
-
-      // Group income events by hour and sum them to create smoother curve
-      const hourlyData = new Map<number, number>();
-      for (const income of sortedIncome) {
-        cumulativeIncome += parseFloat(income.income);
-        const hourTimestamp = Math.floor(income.time / (60 * 60 * 1000)) * (60 * 60 * 1000);
-        hourlyData.set(hourTimestamp, cumulativeIncome);
-      }
-
-      // Add hourly data points
-      for (const [timestamp, cumulative] of Array.from(hourlyData.entries()).sort((a, b) => a[0] - b[0])) {
-        balanceHistory.push({
-          timestamp: new Date(timestamp).toISOString(),
-          pnl: initialBalance + cumulative
-        });
-      }
-
-      // Get current balance and unrealized PNL
-      const accountInfo = await asterClient.getAccountInfo();
-      const currentUnrealizedPnl = parseFloat(accountInfo.totalUnrealizedProfit);
-      const currentBalance = parseFloat(accountInfo.totalWalletBalance);
-
-      // End point: current balance (realized + unrealized)
-      balanceHistory.push({
-        timestamp: new Date().toISOString(),
-        pnl: currentBalance
-      });
 
       res.json(balanceHistory);
     } catch (error: any) {

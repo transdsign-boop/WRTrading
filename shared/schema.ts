@@ -122,6 +122,14 @@ export const errorLogs = pgTable("error_logs", {
   positionId: varchar("position_id").references(() => positions.id),
 });
 
+// Balance snapshots - periodic recordings of account balance for continuous PnL graphing
+export const balanceSnapshots = pgTable("balance_snapshots", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
+  balance: decimal("balance", { precision: 20, scale: 8 }).notNull(), // Total account balance with unrealized P&L
+  timestamp: timestamp("timestamp").notNull().defaultNow(),
+});
+
 export const insertApiCredentialSchema = createInsertSchema(apiCredentials).omit({
   id: true,
   createdAt: true,
@@ -171,6 +179,12 @@ export const insertErrorLogSchema = createInsertSchema(errorLogs).omit({
   timestamp: true,
 });
 
+export const insertBalanceSnapshotSchema = createInsertSchema(balanceSnapshots).omit({
+  id: true,
+}).partial({
+  timestamp: true,
+});
+
 export type InsertApiCredential = z.infer<typeof insertApiCredentialSchema>;
 export type ApiCredential = typeof apiCredentials.$inferSelect;
 
@@ -191,6 +205,9 @@ export type Trade = typeof trades.$inferSelect;
 
 export type InsertTradingAsset = z.infer<typeof insertTradingAssetSchema>;
 export type TradingAsset = typeof tradingAssets.$inferSelect;
+
+export type InsertBalanceSnapshot = z.infer<typeof insertBalanceSnapshotSchema>;
+export type BalanceSnapshot = typeof balanceSnapshots.$inferSelect;
 
 export type InsertErrorLog = z.infer<typeof insertErrorLogSchema>;
 export type ErrorLog = typeof errorLogs.$inferSelect;

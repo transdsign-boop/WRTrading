@@ -280,6 +280,7 @@ export function LiveLiquidations() {
 
 interface Trade {
   id: string;
+  credentialId: string;
   positionId: string | null;
   tradeType: string;
   side: string;
@@ -290,6 +291,15 @@ interface Trade {
   leverage: number | null;
   status: string;
   executedAt: string;
+}
+
+interface Credential {
+  id: string;
+  name: string;
+  exchange: string;
+  isActive: boolean;
+  createdAt: string;
+  apiKeyPreview: string;
 }
 
 interface HistoricalModalProps {
@@ -350,14 +360,14 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
   const { data: historical = [], isLoading, error } = useQuery<any[]>({
     queryKey: ["historical-liquidations"],
     queryFn: async () => {
-      // Use 5000 to match backend percentile calculation for consistency
-      const res = await fetch("/api/liquidations?limit=5000");
+      // Get last 200 liquidations for historical view
+      const res = await fetch("/api/liquidations?limit=200");
       if (!res.ok) throw new Error("Failed to fetch");
       const data = await res.json();
       console.log("Historical liquidations fetched:", data.length);
       return data;
     },
-    refetchInterval: 10000, // Refetch every 2 seconds to stay in sync
+    refetchInterval: 10000, // Refetch every 10 seconds to stay in sync
     placeholderData: keepPreviousData, // Keep showing previous data while loading
   });
 
@@ -376,7 +386,22 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     placeholderData: keepPreviousData, // Keep showing previous credential's trades while loading
   });
 
-  // Calculate percentile for a liquidation based on all historical liquidations
+  const { data: credentials = [] } = useQuery<Credential[]>({
+    queryKey: ["credentials"],
+    queryFn: async () => {
+      const res = await fetch("/api/credentials");
+      if (!res.ok) throw new Error("Failed to fetch credentials");
+      return res.json();
+    },
+  });
+
+  // Helper to get credential name from ID
+  const getCredentialName = (credentialId: string): string => {
+    const credential = credentials.find(c => c.id === credentialId);
+    return credential?.name || 'Unknown';
+  };
+
+  // Calculate percentile for a liquidation based on last 200 liquidations
   const calculatePercentile = (sizeUsd: number): number => {
     const sizes = historical
       .map((l) => parseFloat(l.amount) * parseFloat(l.price))
@@ -534,6 +559,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
 
               {!isLoadingTrades && !tradesError && trades.map((trade) => {
                 const isEntry = trade.tradeType === "ENTRY" || trade.tradeType === "DCA";
+                const credentialName = getCredentialName(trade.credentialId);
                 return (
                   <div
                     key={trade.id}
@@ -542,6 +568,9 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                     <div className="flex items-center gap-1.5 sm:gap-4 min-w-0 flex-shrink overflow-x-auto">
                       <div className="text-xs sm:text-sm font-light w-10 sm:w-16 dark:text-white light:text-zinc-950 truncate flex-shrink-0">
                         {trade.symbol.replace("USDT", "")}
+                      </div>
+                      <div className="text-[9px] sm:text-xs px-1 sm:px-2 py-0.5 sm:py-1 rounded whitespace-nowrap flex-shrink-0 bg-cyan-500/10 text-cyan-400">
+                        {credentialName}
                       </div>
                       <div
                         className={`text-[9px] sm:text-xs px-1 sm:px-2 py-0.5 sm:py-1 rounded whitespace-nowrap flex-shrink-0 ${
@@ -569,7 +598,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                     </div>
 
                     <div className="flex items-center gap-2 sm:gap-6 text-[10px] sm:text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-950 flex-shrink-0">
-                      <span className="w-12 sm:w-24 text-right">${parseFloat(trade.price).toFixed(0)}</span>
+                      <span className="w-12 sm:w-24 text-right">${parseFloat(trade.price) >= 1 ? parseFloat(trade.price).toFixed(2) : parseFloat(trade.price).toFixed(6)}</span>
                       <span className="w-12 sm:w-24 text-right hidden sm:block">${parseFloat(trade.costUsd).toFixed(2)}</span>
                       <span className="w-10 sm:w-20 text-right hidden sm:block">{new Date(trade.executedAt).toLocaleTimeString()}</span>
                       <span className="w-10 text-right sm:hidden">{new Date(trade.executedAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>

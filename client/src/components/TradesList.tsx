@@ -84,7 +84,7 @@ export function TradesList({ trades }: TradesListProps) {
                         ${trade.pnl}
                       </p>
                     )}
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground dark:!text-white mt-1">
                       {new Date(trade.executedAt).toLocaleTimeString()}
                     </p>
                   </div>

@@ -244,7 +244,7 @@ export class OrderExecutor {
         } catch (error: any) {
           console.error("❌ CRITICAL: Failed to place TP/SL orders:", error.message);
           console.error("❌ Stack:", error.stack);
-          errorLogger.logError("ORDER_EXECUTOR", "CRITICAL: Failed to place TP/SL orders - position unprotected", error.message, signal.symbol);
+          errorLogger.logError("ORDER_EXECUTOR", "CRITICAL: Failed to place TP/SL orders - position unprotected", error.message, signal.symbol, undefined, this.credentialId);
 
           // ⚠️ IMPORTANT: We continue anyway because the position is already open on the exchange
           // The position monitor will detect missing TP/SL and attempt to place them
@@ -277,7 +277,7 @@ export class OrderExecutor {
       };
     } catch (error: any) {
       console.error("Error executing signal:", error);
-      errorLogger.logError("ORDER_EXECUTOR", "Error executing signal", error.message, signal?.symbol);
+      errorLogger.logError("ORDER_EXECUTOR", "Error executing signal", error.message, signal?.symbol, undefined, this.credentialId);
       return {
         success: false,
         error: error.message,
@@ -342,7 +342,7 @@ export class OrderExecutor {
       return orderResult;
     } catch (error: any) {
       console.error("Error closing position:", error);
-      errorLogger.logError("ORDER_EXECUTOR", "Error closing position", error.message, symbol, positionId);
+      errorLogger.logError("ORDER_EXECUTOR", "Error closing position", error.message, symbol, positionId, this.credentialId);
       return {
         success: false,
         error: error.message,
@@ -454,7 +454,7 @@ export class OrderExecutor {
               };
             } else if (orderStatus.status === "CANCELED" || orderStatus.status === "REJECTED" || orderStatus.status === "EXPIRED") {
               const errorMsg = `Order ${orderStatus.status}: ${response.orderId}`;
-              errorLogger.logError("ORDER_EXECUTOR", `Order ${orderStatus.status}`, errorMsg, request.symbol);
+              errorLogger.logError("ORDER_EXECUTOR", `Order ${orderStatus.status}`, errorMsg, request.symbol, undefined, this.credentialId);
               throw new Error(errorMsg);
             }
           }
@@ -465,7 +465,7 @@ export class OrderExecutor {
 
       // If we couldn't get fill data after polling, throw error
       const timeoutError = `Order ${response.orderId} did not fill within expected time`;
-      errorLogger.logError("ORDER_EXECUTOR", "Order fill timeout", timeoutError, request.symbol);
+      errorLogger.logError("ORDER_EXECUTOR", "Order fill timeout", timeoutError, request.symbol, undefined, this.credentialId);
       throw new Error(timeoutError);
     }
 
@@ -603,9 +603,21 @@ export class OrderExecutor {
 
     console.log(`   📤 TP Order Params:`, JSON.stringify(tpOrderParams));
 
-    // Place Take Profit order
-    const tpOrder = await this.asterClient.placeOrder(tpOrderParams);
-    console.log(`   ✅ TP order placed: ${tpOrder.orderId}`);
+    // Place Take Profit order with retry logic
+    let tpOrder;
+    for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
+      try {
+        tpOrder = await this.asterClient.placeOrder(tpOrderParams);
+        console.log(`   ✅ TP order placed: ${tpOrder.orderId}`);
+        break;
+      } catch (error: any) {
+        console.error(`   ❌ Failed to place TP order (attempt ${attempt}/${this.retryAttempts}):`, error.message);
+        if (attempt === this.retryAttempts) {
+          throw new Error(`Failed to place TP order after ${this.retryAttempts} attempts: ${error.message}`);
+        }
+        await new Promise(resolve => setTimeout(resolve, this.retryDelayMs * attempt));
+      }
+    }
 
     // Build base SL order params
     const slOrderParams: any = {
@@ -628,9 +640,47 @@ export class OrderExecutor {
 
     console.log(`   📤 SL Order Params:`, JSON.stringify(slOrderParams));
 
-    // Place Stop Loss order
-    const slOrder = await this.asterClient.placeOrder(slOrderParams);
-    console.log(`   ✅ SL order placed: ${slOrder.orderId}`);
+    // Place Stop Loss order with retry logic
+    let slOrder;
+    for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
+      try {
+        slOrder = await this.asterClient.placeOrder(slOrderParams);
+        console.log(`   ✅ SL order placed: ${slOrder.orderId}`);
+        break;
+      } catch (error: any) {
+        console.error(`   ❌ Failed to place SL order (attempt ${attempt}/${this.retryAttempts}):`, error.message);
+        if (attempt === this.retryAttempts) {
+          // If SL fails after retries, cancel the TP order we just placed
+          if (tpOrder) {
+            console.log(`   🔄 Canceling orphaned TP order ${tpOrder.orderId}...`);
+            try {
+              await this.asterClient.cancelOrder({ symbol, orderId: tpOrder.orderId });
+            } catch (cancelError: any) {
+              console.error(`   ❌ Failed to cancel orphaned TP order:`, cancelError.message);
+            }
+          }
+          throw new Error(`Failed to place SL order after ${this.retryAttempts} attempts: ${error.message}`);
+        }
+        await new Promise(resolve => setTimeout(resolve, this.retryDelayMs * attempt));
+      }
+    }
+
+    // CRITICAL: Verify both orders are actually on the exchange
+    console.log(`   🔍 Verifying TP/SL orders on exchange...`);
+    try {
+      const verifyOrders = await this.asterClient.getOpenOrders(symbol);
+      const tpExists = verifyOrders.some(o => o.orderId === tpOrder.orderId);
+      const slExists = verifyOrders.some(o => o.orderId === slOrder.orderId);
+
+      if (!tpExists || !slExists) {
+        console.error(`   ❌ Order verification failed! TP exists: ${tpExists}, SL exists: ${slExists}`);
+        throw new Error(`TP/SL orders not found on exchange after placement`);
+      }
+      console.log(`   ✅ Both TP/SL orders verified on exchange`);
+    } catch (error: any) {
+      console.error(`   ⚠️  Failed to verify orders:`, error.message);
+      // Don't throw here - orders may have been placed successfully
+    }
 
     return {
       takeProfitOrderId: tpOrder.orderId.toString(),

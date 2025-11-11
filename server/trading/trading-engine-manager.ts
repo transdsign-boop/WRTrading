@@ -46,7 +46,10 @@ export class TradingEngineManager {
           errorLogger.logError(
             "ENGINE_INIT",
             `Failed to initialize engine for credential ${credential.name}`,
-            error.message
+            error.message,
+            undefined,
+            undefined,
+            credential.id
           );
         }
       }
@@ -215,7 +218,10 @@ export class TradingEngineManager {
       errorLogger.logError(
         "LIQUIDATION_PROCESSING",
         `Error processing liquidation for ${credentialName}`,
-        error.message
+        error.message,
+        undefined,
+        undefined,
+        credentialId
       );
     }
   }
@@ -250,7 +256,11 @@ export class TradingEngineManager {
     console.log(`✅ [${instance.credentialName}] Trading engine started`);
     errorLogger.logInfo(
       "ENGINE_START",
-      `Trading engine started for ${instance.credentialName}`
+      `Trading engine started for ${instance.credentialName}`,
+      undefined,
+      undefined,
+      undefined,
+      credentialId
     );
   }
 
@@ -276,7 +286,11 @@ export class TradingEngineManager {
     console.log(`🛑 [${instance.credentialName}] Trading engine stopped`);
     errorLogger.logInfo(
       "ENGINE_STOP",
-      `Trading engine stopped for ${instance.credentialName}`
+      `Trading engine stopped for ${instance.credentialName}`,
+      undefined,
+      undefined,
+      undefined,
+      credentialId
     );
   }
 

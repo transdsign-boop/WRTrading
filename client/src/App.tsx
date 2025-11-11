@@ -8,6 +8,7 @@ import { ThemeProvider } from "@/lib/theme-provider";
 import { CredentialProvider, useCredentialContext } from "@/lib/credential-context";
 import Home from "@/pages/Home";
 import Stats from "@/pages/Stats";
+import Performance from "@/pages/Performance";
 import InnerWorkings from "@/pages/InnerWorkings";
 import NotFound from "@/pages/not-found";
 import { LiveLiquidations } from "@/components/LiveLiquidations";
@@ -39,6 +40,7 @@ import { ErrorLogDialog } from "@/components/ErrorLogDialog";
 const navItems = [
   { path: "/", label: "Active Trades" },
   { path: "/stats", label: "Stats" },
+  { path: "/performance", label: "Performance" },
   { path: "/inner-workings", label: "Settings" },
 ];
 
@@ -47,6 +49,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/stats" component={Stats} />
+      <Route path="/performance" component={Performance} />
       <Route path="/inner-workings" component={InnerWorkings} />
       <Route component={NotFound} />
     </Switch>

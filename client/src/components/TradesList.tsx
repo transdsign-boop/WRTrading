@@ -23,13 +23,13 @@ export function TradesList({ trades }: TradesListProps) {
     <Card>
       <CardHeader>
         <CardTitle>Recent Trades</CardTitle>
-        <CardDescription>Your latest counter-trade executions</CardDescription>
+        <CardDescription className="dark:text-gray-300">Your latest counter-trade executions</CardDescription>
       </CardHeader>
       <CardContent>
         <ScrollArea className="h-[400px] pr-4">
           <div className="space-y-4">
             {trades.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
+              <div className="text-center py-8 text-muted-foreground dark:text-gray-300">
                 <p>No trades executed yet</p>
                 <p className="text-sm mt-1">Start trading to see your history</p>
               </div>
@@ -56,15 +56,15 @@ export function TradesList({ trades }: TradesListProps) {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <p className="font-semibold font-mono">{trade.pair}</p>
+                        <p className="font-semibold font-mono dark:text-white">{trade.pair}</p>
                         <Badge
                           variant={trade.side === "buy" ? "default" : "secondary"}
-                          className="uppercase text-xs"
+                          className="uppercase text-xs dark:text-white"
                         >
                           {trade.side}
                         </Badge>
                       </div>
-                      <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                      <div className="flex items-center gap-4 text-sm text-muted-foreground dark:text-gray-300">
                         <span className="font-mono">{trade.amount}</span>
                         <span>@</span>
                         <span className="font-mono">${trade.price}</span>
@@ -84,7 +84,7 @@ export function TradesList({ trades }: TradesListProps) {
                         ${trade.pnl}
                       </p>
                     )}
-                    <p className="text-xs text-muted-foreground dark:!text-white mt-1">
+                    <p className="text-xs mt-1 text-muted-foreground dark:text-gray-200">
                       {new Date(trade.executedAt).toLocaleTimeString()}
                     </p>
                   </div>

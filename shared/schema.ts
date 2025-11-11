@@ -76,7 +76,7 @@ export const positions = pgTable("positions", {
   asterPositionId: text("aster_position_id"), // ID from Aster DEX
   takeProfitOrderId: text("take_profit_order_id"), // TP order ID from exchange
   stopLossOrderId: text("stop_loss_order_id"), // SL order ID from exchange
-  closeReason: text("close_reason"), // 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL', 'EMERGENCY'
+  closeReason: text("close_reason"), // 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL', 'HUMAN_TRADE', 'EMERGENCY'
   source: text("source").notNull().default("BOT_CREATED"), // 'BOT_CREATED' or 'IMPORTED' - tracks if position was opened by bot or imported from exchange
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -88,7 +88,7 @@ export const trades = pgTable("trades", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }), // Links trade to specific API credential
   positionId: varchar("position_id").references(() => positions.id),
-  tradeType: text("trade_type").notNull(), // 'ENTRY', 'DCA', 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL_CLOSE'
+  tradeType: text("trade_type").notNull(), // 'ENTRY', 'DCA', 'TAKE_PROFIT', 'STOP_LOSS', 'MANUAL', 'HUMAN_TRADE', 'EMERGENCY'
   side: text("side").notNull(), // 'BUY' or 'SELL'
   symbol: text("symbol").notNull(),
   price: decimal("price", { precision: 20, scale: 8 }).notNull(),
@@ -113,6 +113,7 @@ export const tradingAssets = pgTable("trading_assets", {
 
 export const errorLogs = pgTable("error_logs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  credentialId: varchar("credential_id").references(() => apiCredentials.id, { onDelete: "cascade" }),
   timestamp: timestamp("timestamp").notNull().defaultNow(),
   level: text("level").notNull(), // 'ERROR', 'WARNING', 'INFO'
   category: text("category").notNull(),
@@ -128,6 +129,29 @@ export const balanceSnapshots = pgTable("balance_snapshots", {
   credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
   balance: decimal("balance", { precision: 20, scale: 8 }).notNull(), // Total account balance with unrealized P&L
   timestamp: timestamp("timestamp").notNull().defaultNow(),
+});
+
+// Investors - track individual investors for performance allocation
+export const investors = pgTable("investors", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  email: text("email"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Investor allocations - track capital allocation per investor per credential
+export const investorAllocations = pgTable("investor_allocations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  investorId: varchar("investor_id").notNull().references(() => investors.id, { onDelete: "cascade" }),
+  credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
+  allocatedCapital: decimal("allocated_capital", { precision: 20, scale: 2 }).notNull(), // Amount of capital allocated to this investor
+  startDate: timestamp("start_date").notNull().defaultNow(), // When this allocation started
+  endDate: timestamp("end_date"), // When this allocation ended (null if active)
+  notes: text("notes"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
 export const insertApiCredentialSchema = createInsertSchema(apiCredentials).omit({
@@ -185,6 +209,21 @@ export const insertBalanceSnapshotSchema = createInsertSchema(balanceSnapshots).
   timestamp: true,
 });
 
+export const insertInvestorSchema = createInsertSchema(investors).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertInvestorAllocationSchema = createInsertSchema(investorAllocations).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).partial({
+  startDate: true,
+  endDate: true,
+});
+
 export type InsertApiCredential = z.infer<typeof insertApiCredentialSchema>;
 export type ApiCredential = typeof apiCredentials.$inferSelect;
 
@@ -211,3 +250,9 @@ export type BalanceSnapshot = typeof balanceSnapshots.$inferSelect;
 
 export type InsertErrorLog = z.infer<typeof insertErrorLogSchema>;
 export type ErrorLog = typeof errorLogs.$inferSelect;
+
+export type InsertInvestor = z.infer<typeof insertInvestorSchema>;
+export type Investor = typeof investors.$inferSelect;
+
+export type InsertInvestorAllocation = z.infer<typeof insertInvestorAllocationSchema>;
+export type InvestorAllocation = typeof investorAllocations.$inferSelect;

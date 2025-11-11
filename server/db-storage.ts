@@ -18,6 +18,10 @@ import {
   type InsertErrorLog,
   type BalanceSnapshot,
   type InsertBalanceSnapshot,
+  type Investor,
+  type InsertInvestor,
+  type InvestorAllocation,
+  type InsertInvestorAllocation,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -27,6 +31,8 @@ import {
   assetStrategyConfig,
   errorLogs,
   balanceSnapshots,
+  investors,
+  investorAllocations,
 } from "@shared/schema";
 import { eq, desc, sql, and, gte } from "drizzle-orm";
 import type { IStorage } from "./storage";
@@ -513,5 +519,72 @@ export class DbStorage implements IStorage {
         gte(balanceSnapshots.timestamp, since)
       ))
       .orderBy(balanceSnapshots.timestamp);
+  }
+
+  // === Investors ===
+  async getInvestors(): Promise<Investor[]> {
+    return await db.select().from(investors).orderBy(investors.name);
+  }
+
+  async getInvestor(id: string): Promise<Investor | undefined> {
+    const results = await db.select().from(investors).where(eq(investors.id, id)).limit(1);
+    return results[0];
+  }
+
+  async createInvestor(investor: InsertInvestor): Promise<Investor> {
+    const [created] = await db.insert(investors).values(investor).returning();
+    return created;
+  }
+
+  async updateInvestor(id: string, investor: Partial<InsertInvestor>): Promise<Investor | undefined> {
+    const [updated] = await db
+      .update(investors)
+      .set({ ...investor, updatedAt: new Date() })
+      .where(eq(investors.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteInvestor(id: string): Promise<boolean> {
+    const result = await db.delete(investors).where(eq(investors.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  // === Investor Allocations ===
+  async getInvestorAllocations(credentialId?: string, investorId?: string): Promise<InvestorAllocation[]> {
+    let query = db.select().from(investorAllocations);
+
+    if (credentialId) {
+      query = query.where(eq(investorAllocations.credentialId, credentialId)) as any;
+    }
+    if (investorId) {
+      query = query.where(eq(investorAllocations.investorId, investorId)) as any;
+    }
+
+    return await query.orderBy(investorAllocations.createdAt);
+  }
+
+  async getInvestorAllocation(id: string): Promise<InvestorAllocation | undefined> {
+    const results = await db.select().from(investorAllocations).where(eq(investorAllocations.id, id)).limit(1);
+    return results[0];
+  }
+
+  async createInvestorAllocation(allocation: InsertInvestorAllocation): Promise<InvestorAllocation> {
+    const [created] = await db.insert(investorAllocations).values(allocation).returning();
+    return created;
+  }
+
+  async updateInvestorAllocation(id: string, allocation: Partial<InsertInvestorAllocation>): Promise<InvestorAllocation | undefined> {
+    const [updated] = await db
+      .update(investorAllocations)
+      .set({ ...allocation, updatedAt: new Date() })
+      .where(eq(investorAllocations.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteInvestorAllocation(id: string): Promise<boolean> {
+    const result = await db.delete(investorAllocations).where(eq(investorAllocations.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
   }
 }

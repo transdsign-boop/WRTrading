@@ -53,7 +53,9 @@
       "Bash(exec npm run dev)",
       "Bash(timeout 2 curl:*)",
       "Bash(cut:*)",
-      "Bash(timeout 3 curl:*)"
+      "Bash(timeout 3 curl:*)",
+      "Bash(npx drizzle-kit push --force)",
+      "Bash(timeout 10 curl:*)"
     ],
     "deny": [],
     "ask": []

@@ -79,10 +79,10 @@ export class TradingEngine {
     try {
       await this.syncDatabaseWithExchange();
       console.log("✅ Initial sync completed");
-      errorLogger.logInfo("TRADING_ENGINE", "Initial database-exchange sync completed successfully");
+      errorLogger.logInfo("TRADING_ENGINE", "Initial database-exchange sync completed successfully", undefined, undefined, undefined, this.credentialId);
     } catch (error: any) {
       console.error("⚠️  Initial sync failed:", error.message);
-      errorLogger.logError("SYNC", "Initial database-exchange sync failed", error.message);
+      errorLogger.logError("SYNC", "Initial database-exchange sync failed", error.message, undefined, undefined, this.credentialId);
       // Continue anyway - position monitor will keep trying
     }
 
@@ -98,7 +98,7 @@ export class TradingEngine {
         console.warn("📊 Falling back to optimized polling mode (60-second intervals)");
       } else {
         console.error("⚠️  Failed to start user data stream:", error.message);
-        errorLogger.logError("WEBSOCKET", "Failed to start user data stream", error.message);
+        errorLogger.logError("WEBSOCKET", "Failed to start user data stream", error.message, undefined, undefined, this.credentialId);
       }
     }
 
@@ -130,7 +130,7 @@ export class TradingEngine {
   async syncDatabaseWithExchange(): Promise<void> {
     if (!this.asterClient) {
       console.error("❌ Cannot sync: Aster client not initialized");
-      errorLogger.logError("SYNC", "Cannot sync: Aster client not initialized");
+      errorLogger.logError("SYNC", "Cannot sync: Aster client not initialized", undefined, undefined, undefined, this.credentialId);
       return;
     }
 
@@ -169,17 +169,25 @@ export class TradingEngine {
         // Position no longer exists on exchange (closed manually or by TP/SL)
         if (!exchangeSize || exchangeSize < 0.0001) {
           orphanedCount++;
-          console.log(`   ❌ Found orphaned: ${dbPos.symbol} ${dbPos.side}`);
+          console.log(`   ❌ Found orphaned: ${dbPos.symbol} ${dbPos.side}, verifying close reason...`);
 
           // Get final P&L from position
           const currentPrice = await this.orderExecutor.getCurrentPrice(dbPos.symbol);
           if (currentPrice) {
+            // Determine actual close reason by checking exchange order history
+            const closeReason = await this.positionMonitor.determineCloseReasonFromExchange(
+              dbPos.symbol,
+              dbPos.side as "LONG" | "SHORT",
+              dbPos.takeProfitOrderId,
+              dbPos.stopLossOrderId
+            );
+
             const pnlData = this.positionManager.calculatePnL(dbPos, currentPrice);
 
-            // Mark as closed with MANUAL reason (we don't know if it was TP/SL)
+            // Mark as closed with verified close reason
             await this.positionManager.closePosition(
               dbPos.id,
-              "MANUAL",
+              closeReason,
               pnlData.unrealizedPnl
             );
 
@@ -190,7 +198,7 @@ export class TradingEngine {
 
             await storage.createTrade({
               positionId: dbPos.id,
-              tradeType: "MANUAL",
+              tradeType: closeReason,
               side: closeSide,
               symbol: dbPos.symbol,
               price: currentPrice.toString(),
@@ -201,7 +209,7 @@ export class TradingEngine {
               status: "executed" as const,
             }, this.credentialId!);
 
-            console.log(`   ✅ Closed in DB - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`);
+            console.log(`   ✅ Closed in DB - ${closeReason} - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`);
             syncedCount++;
           }
         }
@@ -209,13 +217,13 @@ export class TradingEngine {
 
       if (orphanedCount > 0) {
         console.log(`   🔄 Synced ${syncedCount}/${orphanedCount} orphaned positions`);
-        errorLogger.logWarning("SYNC", `Synced ${syncedCount}/${orphanedCount} orphaned positions`);
+        errorLogger.logWarning("SYNC", `Synced ${syncedCount}/${orphanedCount} orphaned positions`, undefined, undefined, undefined, this.credentialId);
       } else {
         console.log(`   ✅ All ${dbPositions.length} positions in sync with exchange`);
       }
     } catch (error: any) {
       console.error("Error syncing with exchange:", error.message);
-      errorLogger.logError("SYNC", "Error syncing database with exchange", error.message);
+      errorLogger.logError("SYNC", "Error syncing database with exchange", error.message, undefined, undefined, this.credentialId);
       throw error;
     }
   }
@@ -234,7 +242,7 @@ export class TradingEngine {
     // CRITICAL: Check if already processing this symbol - prevent race conditions
     if (this.processingLocks.has(symbol)) {
       console.log(`⏸️  Skipping ${symbol} - already processing another signal`);
-      errorLogger.logWarning("RACE_CONDITION", `Prevented race condition: ${symbol} already being processed`, undefined, symbol);
+      errorLogger.logWarning("RACE_CONDITION", `Prevented race condition: ${symbol} already being processed`, undefined, symbol, undefined, this.credentialId);
       return;
     }
 
@@ -252,7 +260,7 @@ export class TradingEngine {
       if (timeSinceLastEntry < this.MIN_ENTRY_SPACING_MS) {
         const waitTime = this.MIN_ENTRY_SPACING_MS - timeSinceLastEntry;
         console.log(`⏸️  Spacing enforcement: ${symbol} too soon (${timeSinceLastEntry}ms ago), need ${waitTime}ms more`);
-        errorLogger.logInfo("SPACING", `Enforced entry spacing for ${symbol}: waiting ${waitTime}ms`, undefined, symbol);
+        errorLogger.logInfo("SPACING", `Enforced entry spacing for ${symbol}: waiting ${waitTime}ms`, undefined, symbol, undefined, this.credentialId);
         return;
       }
     }
@@ -291,7 +299,7 @@ export class TradingEngine {
       // 2. Get available balance from account
       if (!this.asterClient) {
         console.error("❌ Aster client not initialized");
-        errorLogger.logError("LIQUIDATION", "Cannot process liquidation: Aster client not initialized", undefined, symbol);
+        errorLogger.logError("LIQUIDATION", "Cannot process liquidation: Aster client not initialized", undefined, symbol, undefined, this.credentialId);
         return;
       }
 
@@ -385,7 +393,9 @@ export class TradingEngine {
             "PHANTOM_ENTRY",
             "Position exists on exchange but not in DB - prevented phantom entry",
             `Exchange: size=${Math.abs(parseFloat(exchangePos.positionAmt))}, entry=$${exchangePos.entryPrice}`,
-            symbol
+            symbol,
+            undefined,
+            this.credentialId
           );
           return;
         }
@@ -405,7 +415,8 @@ export class TradingEngine {
             "Position exists in DB but not on exchange - treating as new entry",
             `DB position will be cleaned up by position monitor`,
             symbol,
-            existingPosition.id
+            existingPosition.id,
+            this.credentialId
           );
           existingPosition = null;
         }
@@ -438,7 +449,7 @@ export class TradingEngine {
       await this.positionMonitor.forceSyncWithExchange();
     } catch (error: any) {
       console.error("Error processing liquidation:", error);
-      errorLogger.logError("LIQUIDATION", "Error processing liquidation", error.message);
+      errorLogger.logError("LIQUIDATION", "Error processing liquidation", error.message, undefined, undefined, this.credentialId);
     } finally {
       // CRITICAL: Always release the processing lock
       releaseLock!();
@@ -458,7 +469,7 @@ export class TradingEngine {
 
       if (!orderResult.success) {
         console.error(`Failed to execute order: ${orderResult.error}`);
-        errorLogger.logError("ORDER_EXECUTION", "Failed to execute new position order", orderResult.error, signal.symbol);
+        errorLogger.logError("ORDER_EXECUTION", "Failed to execute new position order", orderResult.error, signal.symbol, undefined, this.credentialId);
         return;
       }
 
@@ -473,13 +484,13 @@ export class TradingEngine {
       console.log(
         `✅ Position opened: ${position.id} - ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`
       );
-      errorLogger.logInfo("POSITION", `Position opened: ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`, undefined, signal.symbol, position.id);
+      errorLogger.logInfo("POSITION", `Position opened: ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`, undefined, signal.symbol, position.id, this.credentialId);
 
       // CRITICAL: Update entry time for spacing enforcement (new positions only, not DCA)
       this.lastEntryTime.set(signal.symbol, Date.now());
     } catch (error: any) {
       console.error("Error executing new position:", error);
-      errorLogger.logError("ORDER_EXECUTION", "Error executing new position", error.message, signal?.symbol);
+      errorLogger.logError("ORDER_EXECUTION", "Error executing new position", error.message, signal?.symbol, undefined, this.credentialId);
     }
   }
 
@@ -554,7 +565,7 @@ export class TradingEngine {
 
       if (!orderResult.success) {
         console.error(`Failed to execute DCA: ${orderResult.error}`);
-        errorLogger.logError("DCA_EXECUTION", "Failed to execute DCA order", orderResult.error, signal.symbol, existingPosition.id);
+        errorLogger.logError("DCA_EXECUTION", "Failed to execute DCA order", orderResult.error, signal.symbol, existingPosition.id, this.credentialId);
         return;
       }
 
@@ -568,10 +579,10 @@ export class TradingEngine {
       console.log(
         `✅ DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`
       );
-      errorLogger.logInfo("DCA", `DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`, `Size: $${dcaSize.toFixed(2)}`, signal.symbol, existingPosition.id);
+      errorLogger.logInfo("DCA", `DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`, `Size: $${dcaSize.toFixed(2)}`, signal.symbol, existingPosition.id, this.credentialId);
     } catch (error: any) {
       console.error("Error executing DCA:", error);
-      errorLogger.logError("DCA_EXECUTION", "Error executing DCA", error.message, signal?.symbol, existingPosition?.id);
+      errorLogger.logError("DCA_EXECUTION", "Error executing DCA", error.message, signal?.symbol, existingPosition?.id, this.credentialId);
     }
   }
 
@@ -652,7 +663,7 @@ export class TradingEngine {
         (data) => this.handleUserDataUpdate(data),
         (error) => {
           console.error("❌ User data stream error:", error);
-          errorLogger.logError("WEBSOCKET", "User data stream error", error.message);
+          errorLogger.logError("WEBSOCKET", "User data stream error", error.message, undefined, undefined, this.credentialId);
 
           // Attempt to reconnect after 5 seconds
           setTimeout(() => {
@@ -751,7 +762,7 @@ export class TradingEngine {
       }
     } catch (error: any) {
       console.error("Error handling user data update:", error);
-      errorLogger.logError("WEBSOCKET", "Error handling user data update", error.message);
+      errorLogger.logError("WEBSOCKET", "Error handling user data update", error.message, undefined, undefined, this.credentialId);
     }
   }
 

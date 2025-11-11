@@ -15,6 +15,10 @@ import {
   type InsertAssetStrategyConfig,
   type ErrorLog,
   type InsertErrorLog,
+  type Investor,
+  type InsertInvestor,
+  type InvestorAllocation,
+  type InsertInvestorAllocation,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -77,6 +81,20 @@ export interface IStorage {
   createErrorLog(log: InsertErrorLog): Promise<ErrorLog>;
   clearErrorLogs(): Promise<void>;
   getErrorLogsCounts(): Promise<{ errors: number; warnings: number; info: number; total: number }>;
+
+  // Investors
+  getInvestors(): Promise<Investor[]>;
+  getInvestor(id: string): Promise<Investor | undefined>;
+  createInvestor(investor: InsertInvestor): Promise<Investor>;
+  updateInvestor(id: string, investor: Partial<InsertInvestor>): Promise<Investor | undefined>;
+  deleteInvestor(id: string): Promise<boolean>;
+
+  // Investor Allocations
+  getInvestorAllocations(credentialId?: string, investorId?: string): Promise<InvestorAllocation[]>;
+  getInvestorAllocation(id: string): Promise<InvestorAllocation | undefined>;
+  createInvestorAllocation(allocation: InsertInvestorAllocation): Promise<InvestorAllocation>;
+  updateInvestorAllocation(id: string, allocation: Partial<InsertInvestorAllocation>): Promise<InvestorAllocation | undefined>;
+  deleteInvestorAllocation(id: string): Promise<boolean>;
 }
 
 import { DbStorage } from "./db-storage";

@@ -13,7 +13,7 @@ export class PositionMonitor {
   private reconciliationInterval: NodeJS.Timeout | null = null;
   private isMonitoring = false;
   private checkIntervalMs = 60000; // 60 seconds - Balanced to avoid IP bans while staying responsive
-  private tpSlUpdateIntervalMs = 120000; // 2 minutes for TP/SL updates
+  private tpSlUpdateIntervalMs = 60000; // 1 minute for TP/SL updates - CRITICAL for position protection
   private orphanedOrderCleanupIntervalMs = 300000; // 5 minutes for orphaned order cleanup
   private reconciliationIntervalMs = 180000; // 3 minutes for reconciliation (ensures DB always matches exchange)
   private asterClient: AsterClient | null = null;
@@ -34,6 +34,62 @@ export class PositionMonitor {
   setDependencies(positionManager: PositionManager, orderExecutor: OrderExecutor): void {
     this.positionManager = positionManager;
     this.orderExecutor = orderExecutor;
+  }
+
+  /**
+   * Determine close reason by checking exchange order history
+   * Returns TAKE_PROFIT, STOP_LOSS, or HUMAN_TRADE if order wasn't placed by bot
+   */
+  async determineCloseReasonFromExchange(
+    symbol: string,
+    side: "LONG" | "SHORT",
+    tpOrderId: string | null,
+    slOrderId: string | null
+  ): Promise<"TAKE_PROFIT" | "STOP_LOSS" | "HUMAN_TRADE"> {
+    if (!this.asterClient) return "HUMAN_TRADE";
+
+    try {
+      // Get recent orders for this symbol (last 5 minutes)
+      const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+      const allOrders = await this.asterClient.getAllOrders({
+        symbol,
+        startTime: fiveMinutesAgo,
+        limit: 50
+      });
+
+      // Check if our TP or SL order was filled
+      for (const order of allOrders) {
+        // Match by order ID if we have it (bot-placed orders will have matching IDs)
+        if (tpOrderId && order.orderId?.toString() === tpOrderId && order.status === "FILLED") {
+          console.log(`✅ Confirmed: Position closed by bot's Take Profit order ${tpOrderId}`);
+          return "TAKE_PROFIT";
+        }
+        if (slOrderId && order.orderId?.toString() === slOrderId && order.status === "FILLED") {
+          console.log(`✅ Confirmed: Position closed by bot's Stop Loss order ${slOrderId}`);
+          return "STOP_LOSS";
+        }
+
+        // Also check by order type and side (in case order ID doesn't match but bot placed it)
+        const closeSide = side === "LONG" ? "SELL" : "BUY";
+        if (order.side === closeSide && order.status === "FILLED") {
+          if (order.type === "TAKE_PROFIT_MARKET" || order.type === "TAKE_PROFIT") {
+            console.log(`✅ Confirmed: Position closed by Take Profit order (type: ${order.type})`);
+            return "TAKE_PROFIT";
+          }
+          if (order.type === "STOP_MARKET" || order.type === "STOP") {
+            console.log(`✅ Confirmed: Position closed by Stop Loss order (type: ${order.type})`);
+            return "STOP_LOSS";
+          }
+        }
+      }
+
+      // No bot-placed order found - this was a human trade on the exchange
+      console.log(`🧑 No bot-placed order found for ${symbol} ${side} - marking as HUMAN_TRADE`);
+      return "HUMAN_TRADE";
+    } catch (error: any) {
+      console.error(`Error checking order history: ${error.message}`);
+      return "HUMAN_TRADE";
+    }
   }
 
   /**
@@ -179,7 +235,7 @@ export class PositionMonitor {
         }
       }
       console.error("Error in position monitor:", error);
-      errorLogger.logError("POSITION_MONITOR", "Error in position monitor", error.message);
+      errorLogger.logError("POSITION_MONITOR", "Error in position monitor", error.message, undefined, undefined, this.credentialId);
     }
   }
 
@@ -398,7 +454,7 @@ export class PositionMonitor {
       );
     } catch (error: any) {
       console.error(`Error closing position ${position.id}:`, error);
-      errorLogger.logError("POSITION_MONITOR", "Error closing position", error.message, position.symbol, position.id);
+      errorLogger.logError("POSITION_MONITOR", "Error closing position", error.message, position.symbol, position.id, this.credentialId);
     }
   }
 
@@ -613,7 +669,7 @@ export class PositionMonitor {
               console.log(`   ✅ TP/SL orders placed: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
             } catch (error: any) {
               console.error(`   ⚠️ Failed to place TP/SL orders for imported position: ${error.message}`);
-              errorLogger.logError("RECONCILIATION", "Failed to place TP/SL for imported position", error.message, exPos.symbol);
+              errorLogger.logError("RECONCILIATION", "Failed to place TP/SL for imported position", error.message, exPos.symbol, undefined, this.credentialId);
             }
           }
         }
@@ -629,7 +685,7 @@ export class PositionMonitor {
 
     } catch (error: any) {
       console.error("Error in reconciliation:", error.message);
-      errorLogger.logError("POSITION_MONITOR", "Error in reconciliation", error.message);
+      errorLogger.logError("POSITION_MONITOR", "Error in reconciliation", error.message, undefined, undefined, this.credentialId);
     }
   }
 
@@ -682,41 +738,36 @@ export class PositionMonitor {
         }
       }
 
-      // Check each database position against exchange
+      // PHASE 1: Update all DB positions with live exchange data
+      console.log(`🔄 Syncing ${dbPositions.length} DB positions with exchange...`);
+
       for (const dbPos of dbPositions) {
         const positionKey = `${dbPos.symbol}-${dbPos.side}`;
-        const exchangePos = exchangePositionMap.get(positionKey);
 
-        // Position no longer exists on exchange (closed manually or by TP/SL)
-        if (!exchangePos || exchangePos.size < 0.0001) {
-          // Position has been closed on exchange
-          console.log(`🔄 Detected closed position on exchange: ${dbPos.symbol} ${dbPos.side}`);
+        // Find matching position on exchange
+        const exchangePos = exchangePositions.find(ep => {
+          const size = parseFloat(ep.positionAmt);
+          if (Math.abs(size) < 0.0001) return false;
+          const side = size > 0 ? "LONG" : "SHORT";
+          return ep.symbol === dbPos.symbol && side === dbPos.side;
+        });
+
+        // Position no longer exists on exchange (closed by TP/SL)
+        if (!exchangePos) {
+          console.log(`🔄 Position ${dbPos.symbol} ${dbPos.side} not on exchange - verifying close...`);
 
           // Get final P&L from position
           const currentPrice = await this.orderExecutor!.getCurrentPrice(dbPos.symbol);
           if (currentPrice) {
             const pnlData = this.positionManager!.calculatePnL(dbPos, currentPrice);
 
-            // Determine if this was a TP or SL by comparing close price to targets
-            const takeProfitPrice = parseFloat(dbPos.takeProfitPrice);
-            const stopLossPrice = parseFloat(dbPos.stopLossPrice);
-
-            // Calculate percentage difference from TP and SL
-            const tpDiff = Math.abs((currentPrice - takeProfitPrice) / takeProfitPrice) * 100;
-            const slDiff = Math.abs((currentPrice - stopLossPrice) / stopLossPrice) * 100;
-
-            // Determine close reason (0.5% tolerance)
-            let closeReason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL";
-            if (tpDiff < 0.5) {
-              closeReason = "TAKE_PROFIT";
-              console.log(`💰 Position closed by Take Profit at ${currentPrice} (TP: ${takeProfitPrice})`);
-            } else if (slDiff < 0.5) {
-              closeReason = "STOP_LOSS";
-              console.log(`⚠️  Position closed by Stop Loss at ${currentPrice} (SL: ${stopLossPrice})`);
-            } else {
-              closeReason = "MANUAL";
-              console.log(`👤 Position closed manually at ${currentPrice}`);
-            }
+            // Determine actual close reason by checking exchange order history
+            const closeReason = await this.determineCloseReasonFromExchange(
+              dbPos.symbol,
+              dbPos.side as "LONG" | "SHORT",
+              dbPos.takeProfitOrderId,
+              dbPos.stopLossOrderId
+            );
 
             // Determine close side (opposite of position side)
             const closeSide = dbPos.side === "LONG" ? "SELL" : "BUY";
@@ -747,65 +798,133 @@ export class PositionMonitor {
             );
 
             console.log(
-              `✅ Position ${dbPos.symbol} synced as closed - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`
+              `✅ Position ${dbPos.symbol} ${dbPos.side} synced as closed - ${closeReason} - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`
             );
           }
+          continue;
         }
-        // Position size or entry price changed (partial close, DCA, or averaging)
-        else {
-          const sizeChanged = Math.abs(exchangePos.size - parseFloat(dbPos.currentSize)) > 0.0001;
-          const entryChanged = Math.abs(exchangePos.entryPrice - parseFloat(dbPos.entryPrice)) > 0.01;
 
-          if (sizeChanged || entryChanged) {
-            console.log(
-              `🔄 Position data changed on exchange: ${dbPos.symbol} ${dbPos.side}`
-            );
+        // Position exists on exchange - ALWAYS update DB to match exchange (exchange is source of truth)
+        const exchangeSize = Math.abs(parseFloat(exchangePos.positionAmt));
+        const exchangeEntry = parseFloat(exchangePos.entryPrice);
+        const exchangePrice = parseFloat(exchangePos.markPrice);
+        const exchangePnl = parseFloat(exchangePos.unRealizedProfit);
 
-            if (sizeChanged) {
-              console.log(`   Size: DB=${dbPos.currentSize}, Exchange=${exchangePos.size}`);
+        const dbSize = parseFloat(dbPos.currentSize);
+        const dbEntry = parseFloat(dbPos.entryPrice);
+        const dbPrice = parseFloat(dbPos.currentPrice || "0");
+        const dbPnl = parseFloat(dbPos.unrealizedPnl || "0");
+
+        // Check what changed
+        const sizeChanged = Math.abs(exchangeSize - dbSize) > 0.0001;
+        const entryChanged = Math.abs(exchangeEntry - dbEntry) > 0.01;
+        const priceChanged = Math.abs(exchangePrice - dbPrice) > 0.01;
+        const pnlChanged = Math.abs(exchangePnl - dbPnl) > 0.01;
+
+        // Always update DB with exchange data
+        const updates: any = {
+          currentSize: exchangeSize.toString(),
+          entryPrice: exchangeEntry.toString(),
+          currentPrice: exchangePrice.toString(),
+          unrealizedPnl: exchangePnl.toString(),
+          updatedAt: new Date(),
+        };
+
+        // If entry price changed, recalculate TP/SL from new entry price
+        if (entryChanged) {
+          console.log(`🔄 ${dbPos.symbol} ${dbPos.side} - Entry changed: $${dbEntry} → $${exchangeEntry}`);
+
+          // Get strategy config to recalculate TP/SL
+          const strategyConfig = await storage.getAssetStrategyConfig(dbPos.symbol, this.credentialId!);
+          if (strategyConfig) {
+            const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+            const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+            // Recalculate TP/SL from new entry price
+            let newTp: number;
+            let newSl: number;
+
+            if (dbPos.side === "LONG") {
+              newTp = exchangeEntry * (1 + tpPercent / 100);
+              newSl = exchangeEntry * (1 - slPercent / 100);
+            } else {
+              newTp = exchangeEntry * (1 - tpPercent / 100);
+              newSl = exchangeEntry * (1 + slPercent / 100);
             }
 
-            if (entryChanged) {
-              console.log(`   Entry: DB=${dbPos.entryPrice}, Exchange=${exchangePos.entryPrice}`);
-            }
+            updates.takeProfitPrice = newTp.toString();
+            updates.stopLossPrice = newSl.toString();
 
-            // If entry price changed, recalculate TP/SL from new entry price
-            const updates: any = {
-              currentSize: exchangePos.size.toString(),
-              entryPrice: exchangePos.entryPrice.toString(),
-            };
-
-            if (entryChanged) {
-              // Get strategy config to recalculate TP/SL
-              const strategyConfig = await storage.getAssetStrategyConfig(dbPos.symbol, this.credentialId!);
-              if (strategyConfig) {
-                const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
-                const slPercent = parseFloat(strategyConfig.stopLossPercent);
-
-                // Recalculate TP/SL from new entry price
-                let newTp: number;
-                let newSl: number;
-
-                if (dbPos.side === "LONG") {
-                  newTp = exchangePos.entryPrice * (1 + tpPercent / 100);
-                  newSl = exchangePos.entryPrice * (1 - slPercent / 100);
-                } else {
-                  newTp = exchangePos.entryPrice * (1 - tpPercent / 100);
-                  newSl = exchangePos.entryPrice * (1 + slPercent / 100);
-                }
-
-                updates.takeProfitPrice = newTp.toString();
-                updates.stopLossPrice = newSl.toString();
-
-                console.log(`   Recalculated TP/SL: TP=${newTp.toFixed(2)}, SL=${newSl.toFixed(2)}`);
-              }
-            }
-
-            // Update position in database
-            await storage.updatePosition(dbPos.id, updates);
-            console.log(`   ✅ Database synced with exchange`);
+            console.log(`   Recalculated TP/SL: TP=$${newTp.toFixed(2)}, SL=$${newSl.toFixed(2)}`);
           }
         }
+
+        if (sizeChanged) {
+          console.log(`🔄 ${dbPos.symbol} ${dbPos.side} - Size changed: ${dbSize} → ${exchangeSize}`);
+        }
+
+        // Update position in database to match exchange
+        await storage.updatePosition(dbPos.id, updates);
+
+        if (sizeChanged || entryChanged || priceChanged || pnlChanged) {
+          console.log(`   ✅ DB synced with exchange - Size: ${exchangeSize}, Entry: $${exchangeEntry.toFixed(2)}, PnL: $${exchangePnl.toFixed(2)}`);
+        }
+      }
+
+      // PHASE 2: Check for exchange positions not in DB (should import them)
+      console.log(`\n🔍 Checking for exchange positions not in DB...`);
+      const dbPositionKeys = new Set(dbPositions.map(p => `${p.symbol}-${p.side}`));
+
+      for (const ep of exchangePositions) {
+        const size = parseFloat(ep.positionAmt);
+        if (Math.abs(size) < 0.0001) continue;
+
+        const side = size > 0 ? "LONG" : "SHORT";
+        const key = `${ep.symbol}-${side}`;
+
+        if (!dbPositionKeys.has(key)) {
+          console.log(`⚠️  Found position on exchange not in DB: ${ep.symbol} ${side} (Size: ${Math.abs(size)}, Entry: $${ep.entryPrice}, PnL: $${ep.unRealizedProfit})`);
+          console.log(`   This position will be imported by the trading engine reconciliation`);
+        }
+      }
+
+      // PHASE 3: CRITICAL - Verify ALL positions have TP/SL orders
+      console.log(`\n🔍 CRITICAL: Verifying TP/SL orders for all positions...`);
+      const freshDbPositions = await storage.getOpenPositions(this.credentialId!);
+      let missingOrderCount = 0;
+
+      for (const pos of freshDbPositions) {
+        try {
+          const orders = await this.asterClient!.getOpenOrders(pos.symbol);
+          const closeSide = pos.side === "LONG" ? "SELL" : "BUY";
+
+          const tpOrders = orders.filter(o =>
+            o.side === closeSide &&
+            (o.type === "TAKE_PROFIT_MARKET" || o.type === "TAKE_PROFIT")
+          );
+
+          const slOrders = orders.filter(o =>
+            o.side === closeSide &&
+            (o.type === "STOP_MARKET" || o.type === "STOP")
+          );
+
+          if (tpOrders.length === 0 || slOrders.length === 0) {
+            console.log(`❌ ${pos.symbol} ${pos.side} - Missing orders! TP: ${tpOrders.length}, SL: ${slOrders.length}`);
+            console.log(`   🚨 URGENT: Triggering immediate TP/SL placement...`);
+            missingOrderCount++;
+
+            // Immediately trigger TP/SL update for this symbol
+            await this.updateTpSlForSymbol(pos.symbol);
+          }
+        } catch (error: any) {
+          console.error(`Failed to verify orders for ${pos.symbol} ${pos.side}:`, error.message);
+        }
+      }
+
+      if (missingOrderCount === 0) {
+        console.log(`✅ All ${freshDbPositions.length} positions have TP/SL orders`);
+      } else {
+        console.log(`⚠️  Fixed ${missingOrderCount} positions with missing TP/SL orders`);
       }
     } catch (error: any) {
       // Handle 418 IP ban errors
@@ -828,7 +947,7 @@ export class PositionMonitor {
       }
 
       console.error("Error syncing with exchange:", error.message);
-      errorLogger.logError("POSITION_MONITOR", "Error syncing with exchange", error.message);
+      errorLogger.logError("POSITION_MONITOR", "Error syncing with exchange", error.message, undefined, undefined, this.credentialId);
     } finally {
       this.isSyncing = false;
     }
@@ -977,7 +1096,16 @@ export class PositionMonitor {
           if (tpChange > 0.5 || slChange > 0.5 || entryPriceChange > 0.5 || !hasCorrectOrders) {
             // CRITICAL: Check if position still has size on exchange
             if (livePositionSize === 0) {
-              console.log(`⚠️  Position ${position.symbol} ${position.side} has 0 size on exchange, marking as closed`);
+              console.log(`⚠️  Position ${position.symbol} ${position.side} has 0 size on exchange, verifying close reason...`);
+
+              // Check exchange order history to determine actual close reason
+              const closeReason = await this.determineCloseReasonFromExchange(
+                position.symbol,
+                position.side as "LONG" | "SHORT",
+                position.takeProfitOrderId,
+                position.stopLossOrderId
+              );
+
               // Convert position to PositionWithPnL for closing
               const currentPrice = parseFloat(livePosition.markPrice);
               const unrealizedPnl = parseFloat(livePosition.unRealizedProfit || '0');
@@ -1002,7 +1130,7 @@ export class PositionMonitor {
                 status: position.status,
                 createdAt: position.createdAt
               };
-              await this.closePositionWithReason(positionWithPnL, "MANUAL");
+              await this.closePositionWithReason(positionWithPnL, closeReason);
               continue; // Skip TP/SL update for closed position
             }
 
@@ -1010,7 +1138,16 @@ export class PositionMonitor {
             const symbolInfo = await this.getSymbolInfo(position.symbol);
             const minQty = symbolInfo?.minQuantity ?? 0;
             if (livePositionSize < minQty) {
-              console.log(`⚠️  Position ${position.symbol} ${position.side} size ${livePositionSize} below minimum ${minQty}, marking as closed`);
+              console.log(`⚠️  Position ${position.symbol} ${position.side} size ${livePositionSize} below minimum ${minQty}, verifying close reason...`);
+
+              // Check exchange order history to determine actual close reason
+              const closeReason = await this.determineCloseReasonFromExchange(
+                position.symbol,
+                position.side as "LONG" | "SHORT",
+                position.takeProfitOrderId,
+                position.stopLossOrderId
+              );
+
               // Convert position to PositionWithPnL for closing
               const currentPrice = parseFloat(livePosition.markPrice);
               const unrealizedPnl = parseFloat(livePosition.unRealizedProfit || '0');
@@ -1035,7 +1172,7 @@ export class PositionMonitor {
                 status: position.status,
                 createdAt: position.createdAt
               };
-              await this.closePositionWithReason(positionWithPnL, "MANUAL");
+              await this.closePositionWithReason(positionWithPnL, closeReason);
               continue;
             }
 
@@ -1069,7 +1206,7 @@ export class PositionMonitor {
           }
         } catch (error: any) {
           console.error(`❌ Failed to update TP/SL for ${position.symbol}:`, error.message);
-          errorLogger.logError("POSITION_MONITOR", "Failed to update TP/SL orders", error.message, position.symbol, position.id);
+          errorLogger.logError("POSITION_MONITOR", "Failed to update TP/SL orders", error.message, position.symbol, position.id, this.credentialId);
         }
       }
     } catch (error: any) {
@@ -1085,7 +1222,7 @@ export class PositionMonitor {
         }
       }
       console.error("Error updating TP/SL orders:", error);
-      errorLogger.logError("POSITION_MONITOR", "Error updating TP/SL orders", error.message);
+      errorLogger.logError("POSITION_MONITOR", "Error updating TP/SL orders", error.message, undefined, undefined, this.credentialId);
     }
   }
 
@@ -1185,7 +1322,7 @@ export class PositionMonitor {
       console.log(`✅ TP/SL update complete for ${symbol}`);
     } catch (error: any) {
       console.error(`Error updating TP/SL for ${symbol}:`, error.message);
-      errorLogger.logError("POSITION_MONITOR", `Error updating TP/SL for ${symbol}`, error.message);
+      errorLogger.logError("POSITION_MONITOR", `Error updating TP/SL for ${symbol}`, error.message, undefined, undefined, this.credentialId);
     }
   }
 

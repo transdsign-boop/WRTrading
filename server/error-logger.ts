@@ -15,6 +15,7 @@ interface ErrorLog {
   details?: string | null;
   symbol?: string | null;
   positionId?: string | null;
+  credentialId?: string | null;
 }
 
 class ErrorLogger {
@@ -24,7 +25,7 @@ class ErrorLogger {
   /**
    * Log an error
    */
-  logError(category: string, message: string, details?: any, symbol?: string, positionId?: string): void {
+  logError(category: string, message: string, details?: any, symbol?: string, positionId?: string, credentialId?: string): void {
     const log: ErrorLog = {
       id: this.generateId(),
       timestamp: new Date(),
@@ -34,6 +35,7 @@ class ErrorLogger {
       details: details ? (typeof details === "string" ? details : JSON.stringify(details, null, 2)) : undefined,
       symbol,
       positionId,
+      credentialId,
     };
 
     // Add to in-memory logs
@@ -48,7 +50,8 @@ class ErrorLogger {
     });
 
     // Also log to console with formatting
-    console.error(`❌ [${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
+    const credPrefix = credentialId ? `[${credentialId.substring(0, 8)}] ` : "";
+    console.error(`❌ ${credPrefix}[${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
     if (details) {
       console.error("   Details:", details);
     }
@@ -57,7 +60,7 @@ class ErrorLogger {
   /**
    * Log a warning
    */
-  logWarning(category: string, message: string, details?: any, symbol?: string, positionId?: string): void {
+  logWarning(category: string, message: string, details?: any, symbol?: string, positionId?: string, credentialId?: string): void {
     const log: ErrorLog = {
       id: this.generateId(),
       timestamp: new Date(),
@@ -67,6 +70,7 @@ class ErrorLogger {
       details: details ? (typeof details === "string" ? details : JSON.stringify(details, null, 2)) : undefined,
       symbol,
       positionId,
+      credentialId,
     };
 
     // Add to in-memory logs
@@ -80,7 +84,8 @@ class ErrorLogger {
       console.error("Failed to persist warning log to database:", err);
     });
 
-    console.warn(`⚠️  [${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
+    const credPrefix = credentialId ? `[${credentialId.substring(0, 8)}] ` : "";
+    console.warn(`⚠️  ${credPrefix}[${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
     if (details) {
       console.warn("   Details:", details);
     }
@@ -89,7 +94,7 @@ class ErrorLogger {
   /**
    * Log informational message
    */
-  logInfo(category: string, message: string, details?: any, symbol?: string, positionId?: string): void {
+  logInfo(category: string, message: string, details?: any, symbol?: string, positionId?: string, credentialId?: string): void {
     const log: ErrorLog = {
       id: this.generateId(),
       timestamp: new Date(),
@@ -99,6 +104,7 @@ class ErrorLogger {
       details: details ? (typeof details === "string" ? details : JSON.stringify(details, null, 2)) : undefined,
       symbol,
       positionId,
+      credentialId,
     };
 
     // Add to in-memory logs
@@ -112,7 +118,8 @@ class ErrorLogger {
       console.error("Failed to persist info log to database:", err);
     });
 
-    console.log(`ℹ️  [${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
+    const credPrefix = credentialId ? `[${credentialId.substring(0, 8)}] ` : "";
+    console.log(`ℹ️  ${credPrefix}[${log.category}] ${log.message}${symbol ? ` (${symbol})` : ""}`);
   }
 
   /**
@@ -155,6 +162,7 @@ class ErrorLogger {
       details: log.details,
       symbol: log.symbol,
       positionId: log.positionId,
+      credentialId: log.credentialId,
     });
   }
 

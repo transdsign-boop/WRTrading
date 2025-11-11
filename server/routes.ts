@@ -146,8 +146,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // PATCH /api/credentials/:id - Update a credential
   app.patch("/api/credentials/:id", async (req, res) => {
+    const { id } = req.params;
     try {
-      const { id } = req.params;
       const updates: Partial<InsertApiCredential> = {};
 
       // Get existing credential
@@ -197,15 +197,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error("Error updating credential:", error);
-      errorLogger.logError("API", "Error updating credential", error);
+      errorLogger.logError("API", "Error updating credential", error, undefined, undefined, id);
       res.status(500).json({ message: error.message });
     }
   });
 
   // DELETE /api/credentials/:id - Delete a credential
   app.delete("/api/credentials/:id", async (req, res) => {
+    const { id } = req.params;
     try {
-      const { id } = req.params;
 
       // Check if credential exists
       const existing = await storage.getApiCredential(id);
@@ -233,15 +233,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error("Error deleting credential:", error);
-      errorLogger.logError("API", "Error deleting credential", error);
+      errorLogger.logError("API", "Error deleting credential", error, undefined, undefined, id);
       res.status(500).json({ message: error.message });
     }
   });
 
   // POST /api/credentials/:id/activate - Set a credential as active
   app.post("/api/credentials/:id/activate", async (req, res) => {
+    const { id } = req.params;
     try {
-      const { id } = req.params;
 
       // Get all credentials
       const credentials = await storage.getApiCredentials();
@@ -272,7 +272,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error("Error activating credential:", error);
-      errorLogger.logError("API", "Error activating credential", error);
+      errorLogger.logError("API", "Error activating credential", error, undefined, undefined, id);
       res.status(500).json({ message: error.message });
     }
   });
@@ -1546,6 +1546,227 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ success: true });
     } catch (error: any) {
       console.error("Error logging client error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // === Investor Management Routes ===
+
+  // GET /api/investors - Get all investors
+  app.get("/api/investors", async (req, res) => {
+    try {
+      const investors = await storage.getInvestors();
+      res.json(investors);
+    } catch (error: any) {
+      console.error("Error fetching investors:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/investors - Create a new investor
+  app.post("/api/investors", async (req, res) => {
+    try {
+      const { name, email, notes } = req.body;
+
+      if (!name) {
+        return res.status(400).json({ message: "Investor name is required" });
+      }
+
+      const investor = await storage.createInvestor({ name, email, notes });
+      res.json(investor);
+    } catch (error: any) {
+      console.error("Error creating investor:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // PATCH /api/investors/:id - Update an investor
+  app.patch("/api/investors/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { name, email, notes } = req.body;
+
+      const updated = await storage.updateInvestor(id, { name, email, notes });
+
+      if (!updated) {
+        return res.status(404).json({ message: "Investor not found" });
+      }
+
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Error updating investor:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // DELETE /api/investors/:id - Delete an investor
+  app.delete("/api/investors/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const success = await storage.deleteInvestor(id);
+
+      if (!success) {
+        return res.status(404).json({ message: "Investor not found" });
+      }
+
+      res.json({ success: true, message: "Investor deleted successfully" });
+    } catch (error: any) {
+      console.error("Error deleting investor:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // === Investor Allocation Routes ===
+
+  // GET /api/investor-allocations - Get allocations (optionally filtered by credentialId or investorId)
+  app.get("/api/investor-allocations", async (req, res) => {
+    try {
+      const { credentialId, investorId } = req.query;
+      const allocations = await storage.getInvestorAllocations(
+        credentialId as string | undefined,
+        investorId as string | undefined
+      );
+      res.json(allocations);
+    } catch (error: any) {
+      console.error("Error fetching investor allocations:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/investor-allocations - Create a new allocation
+  app.post("/api/investor-allocations", async (req, res) => {
+    try {
+      const { investorId, credentialId, allocatedCapital, startDate, endDate, notes } = req.body;
+
+      if (!investorId || !credentialId || !allocatedCapital) {
+        return res.status(400).json({
+          message: "investorId, credentialId, and allocatedCapital are required"
+        });
+      }
+
+      const allocation = await storage.createInvestorAllocation({
+        investorId,
+        credentialId,
+        allocatedCapital,
+        startDate: startDate ? new Date(startDate) : undefined,
+        endDate: endDate ? new Date(endDate) : undefined,
+        notes,
+      });
+
+      res.json(allocation);
+    } catch (error: any) {
+      console.error("Error creating investor allocation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // PATCH /api/investor-allocations/:id - Update an allocation
+  app.patch("/api/investor-allocations/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { allocatedCapital, startDate, endDate, notes } = req.body;
+
+      const updates: any = {};
+      if (allocatedCapital !== undefined) updates.allocatedCapital = allocatedCapital;
+      if (startDate !== undefined) updates.startDate = new Date(startDate);
+      if (endDate !== undefined) updates.endDate = endDate ? new Date(endDate) : null;
+      if (notes !== undefined) updates.notes = notes;
+
+      const updated = await storage.updateInvestorAllocation(id, updates);
+
+      if (!updated) {
+        return res.status(404).json({ message: "Allocation not found" });
+      }
+
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Error updating investor allocation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // DELETE /api/investor-allocations/:id - Delete an allocation
+  app.delete("/api/investor-allocations/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const success = await storage.deleteInvestorAllocation(id);
+
+      if (!success) {
+        return res.status(404).json({ message: "Allocation not found" });
+      }
+
+      res.json({ success: true, message: "Allocation deleted successfully" });
+    } catch (error: any) {
+      console.error("Error deleting investor allocation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/performance/credentials - Get performance snapshot for all credentials
+  app.get("/api/performance/credentials", async (req, res) => {
+    try {
+      const credentials = await storage.getApiCredentials();
+      const performanceData = [];
+
+      for (const credential of credentials) {
+        const config = await storage.getTradingConfig(credential.id);
+
+        // Get initial balance from config or credential
+        const initialBalance = config?.initialBalance
+          ? parseFloat(config.initialBalance)
+          : credential.initialBalance
+            ? parseFloat(credential.initialBalance)
+            : 0;
+
+        // Get current balance from latest balance snapshot
+        const snapshots = await storage.getBalanceSnapshots(credential.id);
+        const latestSnapshot = snapshots[0]; // Most recent snapshot
+        const currentBalance = latestSnapshot ? parseFloat(latestSnapshot.balance) : initialBalance;
+
+        // Calculate PNL
+        const pnl = currentBalance - initialBalance;
+        const pnlPercent = initialBalance > 0 ? (pnl / initialBalance) * 100 : 0;
+
+        // Get trading start date (from oldest trade or position)
+        const positions = await storage.getPositions(credential.id, false);
+        const trades = await storage.getTrades(undefined, credential.id);
+
+        let startDate = credential.createdAt;
+        if (positions.length > 0) {
+          const oldestPosition = positions.reduce((oldest, pos) =>
+            pos.createdAt < oldest.createdAt ? pos : oldest
+          );
+          startDate = oldestPosition.createdAt;
+        }
+        if (trades.length > 0) {
+          const oldestTrade = trades.reduce((oldest, trade) =>
+            trade.executedAt < oldest.executedAt ? trade : oldest
+          );
+          if (oldestTrade.executedAt < startDate) {
+            startDate = oldestTrade.executedAt;
+          }
+        }
+
+        // Calculate days trading
+        const daysSince = Math.floor((Date.now() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+
+        performanceData.push({
+          credentialId: credential.id,
+          credentialName: credential.name,
+          initialBalance,
+          currentBalance,
+          pnl,
+          pnlPercent,
+          startDate,
+          daysSince,
+          isActive: credential.isActive,
+          tradingEnabled: config?.enabled || false,
+        });
+      }
+
+      res.json(performanceData);
+    } catch (error: any) {
+      console.error("Error fetching performance data:", error);
       res.status(500).json({ message: error.message });
     }
   });

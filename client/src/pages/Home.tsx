@@ -266,7 +266,7 @@ export default function Home() {
 
         {/* Right: Completed Trades Feed */}
         <div>
-          <div className="text-xs text-zinc-600 dark:text-zinc-600 light:text-zinc-950 mb-2 tracking-wide uppercase">
+          <div className="text-xs text-zinc-600 dark:text-gray-300 light:text-zinc-950 mb-2 tracking-wide uppercase">
             Recent Trades
           </div>
           <div
@@ -278,7 +278,7 @@ export default function Home() {
             className={`h-[120px] md:h-[280px] overflow-y-auto space-y-1 ${isDragging ? "cursor-grabbing" : "cursor-grab"} select-none`}
           >
             {closedPositions.length === 0 ? (
-              <div className="text-center py-8 text-zinc-700 dark:text-zinc-700 light:text-zinc-600 text-xs">
+              <div className="text-center py-8 text-zinc-700 dark:text-gray-300 light:text-zinc-600 text-xs">
                 No completed trades
               </div>
             ) : (
@@ -302,7 +302,7 @@ export default function Home() {
                     className="grid grid-cols-[auto_auto_auto_1fr_auto] gap-1.5 text-[10px] font-light items-center"
                     style={{ fontVariantNumeric: 'tabular-nums' }}
                   >
-                    <span className="text-zinc-400 dark:text-zinc-400 light:text-zinc-700 text-right">
+                    <span className="text-zinc-400 dark:text-gray-200 light:text-zinc-700 text-right">
                       {position.symbol.replace("USDT", "")}
                     </span>
                     {position.side === "LONG" ? (
@@ -313,10 +313,10 @@ export default function Home() {
                     <span className={`text-right ${isProfit ? "text-lime-400" : "text-red-500"}`}>
                       {isProfit ? "+" : ""}${pnl.toFixed(2)}
                     </span>
-                    <span className="text-zinc-600 dark:text-zinc-600 light:text-zinc-500 uppercase text-[9px] text-center">
+                    <span className="text-zinc-600 dark:text-gray-300 light:text-zinc-500 uppercase text-[9px] text-center">
                       {closeReason}
                     </span>
-                    <span className="text-zinc-700 dark:text-zinc-700 light:text-zinc-500 text-right">
+                    <span className="text-zinc-700 dark:text-gray-200 light:text-zinc-500 text-right">
                       {closedDate}
                     </span>
                   </div>

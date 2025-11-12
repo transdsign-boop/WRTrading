@@ -29,15 +29,28 @@ async function importAVNTPosition() {
   const size = parseFloat(avntPos.positionAmt);
   const side = size > 0 ? "LONG" : "SHORT";
   const entryPrice = parseFloat(avntPos.entryPrice);
+  const exchangeLeverage = parseInt(avntPos.leverage);
 
   console.log(`📊 Found: ${avntPos.symbol} ${side}`);
   console.log(`   Size: ${Math.abs(size)}`);
   console.log(`   Entry: $${entryPrice}`);
+  console.log(`   Exchange leverage: ${exchangeLeverage}X`);
 
-  // Get strategy config for TP/SL
+  // Get strategy config for leverage, margin type, and TP/SL
   const strategyConfig = await storage.getAssetStrategyConfig("AVNTUSDT", credentialId);
+
+  // CRITICAL: Use strategy config values if available, otherwise use exchange values as fallback
+  const leverage = strategyConfig ? strategyConfig.leverage : exchangeLeverage;
+  const marginType = strategyConfig ? strategyConfig.marginType : "isolated";
   const tpPercent = strategyConfig ? parseFloat(strategyConfig.takeProfitPercent) : 1.0;
   const slPercent = strategyConfig ? parseFloat(strategyConfig.stopLossPercent) : 10.0;
+
+  console.log(`   Config: ${leverage}X ${marginType} (strategy config)`);
+  if (!strategyConfig) {
+    console.log(`   ⚠️  No strategy config found, using exchange values as fallback`);
+  } else if (exchangeLeverage !== leverage) {
+    console.log(`   ⚠️  Exchange leverage (${exchangeLeverage}X) differs from config (${leverage}X)`);
+  }
 
   const tpPrice = side === "LONG"
     ? entryPrice * (1 + tpPercent / 100)
@@ -46,16 +59,16 @@ async function importAVNTPosition() {
     ? entryPrice * (1 - slPercent / 100)
     : entryPrice * (1 + slPercent / 100);
 
-  // Create position record
+  // Create position record with strategy config values
   await storage.createPosition({
     symbol: avntPos.symbol,
     side,
     entryPrice: avntPos.entryPrice,
     currentPrice: avntPos.markPrice,
     currentSize: Math.abs(size).toString(),
-    totalCostUsd: (Math.abs(size) * entryPrice / parseInt(avntPos.leverage)).toString(),
-    leverage: parseInt(avntPos.leverage),
-    marginType: "isolated",
+    totalCostUsd: (Math.abs(size) * entryPrice / leverage).toString(),
+    leverage, // Use value from strategy config
+    marginType, // Use value from strategy config
     takeProfitPrice: tpPrice.toString(),
     stopLossPrice: slPrice.toString(),
     unrealizedPnl: avntPos.unRealizedProfit,

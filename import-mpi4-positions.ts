@@ -43,12 +43,23 @@ async function importMPI4Positions() {
 
     const entryPrice = parseFloat(pos.entryPrice);
     const size = Math.abs(positionAmt);
-    const leverage = parseFloat(pos.leverage);
+    const exchangeLeverage = parseFloat(pos.leverage);
 
-    // Get strategy config for TP/SL percentages
+    // Get strategy config for leverage, margin type, and TP/SL percentages
     const strategyConfig = await storage.getAssetStrategyConfig(pos.symbol, credentialId);
+
+    // CRITICAL: Use strategy config values if available, otherwise use exchange values as fallback
+    const leverage = strategyConfig ? strategyConfig.leverage : exchangeLeverage;
+    const marginType = strategyConfig ? strategyConfig.marginType : 'isolated';
     const tpPercent = strategyConfig ? parseFloat(strategyConfig.takeProfitPercent) : 2;
     const slPercent = strategyConfig ? parseFloat(strategyConfig.stopLossPercent) : 100;
+
+    console.log(`   Config: ${leverage}X ${marginType} (strategy config)`);
+    if (!strategyConfig) {
+      console.log(`   ⚠️  No strategy config found, using exchange values as fallback`);
+    } else if (exchangeLeverage !== leverage) {
+      console.log(`   ⚠️  Exchange leverage (${exchangeLeverage}X) differs from config (${leverage}X)`);
+    }
 
     // Calculate TP/SL prices
     let takeProfitPrice: number;
@@ -62,7 +73,7 @@ async function importMPI4Positions() {
       stopLossPrice = entryPrice * (1 + slPercent / 100);
     }
 
-    // Create position in database
+    // Create position in database with strategy config values
     await storage.createPosition({
       credentialId,
       symbol: pos.symbol,
@@ -72,7 +83,7 @@ async function importMPI4Positions() {
       currentSize: size.toString(),
       totalCostUsd: (size * entryPrice / leverage).toString(),
       leverage,
-      marginType: 'isolated',
+      marginType, // Use value from strategy config
       takeProfitPrice: takeProfitPrice.toString(),
       stopLossPrice: stopLossPrice.toString(),
       source: 'IMPORTED',

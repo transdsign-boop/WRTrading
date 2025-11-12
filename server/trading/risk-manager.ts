@@ -8,8 +8,9 @@ export class RiskManager {
    * Perform comprehensive risk check on trading signal
    * @param signal - The trading signal to check
    * @param isDca - If true, this is a DCA into existing position (skips max positions check)
+   * @param credentialId - The credential/investor ID to check (CRITICAL for multi-investor support)
    */
-  async checkSignal(signal: TradingSignal, isDca: boolean = false): Promise<RiskCheckResult> {
+  async checkSignal(signal: TradingSignal, isDca: boolean = false, credentialId?: string): Promise<RiskCheckResult> {
     const checks = {
       globalEnabled: false,
       assetEnabled: false,
@@ -20,8 +21,8 @@ export class RiskManager {
       cooldownPeriod: false,
     };
 
-    // 1. Check if trading is globally enabled
-    const tradingConfig = await storage.getTradingConfig();
+    // 1. Check if trading is globally enabled for this credential
+    const tradingConfig = await storage.getTradingConfig(credentialId);
     checks.globalEnabled = tradingConfig?.enabled ?? false;
 
     if (!checks.globalEnabled) {
@@ -60,15 +61,21 @@ export class RiskManager {
       // DCA into existing position - bypass max positions check
       checks.maxPositions = true;
     } else {
-      // New position - check max positions limit
-      const openPositions = await storage.getOpenPositions();
+      // New position - check max positions limit FOR THIS CREDENTIAL ONLY
+      // In hedge mode, LONG+SHORT on same symbol count as 1 position
+      const openPositions = await storage.getOpenPositions(credentialId);
       const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
-      checks.maxPositions = openPositions.length < maxPositions;
+
+      // Count unique symbols (hedge pairs on same symbol = 1 position)
+      const uniqueSymbols = new Set(openPositions.map(p => p.symbol));
+      const positionCount = uniqueSymbols.size;
+
+      checks.maxPositions = positionCount < maxPositions;
 
       if (!checks.maxPositions) {
         return {
           allowed: false,
-          reason: `Maximum concurrent positions reached (${maxPositions})`,
+          reason: `Maximum concurrent positions reached (${positionCount}/${maxPositions} symbols)`,
           checks,
         };
       }

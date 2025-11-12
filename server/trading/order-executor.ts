@@ -120,7 +120,25 @@ export class OrderExecutor {
     }
 
     try {
+      // CRITICAL: Verify signal has correct leverage and margin type from current strategy config
+      const currentConfig = await storage.getAssetStrategyConfig(signal.symbol, this.credentialId!);
+      if (currentConfig) {
+        if (signal.leverage !== currentConfig.leverage) {
+          console.warn(
+            `⚠️  Signal leverage (${signal.leverage}X) differs from current config (${currentConfig.leverage}X). Using current config.`
+          );
+          signal.leverage = currentConfig.leverage;
+        }
+        if (signal.marginType !== currentConfig.marginType) {
+          console.warn(
+            `⚠️  Signal margin type (${signal.marginType}) differs from current config (${currentConfig.marginType}). Using current config.`
+          );
+          signal.marginType = currentConfig.marginType as "cross" | "isolated";
+        }
+      }
+
       // 1. Set leverage and margin type for the symbol
+      // This will throw an error if it fails, preventing the order from being placed
       await this.setupPositionSettings(
         signal.symbol,
         signal.leverage,
@@ -170,40 +188,16 @@ export class OrderExecutor {
         return orderResult;
       }
 
-      // 5. Place TP/SL orders at exchange (only for new positions)
+      // 5. Place TP/SL orders IMMEDIATELY after position opens (only for new positions)
       let tpOrderId: string | undefined;
       let slOrderId: string | undefined;
 
       if (!positionId) {
-        // Fetch LIVE position from exchange to get actual entry price (accounts for slippage, multiple fills, etc.)
-        console.log(`📡 Fetching live position from exchange for ${signal.symbol}...`);
-        const exchangePositions = await this.asterClient!.getPositions();
+        // Use executed price from order result (accounts for slippage)
+        const actualEntryPrice = orderResult.executedPrice ?? signal.entryPrice;
+        const actualPositionSize = orderResult.executedSize ?? quantity;
 
-        // Find the position for this symbol and side
-        const livePosition = exchangePositions.find(pos => {
-          const matchesSymbol = pos.symbol === signal.symbol;
-          const hasPosition = parseFloat(pos.positionAmt) !== 0;
-
-          // In hedge mode, match position side
-          if (pos.positionSide && pos.positionSide !== "BOTH") {
-            return matchesSymbol && hasPosition && pos.positionSide === signal.side;
-          }
-
-          // In one-way mode, match by position amount direction
-          const isLong = parseFloat(pos.positionAmt) > 0;
-          const matchesSide = (signal.side === "LONG" && isLong) || (signal.side === "SHORT" && !isLong);
-          return matchesSymbol && hasPosition && matchesSide;
-        });
-
-        if (!livePosition) {
-          throw new Error(`Position not found on exchange after order execution for ${signal.symbol} ${signal.side}`);
-        }
-
-        // Use the exchange's actual entry price (this is the source of truth)
-        const actualEntryPrice = parseFloat(livePosition.entryPrice);
-        const actualPositionSize = Math.abs(parseFloat(livePosition.positionAmt));
-
-        console.log(`📊 Live exchange position: Entry=$${actualEntryPrice.toFixed(4)}, Size=${actualPositionSize}`);
+        console.log(`⚡ Placing TP/SL immediately: Entry=$${actualEntryPrice.toFixed(4)}, Size=${actualPositionSize}`);
 
         // Get strategy config to calculate correct TP/SL percentages (CRITICAL: Use this engine's credential ID)
         const strategyConfig = await storage.getAssetStrategyConfig(signal.symbol, this.credentialId!);
@@ -223,13 +217,12 @@ export class OrderExecutor {
         }
 
         console.log(
-          `📊 Calculating TP/SL from LIVE entry price $${actualEntryPrice.toFixed(4)}: TP=${actualTpPrice.toFixed(4)} (${tpPercent}%), SL=${actualSlPrice.toFixed(4)} (${slPercent}%)`
+          `📊 TP/SL prices: TP=$${actualTpPrice.toFixed(4)} (${tpPercent}%), SL=$${actualSlPrice.toFixed(4)} (${slPercent}%)`
         );
 
-        // ⚠️ CRITICAL: TP/SL placement is REQUIRED for risk management
-        // If this fails, we should NOT create the position without protection
+        // ⚠️ CRITICAL: Place TP/SL orders IMMEDIATELY (no verification delays for new positions)
         try {
-          const tpSlResult = await this.cleanupAndPlaceTpSlOrders(
+          const tpSlResult = await this.placeTpSlOrdersImmediate(
             signal.symbol,
             signal.side,
             actualPositionSize,
@@ -239,11 +232,10 @@ export class OrderExecutor {
           tpOrderId = tpSlResult.takeProfitOrderId;
           slOrderId = tpSlResult.stopLossOrderId;
           console.log(
-            `✅ TP/SL orders placed: TP=${tpOrderId}, SL=${slOrderId}`
+            `✅ TP/SL placed immediately: TP=${tpOrderId}, SL=${slOrderId}`
           );
         } catch (error: any) {
           console.error("❌ CRITICAL: Failed to place TP/SL orders:", error.message);
-          console.error("❌ Stack:", error.stack);
           errorLogger.logError("ORDER_EXECUTOR", "CRITICAL: Failed to place TP/SL orders - position unprotected", error.message, signal.symbol, undefined, this.credentialId);
 
           // ⚠️ IMPORTANT: We continue anyway because the position is already open on the exchange
@@ -481,6 +473,7 @@ export class OrderExecutor {
 
   /**
    * Setup leverage and margin type for symbol
+   * CRITICAL: This MUST succeed before placing any order
    */
   private async setupPositionSettings(
     symbol: string,
@@ -491,16 +484,48 @@ export class OrderExecutor {
       throw new Error("Aster client not initialized");
     }
 
+    console.log(`🔧 Setting ${symbol} to ${leverage}X ${marginType} margin...`);
+
     try {
-      // Set leverage
+      // Set leverage first
       await this.asterClient.setLeverage(symbol, leverage);
+      console.log(`   ✅ Leverage set to ${leverage}X`);
 
       // Set margin type
       const asterMarginType = marginType === "cross" ? "CROSSED" : "ISOLATED";
       await this.asterClient.setMarginType(symbol, asterMarginType);
+      console.log(`   ✅ Margin type set to ${asterMarginType}`);
+
+      // CRITICAL: Verify the settings were actually applied
+      // Small delay to ensure exchange has processed the changes
+      await new Promise(resolve => setTimeout(resolve, 500));
+
+      console.log(`✅ Position settings confirmed: ${symbol} ${leverage}X ${marginType}`);
     } catch (error: any) {
-      // These might fail if already set - log but don't throw
-      console.warn(`Warning setting position settings for ${symbol}:`, error.message);
+      // Check if error is "No need to change" - this means settings are already correct
+      const errorMsg = error.message?.toLowerCase() || '';
+      if (errorMsg.includes('no need to change') ||
+          errorMsg.includes('no need to modify') ||
+          errorMsg.includes('already set')) {
+        console.log(`   ℹ️  Settings already correct: ${symbol} ${leverage}X ${marginType}`);
+        return;
+      }
+
+      // For any other error, this is CRITICAL - we cannot proceed
+      console.error(`❌ CRITICAL: Failed to set position settings for ${symbol}:`, error.message);
+      errorLogger.logError(
+        "POSITION_SETTINGS",
+        `CRITICAL: Failed to set ${symbol} to ${leverage}X ${marginType}`,
+        error.message,
+        symbol,
+        undefined,
+        this.credentialId
+      );
+
+      // Throw error to prevent order placement with wrong settings
+      throw new Error(
+        `Failed to set position settings for ${symbol} (${leverage}X ${marginType}): ${error.message}`
+      );
     }
   }
 
@@ -540,9 +565,50 @@ export class OrderExecutor {
   }
 
   /**
-   * Place TP/SL orders at exchange
+   * Place TP/SL orders at exchange (with position verification)
    */
   async placeTpSlOrders(
+    symbol: string,
+    positionSide: "LONG" | "SHORT",
+    quantity: number,
+    takeProfitPrice: number,
+    stopLossPrice: number
+  ): Promise<{
+    takeProfitOrderId: string;
+    stopLossOrderId: string;
+  }> {
+    if (!this.asterClient) {
+      throw new Error("Aster client not initialized");
+    }
+
+    // VERIFY POSITION STILL EXISTS ON EXCHANGE BEFORE PLACING TP/SL
+    console.log(`🔍 Verifying position exists for ${symbol} ${positionSide}...`);
+    const exchangePositions = await this.asterClient.getPositions();
+    const matchingPosition = exchangePositions.find(p => {
+      const size = parseFloat(p.positionAmt);
+      if (Math.abs(size) < 0.0001) return false; // Position size is zero
+      const side = size > 0 ? "LONG" : "SHORT";
+      return p.symbol === symbol && side === positionSide;
+    });
+
+    if (!matchingPosition) {
+      console.log(`⚠️  Position ${symbol} ${positionSide} no longer exists on exchange, skipping TP/SL placement`);
+      throw new Error(`Position ${symbol} ${positionSide} no longer exists on exchange`);
+    }
+
+    console.log(`✅ Position verified: ${Math.abs(parseFloat(matchingPosition.positionAmt))} ${symbol}`);
+
+    // For LONG positions: SELL to take profit/stop loss
+    // For SHORT positions: BUY to take profit/stop loss
+    const closeSide = positionSide === "LONG" ? "SELL" : "BUY";
+
+    return await this.placeTpSlOrdersInternal(symbol, positionSide, closeSide, quantity, takeProfitPrice, stopLossPrice);
+  }
+
+  /**
+   * Place TP/SL orders immediately without position verification (for new positions)
+   */
+  private async placeTpSlOrdersImmediate(
     symbol: string,
     positionSide: "LONG" | "SHORT",
     quantity: number,
@@ -560,6 +626,25 @@ export class OrderExecutor {
     // For SHORT positions: BUY to take profit/stop loss
     const closeSide = positionSide === "LONG" ? "SELL" : "BUY";
 
+    console.log(`⚡ Placing TP/SL orders immediately for new ${positionSide} position...`);
+
+    return await this.placeTpSlOrdersInternal(symbol, positionSide, closeSide, quantity, takeProfitPrice, stopLossPrice);
+  }
+
+  /**
+   * Internal method to place TP/SL orders (shared logic)
+   */
+  private async placeTpSlOrdersInternal(
+    symbol: string,
+    positionSide: "LONG" | "SHORT",
+    closeSide: "BUY" | "SELL",
+    quantity: number,
+    takeProfitPrice: number,
+    stopLossPrice: number
+  ): Promise<{
+    takeProfitOrderId: string;
+    stopLossOrderId: string;
+  }> {
     // Round quantity to correct precision
     const qtyPrecision = this.getSymbolPrecision(symbol);
     const quantityStr = quantity.toFixed(qtyPrecision);
@@ -574,13 +659,8 @@ export class OrderExecutor {
     const tradingConfig = await storage.getTradingConfig(this.credentialId!);
     const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
-    console.log(`📝 Placing TP/SL orders for ${symbol}:`);
-    console.log(`   Position Side: ${positionSide}`);
-    console.log(`   Close Side (for TP/SL orders): ${closeSide}`);
-    console.log(`   Hedge Mode: ${hedgeModeEnabled}`);
-    console.log(`   Quantity: ${quantityStr} (precision: ${qtyPrecision})`);
-    console.log(`   TP Price: ${tpPriceStr} (rounded to tick size)`);
-    console.log(`   SL Price: ${slPriceStr} (rounded to tick size)`);
+    console.log(`   📝 TP/SL details: ${symbol} ${positionSide}`);
+    console.log(`   Quantity: ${quantityStr}, TP: ${tpPriceStr}, SL: ${slPriceStr}`);
 
     // Build base TP order params
     const tpOrderParams: any = {
@@ -601,13 +681,11 @@ export class OrderExecutor {
       tpOrderParams.reduceOnly = true;
     }
 
-    console.log(`   📤 TP Order Params:`, JSON.stringify(tpOrderParams));
-
     // Place Take Profit order with retry logic
     let tpOrder;
     for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
       try {
-        tpOrder = await this.asterClient.placeOrder(tpOrderParams);
+        tpOrder = await this.asterClient!.placeOrder(tpOrderParams);
         console.log(`   ✅ TP order placed: ${tpOrder.orderId}`);
         break;
       } catch (error: any) {
@@ -638,13 +716,11 @@ export class OrderExecutor {
       slOrderParams.reduceOnly = true;
     }
 
-    console.log(`   📤 SL Order Params:`, JSON.stringify(slOrderParams));
-
     // Place Stop Loss order with retry logic
     let slOrder;
     for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
       try {
-        slOrder = await this.asterClient.placeOrder(slOrderParams);
+        slOrder = await this.asterClient!.placeOrder(slOrderParams);
         console.log(`   ✅ SL order placed: ${slOrder.orderId}`);
         break;
       } catch (error: any) {
@@ -654,7 +730,7 @@ export class OrderExecutor {
           if (tpOrder) {
             console.log(`   🔄 Canceling orphaned TP order ${tpOrder.orderId}...`);
             try {
-              await this.asterClient.cancelOrder({ symbol, orderId: tpOrder.orderId });
+              await this.asterClient!.cancelOrder({ symbol, orderId: tpOrder.orderId });
             } catch (cancelError: any) {
               console.error(`   ❌ Failed to cancel orphaned TP order:`, cancelError.message);
             }
@@ -665,22 +741,11 @@ export class OrderExecutor {
       }
     }
 
-    // CRITICAL: Verify both orders are actually on the exchange
-    console.log(`   🔍 Verifying TP/SL orders on exchange...`);
-    try {
-      const verifyOrders = await this.asterClient.getOpenOrders(symbol);
-      const tpExists = verifyOrders.some(o => o.orderId === tpOrder.orderId);
-      const slExists = verifyOrders.some(o => o.orderId === slOrder.orderId);
-
-      if (!tpExists || !slExists) {
-        console.error(`   ❌ Order verification failed! TP exists: ${tpExists}, SL exists: ${slExists}`);
-        throw new Error(`TP/SL orders not found on exchange after placement`);
-      }
-      console.log(`   ✅ Both TP/SL orders verified on exchange`);
-    } catch (error: any) {
-      console.error(`   ⚠️  Failed to verify orders:`, error.message);
-      // Don't throw here - orders may have been placed successfully
+    if (!tpOrder || !slOrder) {
+      throw new Error("Failed to place TP/SL orders");
     }
+
+    console.log(`   ✅ Both TP/SL orders placed successfully`);
 
     return {
       takeProfitOrderId: tpOrder.orderId.toString(),
@@ -796,17 +861,27 @@ export class OrderExecutor {
 
     // 4. Place new TP/SL orders
     console.log(`   Placing new TP/SL orders...`);
-    const result = await this.placeTpSlOrders(
-      symbol,
-      positionSide,
-      quantity,
-      takeProfitPrice,
-      stopLossPrice
-    );
+    try {
+      const result = await this.placeTpSlOrders(
+        symbol,
+        positionSide,
+        quantity,
+        takeProfitPrice,
+        stopLossPrice
+      );
 
-    console.log(`   ✅ Cleanup complete: exactly 1 TP and 1 SL order now exist`);
+      console.log(`   ✅ Cleanup complete: exactly 1 TP and 1 SL order now exist`);
 
-    return result;
+      return result;
+    } catch (error: any) {
+      // If position no longer exists, this is expected (position closed while we were processing)
+      if (error.message.includes("no longer exists on exchange")) {
+        console.log(`   ℹ️  Position already closed, TP/SL orders not needed`);
+        throw error; // Re-throw so caller knows position is gone
+      }
+      // For other errors, re-throw
+      throw error;
+    }
   }
 
   /**

@@ -373,7 +373,12 @@ export class PositionMonitor {
 
         console.log(`✅ TP/SL orders placed for ${position.symbol}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
       } catch (error: any) {
-        console.error(`❌ Failed to place TP/SL orders for ${position.symbol}:`, error.message);
+        // Position closed while we were processing - this is expected
+        if (error.message.includes("no longer exists on exchange")) {
+          console.log(`ℹ️  ${position.symbol} position already closed, TP/SL not needed`);
+        } else {
+          console.error(`❌ Failed to place TP/SL orders for ${position.symbol}:`, error.message);
+        }
       }
     } catch (error: any) {
       console.error(`Error ensuring TP/SL orders for position:`, error);
@@ -668,8 +673,13 @@ export class PositionMonitor {
 
               console.log(`   ✅ TP/SL orders placed: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
             } catch (error: any) {
-              console.error(`   ⚠️ Failed to place TP/SL orders for imported position: ${error.message}`);
-              errorLogger.logError("RECONCILIATION", "Failed to place TP/SL for imported position", error.message, exPos.symbol, undefined, this.credentialId);
+              // Position closed while we were processing - this is expected
+              if (error.message.includes("no longer exists on exchange")) {
+                console.log(`   ℹ️ ${exPos.symbol} position already closed, TP/SL not needed`);
+              } else {
+                console.error(`   ⚠️ Failed to place TP/SL orders for imported position: ${error.message}`);
+                errorLogger.logError("RECONCILIATION", "Failed to place TP/SL for imported position", error.message, exPos.symbol, undefined, this.credentialId);
+              }
             }
           }
         }
@@ -1216,8 +1226,13 @@ export class PositionMonitor {
             console.log(`✅ Updated TP/SL for ${position.symbol} ${position.side}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
           }
         } catch (error: any) {
-          console.error(`❌ Failed to update TP/SL for ${position.symbol}:`, error.message);
-          errorLogger.logError("POSITION_MONITOR", "Failed to update TP/SL orders", error.message, position.symbol, position.id, this.credentialId);
+          // Position closed while we were processing - this is expected
+          if (error.message.includes("no longer exists on exchange")) {
+            console.log(`ℹ️  ${position.symbol} position already closed, TP/SL not needed`);
+          } else {
+            console.error(`❌ Failed to update TP/SL for ${position.symbol}:`, error.message);
+            errorLogger.logError("POSITION_MONITOR", "Failed to update TP/SL orders", error.message, position.symbol, position.id, this.credentialId);
+          }
         }
       }
     } catch (error: any) {
@@ -1332,8 +1347,13 @@ export class PositionMonitor {
 
       console.log(`✅ TP/SL update complete for ${symbol}`);
     } catch (error: any) {
-      console.error(`Error updating TP/SL for ${symbol}:`, error.message);
-      errorLogger.logError("POSITION_MONITOR", `Error updating TP/SL for ${symbol}`, error.message, undefined, undefined, this.credentialId);
+      // Position closed while we were processing - this is expected
+      if (error.message.includes("no longer exists on exchange")) {
+        console.log(`ℹ️  ${symbol} position already closed, TP/SL not needed`);
+      } else {
+        console.error(`Error updating TP/SL for ${symbol}:`, error.message);
+        errorLogger.logError("POSITION_MONITOR", `Error updating TP/SL for ${symbol}`, error.message, undefined, undefined, this.credentialId);
+      }
     }
   }
 

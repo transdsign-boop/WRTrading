@@ -30,6 +30,9 @@ export class TradingEngine {
   private processedSignals: Set<string> = new Set();
   private readonly MIN_ENTRY_SPACING_MS = 3000; // 3 seconds minimum between entries for same symbol
 
+  // CRITICAL: Global lock for max position checks to prevent concurrent position openings
+  private maxPositionCheckLock: Promise<void> = Promise.resolve();
+
   constructor() {
     // Create per-engine instances to ensure complete isolation
     this.positionManager = new PositionManager();
@@ -422,27 +425,56 @@ export class TradingEngine {
         }
       }
 
-      // 4. Run risk checks
+      // 4. Run risk checks with GLOBAL LOCK for new positions to prevent race conditions
       // Pass isDca=true if we're adding to an existing position to skip max positions check
+      // CRITICAL: Pass credentialId to ensure position limits are checked per investor
       const isDca = existingPosition !== null;
-      const riskCheck = await riskManager.checkSignal(signal, isDca);
 
-      if (!riskCheck.allowed) {
-        console.log(`❌ Risk check failed for ${symbol}: ${riskCheck.reason}`);
-        return;
-      }
+      // CRITICAL: For NEW positions, use global lock to serialize max position checks
+      // This prevents multiple signals from all passing the check before any position is created
+      if (!isDca) {
+        await this.maxPositionCheckLock;
+        let releaseLock: () => void;
+        this.maxPositionCheckLock = new Promise<void>((resolve) => {
+          releaseLock = resolve;
+        });
 
-      console.log(`✅ Risk check passed for ${symbol}${isDca ? " (DCA)" : " (NEW)"}`);
+        try {
+          const riskCheck = await riskManager.checkSignal(signal, isDca, this.credentialId ?? undefined);
 
-      // 5. Execute trade
-      if (existingPosition) {
+          if (!riskCheck.allowed) {
+            console.log(`❌ Risk check failed for ${symbol}: ${riskCheck.reason}`);
+            releaseLock!();
+            return;
+          }
+
+          console.log(`✅ Risk check passed for ${symbol} (NEW)`);
+
+          // Open new position while still holding the lock
+          await this.executeNewPosition(signal);
+
+          // Only record cooldown for NEW positions, not DCA
+          riskManager.recordTrade(symbol);
+
+          // Release lock after position is created
+          releaseLock!();
+        } catch (error) {
+          releaseLock!();
+          throw error;
+        }
+      } else {
+        // DCA - no global lock needed
+        const riskCheck = await riskManager.checkSignal(signal, isDca, this.credentialId ?? undefined);
+
+        if (!riskCheck.allowed) {
+          console.log(`❌ Risk check failed for ${symbol}: ${riskCheck.reason}`);
+          return;
+        }
+
+        console.log(`✅ Risk check passed for ${symbol} (DCA)`);
+
         // DCA into existing position (same direction)
         await this.executeDca(existingPosition, signal, availableBalance, totalBalance);
-      } else {
-        // Open new position
-        await this.executeNewPosition(signal);
-        // Only record cooldown for NEW positions, not DCA
-        riskManager.recordTrade(symbol);
       }
 
       // 5.5. CRITICAL: Force immediate sync with exchange after trade

@@ -62,7 +62,8 @@
       "Bash(else echo \"Server not running\")",
       "Bash(fi)",
       "Bash(else echo \"No server log found\")",
-      "Bash(then tail -50 /tmp/server.log)"
+      "Bash(then tail -50 /tmp/server.log)",
+      "Bash(timeout 30 npx tsc:*)"
     ],
     "deny": [],
     "ask": []

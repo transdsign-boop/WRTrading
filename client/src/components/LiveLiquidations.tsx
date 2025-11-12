@@ -357,11 +357,11 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     }
   }, [dragStart, dragY]);
 
-  const { data: historical = [], isLoading, error } = useQuery<any[]>({
+  const { data: rawHistorical = [], isLoading, error } = useQuery<any[]>({
     queryKey: ["historical-liquidations"],
     queryFn: async () => {
-      // Get last 200 liquidations for historical view
-      const res = await fetch("/api/liquidations?limit=200");
+      // Get last 500 liquidations for historical view
+      const res = await fetch("/api/liquidations?limit=500");
       if (!res.ok) throw new Error("Failed to fetch");
       const data = await res.json();
       console.log("Historical liquidations fetched:", data.length);
@@ -370,6 +370,19 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     refetchInterval: 10000, // Refetch every 10 seconds to stay in sync
     placeholderData: keepPreviousData, // Keep showing previous data while loading
   });
+
+  // Deduplicate historical liquidations
+  const historical = rawHistorical.reduce((acc: any[], liq: any) => {
+    const uniqueKey = `${liq.pair}-${liq.side}-${liq.amount}-${liq.price}-${new Date(liq.timestamp).getTime()}`;
+    const exists = acc.some(existing => {
+      const existingKey = `${existing.pair}-${existing.side}-${existing.amount}-${existing.price}-${new Date(existing.timestamp).getTime()}`;
+      return existingKey === uniqueKey;
+    });
+    if (!exists) {
+      acc.push(liq);
+    }
+    return acc;
+  }, []);
 
   const { data: trades = [], isLoading: isLoadingTrades, error: tradesError } = useQuery<Trade[]>({
     queryKey: ["historical-trades", selectedCredentialId],
@@ -401,7 +414,7 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     return credential?.name || 'Unknown';
   };
 
-  // Calculate percentile for a liquidation based on last 200 liquidations
+  // Calculate percentile for a liquidation based on last 500 liquidations
   const calculatePercentile = (sizeUsd: number): number => {
     const sizes = historical
       .map((l) => parseFloat(l.amount) * parseFloat(l.price))

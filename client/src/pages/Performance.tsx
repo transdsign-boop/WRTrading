@@ -19,7 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useCredentialContext } from "@/lib/credential-context";
-import { Eye, Plus, Trash2, Users } from "lucide-react";
+import { Eye, Plus, Trash2, Users, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -61,6 +61,7 @@ export default function Performance() {
   const [showDetailsDialog, setShowDetailsDialog] = useState(false);
   const [showInvestorDialog, setShowInvestorDialog] = useState(false);
   const [selectedCredentialForInvestors, setSelectedCredentialForInvestors] = useState<string | null>(null);
+  const [expandedConfig, setExpandedConfig] = useState<string | null>(null);
   const [newInvestorName, setNewInvestorName] = useState("");
   const [newInvestorCapital, setNewInvestorCapital] = useState("");
 
@@ -270,18 +271,40 @@ export default function Performance() {
                     <h3 className="text-base font-light tracking-wide text-zinc-950 dark:text-zinc-200">
                       {perf.credentialName}
                     </h3>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setSelectedCredential(perf);
-                        setShowDetailsDialog(true);
-                      }}
-                      className="text-xs text-zinc-500 hover:text-zinc-300"
-                    >
-                      <Eye className="h-3 w-3 mr-1" />
-                      View Settings
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setExpandedConfig(expandedConfig === perf.credentialId ? null : perf.credentialId);
+                        }}
+                        className="text-xs text-zinc-500 hover:text-zinc-300"
+                      >
+                        {expandedConfig === perf.credentialId ? (
+                          <>
+                            <ChevronUp className="h-3 w-3 mr-1" />
+                            Hide Config
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="h-3 w-3 mr-1" />
+                            Show Config
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedCredential(perf);
+                          setShowDetailsDialog(true);
+                        }}
+                        className="text-xs text-zinc-500 hover:text-zinc-300"
+                      >
+                        <Eye className="h-3 w-3 mr-1" />
+                        View All
+                      </Button>
+                    </div>
                   </div>
 
                   {/* Performance Metrics */}
@@ -328,8 +351,8 @@ export default function Performance() {
                     </div>
                   </div>
 
-                  {/* Key Settings */}
-                  {perf.config && (
+                  {/* Key Settings - Collapsible */}
+                  {perf.config && expandedConfig === perf.credentialId && (
                     <div className="mt-6 pt-6 border-t border-zinc-200 dark:border-zinc-800">
                       <div className="text-xs font-light tracking-widest text-zinc-500 mb-4 uppercase">
                         Configuration

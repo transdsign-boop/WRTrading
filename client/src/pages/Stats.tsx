@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useCredentialContext } from "@/lib/credential-context";
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme-provider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 interface PositionStats {
@@ -33,17 +33,17 @@ export default function Stats() {
   const { data: credentials } = useCredentials();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { resolvedTheme } = useTheme();
+  const { theme } = useTheme();
   const [isEditingInitialBalance, setIsEditingInitialBalance] = useState(false);
   const [editedInitialBalance, setEditedInitialBalance] = useState("");
   const [dateRange, setDateRange] = useState<string>("all");
   const [lowWaterMarkResetKey, setLowWaterMarkResetKey] = useState(0);
 
   // Chart colors based on theme
-  const lineColor = resolvedTheme === "light" ? "#000000" : "#ffffff";
-  const tooltipBg = resolvedTheme === "light" ? "#ffffff" : "#18181b";
-  const tooltipBorder = resolvedTheme === "light" ? "#e4e4e7" : "#27272a";
-  const tooltipColor = resolvedTheme === "light" ? "#18181b" : "#fafafa";
+  const lineColor = theme === "light" ? "#000000" : "#ffffff";
+  const tooltipBg = theme === "light" ? "#ffffff" : "#18181b";
+  const tooltipBorder = theme === "light" ? "#e4e4e7" : "#27272a";
+  const tooltipColor = theme === "light" ? "#18181b" : "#fafafa";
 
   const { data: stats } = useQuery<PositionStats>({
     queryKey: ["trading-stats", selectedCredentialId],
@@ -383,7 +383,7 @@ export default function Stats() {
             </Select>
           </div>
           <div className="w-full h-48 md:h-64">
-            <ResponsiveContainer width="100%" height="100%" key={resolvedTheme}>
+            <ResponsiveContainer width="100%" height="100%" key={theme}>
               <LineChart data={filteredPnlHistory} margin={{ top: 5, right: 5, bottom: 5, left: 5 }}>
                 <XAxis
                   dataKey="timestamp"
@@ -407,7 +407,7 @@ export default function Stats() {
                   type="monotone"
                   dataKey="pnl"
                   stroke={lineColor}
-                  strokeWidth={2}
+                  strokeWidth={theme === "light" ? 3 : 2}
                   dot={false}
                   animationDuration={1000}
                 />

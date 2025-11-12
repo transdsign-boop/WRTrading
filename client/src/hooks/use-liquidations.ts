@@ -20,16 +20,16 @@ export function useLiquidations() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Fetch historical liquidations first (last 200 from database)
+    // Fetch historical liquidations first (last 500 from database)
     setIsLoading(true);
-    fetch("/api/liquidations?limit=200")
+    fetch("/api/liquidations?limit=500")
       .then((res) => res.json())
       .then((data) => {
         const historicalLiquidations = data.map((l: any) => ({
           ...l,
           timestamp: new Date(l.timestamp),
         }));
-        // Keep last 200 in memory for percentile calculations
+        // Keep last 500 in memory for percentile calculations
         setLiquidations(historicalLiquidations);
         console.log(`Loaded ${historicalLiquidations.length} historical liquidations from database`);
         setIsLoading(false);
@@ -55,8 +55,13 @@ export function useLiquidations() {
         const message = JSON.parse(event.data);
 
         if (message.type === "liquidation") {
+          const timestamp = new Date(message.data.timestamp);
+
+          // Create a unique identifier based on liquidation data
+          const uniqueId = `${message.data.pair}-${message.data.side}-${message.data.amount}-${message.data.price}-${timestamp.getTime()}`;
+
           const newLiquidation: Liquidation = {
-            id: `${Date.now()}-${Math.random()}`,
+            id: uniqueId,
             pair: message.data.pair,
             side: message.data.side,
             amount: message.data.amount,
@@ -65,12 +70,21 @@ export function useLiquidations() {
             percentile: message.data.percentile,
             isTrackedAsset: message.data.isTrackedAsset,
             isActionable: message.data.isActionable,
-            timestamp: new Date(message.data.timestamp),
+            timestamp: timestamp,
           };
 
           console.log(`📡 Liquidation received: ${newLiquidation.pair} - Actionable: ${newLiquidation.isActionable}`);
-          // Keep up to 200 recent liquidations
-          setLiquidations((prev) => [newLiquidation, ...prev].slice(0, 200));
+
+          // Deduplicate: only add if not already present
+          setLiquidations((prev) => {
+            const exists = prev.some(liq => liq.id === uniqueId);
+            if (exists) {
+              console.log(`⚠️ Duplicate liquidation filtered: ${uniqueId}`);
+              return prev;
+            }
+            // Keep up to 500 recent liquidations
+            return [newLiquidation, ...prev].slice(0, 500);
+          });
         }
       } catch (err) {
         console.error("Error parsing WebSocket message:", err);

@@ -3,6 +3,7 @@ import { useAccount } from "@/hooks/use-account";
 import { useCredentialContext } from "@/lib/credential-context";
 import { ArrowUpRight, ArrowDownRight, Circle, X } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
+import { TradingBotFace } from "@/components/TradingBotFace";
 
 interface Position {
   id: string;
@@ -98,8 +99,8 @@ export default function Home() {
       return res.json();
     },
     enabled: !!selectedCredentialId,
-    refetchInterval: 30000,
-    placeholderData: keepPreviousData,
+    refetchInterval: 10000, // Reduced to 10 seconds for faster updates
+    staleTime: 0, // Always consider data stale so it refetches when account changes
   });
 
   const { data: strategyConfigs = [] } = useQuery<StrategyConfig[]>({
@@ -242,9 +243,16 @@ export default function Home() {
     <div className="space-y-8 md:space-y-12">
       {/* Large PnL Display with Completed Trades Feed */}
       <div className="grid grid-cols-1 md:grid-cols-[1fr_280px] gap-4 md:gap-6">
-        {/* Left: PnL Display */}
+        {/* Left: Bot Face + PnL Display */}
         <div className="text-center space-y-3 md:space-y-4">
-          <div className="flex items-center justify-center gap-2 md:gap-4">
+          <div className="flex items-center justify-center gap-4 md:gap-8">
+            {/* Bot Face */}
+            <TradingBotFace
+              closedPositionsCount={closedPositions.length}
+              lastClosedPosition={closedPositions[0] || null}
+            />
+
+            {/* PnL */}
             <div className={`text-4xl md:text-6xl font-extralight tracking-tight ${isPnlPositive ? "text-lime-400" : "text-red-500"}`}>
               {isPnlPositive ? "+" : ""}${totalPnl.toFixed(2)}
             </div>
@@ -275,7 +283,7 @@ export default function Home() {
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
             onMouseLeave={handleMouseLeave}
-            className={`h-[120px] md:h-[280px] overflow-y-auto space-y-1 ${isDragging ? "cursor-grabbing" : "cursor-grab"} select-none`}
+            className={`h-[60px] md:h-[280px] overflow-y-auto space-y-1 ${isDragging ? "cursor-grabbing" : "cursor-grab"} select-none`}
           >
             {closedPositions.length === 0 ? (
               <div className="text-center py-8 text-zinc-700 dark:text-gray-300 light:text-zinc-600 text-xs">

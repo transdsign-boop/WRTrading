@@ -62,7 +62,7 @@ function FloatingNav() {
 
   return (
     <nav className="fixed top-4 sm:top-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 sm:gap-12 px-4">
-      {navItems.map((item) => {
+      {navItems.map((item, index) => {
         const isActive = location === item.path;
 
         return (
@@ -72,7 +72,7 @@ function FloatingNav() {
                 "text-xs sm:text-sm font-light tracking-wide transition-all duration-300 whitespace-nowrap",
                 isActive
                   ? "text-foreground scale-105"
-                  : "text-zinc-500 hover:text-zinc-300 dark:text-zinc-500 dark:hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
+                  : "text-zinc-500 hover:text-zinc-300 dark:text-zinc-500 dark:hover:text-zinc-300"
               )}
             >
               {item.label}
@@ -81,15 +81,15 @@ function FloatingNav() {
         );
       })}
 
-      {/* Credential Selector */}
+      {/* Account Selector */}
       {credentials.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
-              className="flex items-center gap-1 text-xs sm:text-sm font-light tracking-wide text-zinc-500 hover:text-zinc-300 transition-colors whitespace-nowrap dark:text-zinc-500 dark:hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
+              className="flex items-center gap-1 text-xs sm:text-sm font-light tracking-wide text-zinc-500 hover:text-zinc-300 transition-all duration-300 whitespace-nowrap dark:text-zinc-500 dark:hover:text-zinc-300 hover:scale-110"
             >
-              Credential
-              <ChevronDown className="w-3 h-3" />
+              Account
+              <ChevronDown className="w-3 h-3 transition-transform duration-300 group-hover:rotate-180" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="center" className="bg-zinc-900 border-zinc-800 text-zinc-100 light:bg-white light:border-zinc-300 light:text-black">

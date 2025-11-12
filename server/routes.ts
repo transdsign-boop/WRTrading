@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { AsterClient } from "./aster-client";
-import { insertApiCredentialSchema, type InsertApiCredential, positions } from "@shared/schema";
+import { insertApiCredentialSchema, type InsertApiCredential, positions, assetStrategyConfig } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngineManager } from "./trading/trading-engine-manager";
 import { BalanceSnapshotService } from "./services/balance-snapshot-service";
@@ -770,6 +770,115 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(strategies);
     } catch (error: any) {
       console.error("Error fetching strategies:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Saved Configuration Routes
+
+  // GET /api/saved-configurations - Get all saved configurations
+  app.get("/api/saved-configurations", async (req, res) => {
+    try {
+      const configs = await storage.getSavedConfigurations();
+      res.json(configs);
+    } catch (error: any) {
+      console.error("Error fetching saved configurations:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/saved-configurations - Save current configuration
+  app.post("/api/saved-configurations", async (req, res) => {
+    try {
+      const { name, description, credentialId } = req.body;
+
+      if (!name) {
+        return res.status(400).json({ message: "Configuration name is required" });
+      }
+
+      // Get current global config and strategies for the specified credential
+      const globalConfig = await storage.getTradingConfig(credentialId);
+      const strategies = await storage.getAssetStrategyConfigs(credentialId);
+
+      if (!globalConfig) {
+        return res.status(404).json({ message: "Trading configuration not found" });
+      }
+
+      // Create saved configuration with safe serialization
+      // Don't use custom replacer - let JSON.stringify handle it naturally
+      // Database timestamps are already in ISO format when returned by Drizzle
+      const savedConfig = await storage.createSavedConfiguration({
+        name,
+        description: description || null,
+        globalConfig: JSON.stringify(globalConfig),
+        strategies: JSON.stringify(strategies),
+      });
+
+      res.json(savedConfig);
+    } catch (error: any) {
+      console.error("Error saving configuration:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/saved-configurations/:id/load - Load a saved configuration
+  app.post("/api/saved-configurations/:id/load", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { credentialId } = req.body;
+
+      if (!credentialId) {
+        return res.status(400).json({ message: "Credential ID is required" });
+      }
+
+      const savedConfig = await storage.getSavedConfiguration(id);
+      if (!savedConfig) {
+        return res.status(404).json({ message: "Saved configuration not found" });
+      }
+
+      // Parse the saved configuration
+      const globalConfig = JSON.parse(savedConfig.globalConfig);
+      const strategies = JSON.parse(savedConfig.strategies);
+
+      // Remove all database-managed fields
+      const { id: _, credentialId: __, createdAt: ___, updatedAt: ____, ...cleanGlobalConfig } = globalConfig;
+
+      // Update global config for the specified credential
+      await storage.upsertTradingConfig(cleanGlobalConfig, credentialId);
+
+      // Clear existing strategies for this credential
+      await db.delete(assetStrategyConfig).where(eq(assetStrategyConfig.credentialId, credentialId));
+
+      // Create new strategies for this credential
+      for (const strategy of strategies) {
+        // Remove all database-managed fields from strategy
+        const { id, credentialId: stratCredId, createdAt, updatedAt, ...strategyData } = strategy;
+        await storage.upsertAssetStrategyConfig(
+          { ...strategyData, credentialId },
+          credentialId
+        );
+      }
+
+      res.json({ message: "Configuration loaded successfully" });
+    } catch (error: any) {
+      console.error("Error loading configuration:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // DELETE /api/saved-configurations/:id - Delete a saved configuration
+  app.delete("/api/saved-configurations/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const success = await storage.deleteSavedConfiguration(id);
+
+      if (!success) {
+        return res.status(404).json({ message: "Saved configuration not found" });
+      }
+
+      res.json({ message: "Configuration deleted successfully" });
+    } catch (error: any) {
+      console.error("Error deleting configuration:", error);
       res.status(500).json({ message: error.message });
     }
   });

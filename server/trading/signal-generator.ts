@@ -91,7 +91,6 @@ export class SignalGenerator {
     config: AssetStrategyConfig
   ): number {
     const basePercent = parseFloat(config.basePositionSizePercent);
-    const dcaMultiplier = parseFloat(config.dcaMultiplier);
     const maxPercent = parseFloat(config.maxPositionSizePercent);
     const leverage = config.leverage || 1;
 
@@ -105,8 +104,8 @@ export class SignalGenerator {
     const baseSize = (availableBalance * leverage * basePercent) / 100;
     const maxSize = (availableBalance * leverage * maxPercent) / 100;
 
-    // Apply DCA multiplier and percentile multiplier
-    let positionSize = baseSize * percentileMultiplier * dcaMultiplier;
+    // Apply percentile multiplier only (DCA multiplier applied separately in calculateDcaSize)
+    let positionSize = baseSize * percentileMultiplier;
 
     // Cap at max size
     positionSize = Math.min(positionSize, maxSize);
@@ -225,7 +224,11 @@ export class SignalGenerator {
     }
 
     // Calculate new position size
-    const newSize = this.calculatePositionSize(liquidationSizeUsd, percentile, availableBalance, config);
+    const baseSize = this.calculatePositionSize(liquidationSizeUsd, percentile, availableBalance, config);
+
+    // Apply DCA multiplier for averaging down
+    const dcaMultiplier = parseFloat(config.dcaMultiplier);
+    const newSize = baseSize * dcaMultiplier;
 
     // Calculate final DCA size (minimum of new size or remaining room)
     const dcaSize = Math.min(newSize, remainingRoom);

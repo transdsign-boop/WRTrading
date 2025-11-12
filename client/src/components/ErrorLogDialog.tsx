@@ -71,11 +71,11 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
   const getLevelIcon = (level: string) => {
     switch (level) {
       case "ERROR":
-        return <AlertCircle className="w-4 h-4 text-red-500 dark:text-red-500 light:text-black error-log-icon" />;
+        return <AlertCircle className="w-4 h-4 text-red-500 error-log-icon" />;
       case "WARNING":
-        return <AlertTriangle className="w-4 h-4 text-yellow-500 dark:text-yellow-500 light:text-black warning-log-icon" />;
+        return <AlertTriangle className="w-4 h-4 text-yellow-500 warning-log-icon" />;
       case "INFO":
-        return <Info className="w-4 h-4 text-blue-500 dark:text-blue-500 light:text-black info-log-icon" />;
+        return <Info className="w-4 h-4 text-blue-500 info-log-icon" />;
       default:
         return null;
     }
@@ -84,11 +84,11 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
   const getLevelColor = (level: string) => {
     switch (level) {
       case "ERROR":
-        return "bg-red-500/10 dark:bg-red-500/10 light:bg-white text-red-500 dark:text-red-500 light:text-black border-red-500/20 dark:border-red-500/20 light:border-zinc-400 error-log-badge";
+        return "bg-white dark:bg-red-500/10 text-black dark:text-red-500 border-zinc-300 dark:border-red-500/20 error-log-badge";
       case "WARNING":
-        return "bg-yellow-500/10 dark:bg-yellow-500/10 light:bg-white text-yellow-500 dark:text-yellow-500 light:text-black border-yellow-500/20 dark:border-yellow-500/20 light:border-zinc-400 warning-log-badge";
+        return "bg-white dark:bg-yellow-500/10 text-black dark:text-yellow-500 border-zinc-300 dark:border-yellow-500/20 warning-log-badge";
       case "INFO":
-        return "bg-blue-500/10 dark:bg-blue-500/10 light:bg-white text-blue-500 dark:text-blue-500 light:text-black border-blue-500/20 dark:border-blue-500/20 light:border-zinc-400 info-log-badge";
+        return "bg-white dark:bg-blue-500/10 text-black dark:text-blue-500 border-zinc-300 dark:border-blue-500/20 info-log-badge";
       default:
         return "";
     }
@@ -111,21 +111,21 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
 
         {/* Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
-          <div className="bg-zinc-900 dark:bg-zinc-900 light:bg-zinc-50 rounded-lg p-2 sm:p-3 border border-zinc-800 dark:border-zinc-800 light:border-zinc-400">
-            <div className="text-[10px] sm:text-xs text-zinc-400 dark:text-zinc-400 light:text-zinc-600">Total</div>
-            <div className="text-lg sm:text-xl font-semibold dark:text-white light:text-zinc-950">{data?.counts.total || 0}</div>
+          <div className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-zinc-800">
+            <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-400">Total</div>
+            <div className="text-lg sm:text-xl font-semibold text-zinc-950 dark:text-white">{data?.counts.total || 0}</div>
           </div>
-          <div className="bg-red-500/10 dark:bg-red-500/10 light:bg-white rounded-lg p-2 sm:p-3 border border-red-500/20 dark:border-red-500/20 light:border-zinc-400 error-log-card">
-            <div className="text-[10px] sm:text-xs text-red-400 dark:text-red-400 light:text-zinc-600 error-log-label">Errors</div>
-            <div className="text-lg sm:text-xl font-semibold text-red-500 dark:text-red-500 light:text-black error-log-count">{data?.counts.errors || 0}</div>
+          <div className="bg-white dark:bg-red-500/10 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-red-500/20">
+            <div className="text-[10px] sm:text-xs text-zinc-950 dark:text-red-400">Errors</div>
+            <div className="text-lg sm:text-xl font-semibold text-zinc-950 dark:text-red-500">{data?.counts.errors || 0}</div>
           </div>
-          <div className="bg-yellow-500/10 dark:bg-yellow-500/10 light:bg-white rounded-lg p-2 sm:p-3 border border-yellow-500/20 dark:border-yellow-500/20 light:border-zinc-400 warning-log-card">
-            <div className="text-[10px] sm:text-xs text-yellow-400 dark:text-yellow-400 light:text-zinc-600 warning-log-label">Warnings</div>
-            <div className="text-lg sm:text-xl font-semibold text-yellow-500 dark:text-yellow-500 light:text-black warning-log-count">{data?.counts.warnings || 0}</div>
+          <div className="bg-white dark:bg-yellow-500/10 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-yellow-500/20">
+            <div className="text-[10px] sm:text-xs text-zinc-950 dark:text-yellow-400">Warnings</div>
+            <div className="text-lg sm:text-xl font-semibold text-zinc-950 dark:text-yellow-500">{data?.counts.warnings || 0}</div>
           </div>
-          <div className="bg-blue-500/10 dark:bg-blue-500/10 light:bg-white rounded-lg p-2 sm:p-3 border border-blue-500/20 dark:border-blue-500/20 light:border-zinc-400 info-log-card">
-            <div className="text-[10px] sm:text-xs text-blue-400 dark:text-blue-400 light:text-zinc-600 info-log-label">Info</div>
-            <div className="text-lg sm:text-xl font-semibold text-blue-500 dark:text-blue-500 light:text-black info-log-count">{data?.counts.info || 0}</div>
+          <div className="bg-white dark:bg-blue-500/10 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-blue-500/20">
+            <div className="text-[10px] sm:text-xs text-zinc-950 dark:text-blue-400">Info</div>
+            <div className="text-lg sm:text-xl font-semibold text-zinc-950 dark:text-blue-500">{data?.counts.info || 0}</div>
           </div>
         </div>
 
@@ -165,17 +165,17 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
 
           {/* Log List */}
           <TabsContent value={selectedLevel} className="m-0">
-            <ScrollArea className="h-[300px] sm:h-[400px] rounded-md border border-zinc-800 dark:border-zinc-800 light:border-zinc-400 bg-zinc-950 dark:bg-zinc-950 light:bg-white">
+            <ScrollArea className="h-[300px] sm:h-[400px] rounded-md border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-950">
               <div className="p-2 sm:p-4 space-y-2">
                 {filteredLogs.length === 0 ? (
-                  <div className="text-center text-zinc-500 dark:text-zinc-500 light:text-zinc-600 py-8 text-xs sm:text-sm">
+                  <div className="text-center text-zinc-600 dark:text-zinc-500 py-8 text-xs sm:text-sm">
                     No logs found
                   </div>
                 ) : (
                   filteredLogs.map((log) => (
                     <div
                       key={log.id}
-                      className="bg-zinc-900 dark:bg-zinc-900 light:bg-zinc-50 rounded-lg p-2 sm:p-3 border border-zinc-800 dark:border-zinc-800 light:border-zinc-400 hover:border-zinc-700 dark:hover:border-zinc-700 light:hover:border-zinc-300 transition-colors"
+                      className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 transition-colors"
                     >
                       <div className="flex items-start gap-2 sm:gap-3">
                         <div className="flex-shrink-0">{getLevelIcon(log.level)}</div>
@@ -184,28 +184,28 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
                             <Badge variant="outline" className={`${getLevelColor(log.level)} text-[10px] sm:text-xs`}>
                               {log.level}
                             </Badge>
-                            <Badge variant="outline" className="text-zinc-400 dark:text-zinc-400 light:text-zinc-600 text-[10px] sm:text-xs log-category-badge">
+                            <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-category-badge">
                               {log.category}
                             </Badge>
                             {log.symbol && (
-                              <Badge variant="outline" className="text-zinc-400 dark:text-zinc-400 light:text-zinc-600 text-[10px] sm:text-xs log-symbol-badge">
+                              <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-symbol-badge">
                                 {log.symbol}
                               </Badge>
                             )}
-                            <span className="text-[10px] sm:text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-600 ml-auto whitespace-nowrap">
+                            <span className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500 ml-auto whitespace-nowrap">
                               {formatTimestamp(log.timestamp)}
                             </span>
                           </div>
-                          <div className="text-xs sm:text-sm font-medium text-zinc-200 dark:text-zinc-200 light:text-zinc-900 mb-1 break-words">
+                          <div className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-200 mb-1 break-words">
                             {log.message}
                           </div>
                           {log.details && (
-                            <div className="text-[10px] sm:text-xs text-zinc-400 dark:text-zinc-400 light:text-zinc-600 font-mono bg-zinc-950 dark:bg-zinc-950 light:bg-white rounded p-2 mt-2 overflow-x-auto border dark:border-zinc-800 light:border-zinc-400 break-all">
+                            <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-400 font-mono bg-white dark:bg-zinc-950 rounded p-2 mt-2 overflow-x-auto border border-zinc-300 dark:border-zinc-800 break-all">
                               {log.details}
                             </div>
                           )}
                           {log.positionId && (
-                            <div className="text-[10px] sm:text-xs text-zinc-500 dark:text-zinc-500 light:text-zinc-600 mt-1">
+                            <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500 mt-1">
                               Position: {log.positionId}
                             </div>
                           )}

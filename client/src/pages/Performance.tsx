@@ -1,10 +1,15 @@
-import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -13,25 +18,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Plus, Pencil, Trash2, TrendingUp, TrendingDown } from "lucide-react";
+import { useCredentialContext } from "@/lib/credential-context";
+import { Eye, Plus, Trash2, Users } from "lucide-react";
+import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { Badge } from "@/components/ui/badge";
 
 interface PerformanceData {
   credentialId: string;
@@ -40,19 +30,17 @@ interface PerformanceData {
   currentBalance: number;
   pnl: number;
   pnlPercent: number;
-  startDate: string;
-  daysSince: number;
-  isActive: boolean;
-  tradingEnabled: boolean;
+  maxDrawdown: number;
+  maxDrawdownPercent: number;
+  config?: any;
+  strategies?: any[];
 }
 
 interface Investor {
   id: string;
   name: string;
-  email: string | null;
-  notes: string | null;
-  createdAt: string;
-  updatedAt: string;
+  email?: string;
+  notes?: string;
 }
 
 interface InvestorAllocation {
@@ -61,43 +49,95 @@ interface InvestorAllocation {
   credentialId: string;
   allocatedCapital: string;
   startDate: string;
-  endDate: string | null;
-  notes: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface Credential {
-  id: string;
-  name: string;
-  exchange: string;
-  isActive: boolean;
-  createdAt: string;
+  endDate?: string;
+  investor?: Investor;
 }
 
 export default function Performance() {
+  const { credentials } = useCredentialContext();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [investorDialogOpen, setInvestorDialogOpen] = useState(false);
-  const [allocationDialogOpen, setAllocationDialogOpen] = useState(false);
-  const [editingInvestor, setEditingInvestor] = useState<Investor | null>(null);
-  const [newInvestor, setNewInvestor] = useState({ name: "", email: "", notes: "" });
-  const [newAllocation, setNewAllocation] = useState({
-    investorId: "",
-    credentialId: "",
-    allocatedCapital: "",
-    notes: "",
-  });
-  const [selectedCredentialForAllocations, setSelectedCredentialForAllocations] = useState<string | null>(null);
+  const [selectedCredential, setSelectedCredential] = useState<PerformanceData | null>(null);
+  const [showDetailsDialog, setShowDetailsDialog] = useState(false);
+  const [showInvestorDialog, setShowInvestorDialog] = useState(false);
+  const [selectedCredentialForInvestors, setSelectedCredentialForInvestors] = useState<string | null>(null);
+  const [newInvestorName, setNewInvestorName] = useState("");
+  const [newInvestorCapital, setNewInvestorCapital] = useState("");
 
-  // Fetch performance data
-  const { data: performanceData = [], isLoading: performanceLoading } = useQuery<PerformanceData[]>({
-    queryKey: ["performance-credentials"],
+  // Fetch performance data by getting current balance for each credential
+  const { data: performanceData = [], isLoading } = useQuery<PerformanceData[]>({
+    queryKey: ["performance-credentials", credentials.map(c => c.id)],
     queryFn: async () => {
-      const res = await fetch("/api/performance/credentials");
-      if (!res.ok) throw new Error("Failed to fetch performance data");
-      return res.json();
+      const results: PerformanceData[] = [];
+
+      for (const credential of credentials) {
+        try {
+          // Fetch current account info, config, strategies, and balance history for this credential
+          const [accountResponse, configResponse, strategiesResponse, balanceHistoryResponse] = await Promise.all([
+            fetch(`/api/account?credentialId=${credential.id}`),
+            fetch(`/api/trading/config?credentialId=${credential.id}`),
+            fetch(`/api/trading/strategies?credentialId=${credential.id}`),
+            fetch(`/api/trading/pnl-history?credentialId=${credential.id}`),
+          ]);
+
+          if (!accountResponse.ok) continue;
+
+          const accountData = await accountResponse.json();
+          const config = configResponse.ok ? await configResponse.json() : null;
+          const strategies = strategiesResponse.ok ? await strategiesResponse.json() : [];
+          const balanceHistory = balanceHistoryResponse.ok ? await balanceHistoryResponse.json() : [];
+
+          const currentBalance = parseFloat(accountData.totalBalance);
+          const initialBalance = accountData.initialBalance ? parseFloat(accountData.initialBalance) : currentBalance;
+          const pnl = currentBalance - initialBalance;
+          const pnlPercent = initialBalance > 0 ? (pnl / initialBalance) * 100 : 0;
+
+          // Calculate max drawdown - lowest point from initial balance
+          let maxDrawdown = 0;
+          let maxDrawdownPercent = 0;
+          let lowestBalance = initialBalance;
+
+          if (balanceHistory.length > 0) {
+            // Find the lowest balance point
+            for (const snapshot of balanceHistory) {
+              const balance = snapshot.pnl;
+              if (balance < lowestBalance) {
+                lowestBalance = balance;
+              }
+            }
+
+            // Calculate drawdown from initial to lowest
+            maxDrawdown = initialBalance - lowestBalance;
+            maxDrawdownPercent = initialBalance > 0 ? (maxDrawdown / initialBalance) * 100 : 0;
+          }
+
+          // Also check current balance in case it's the lowest
+          if (currentBalance < lowestBalance) {
+            lowestBalance = currentBalance;
+            maxDrawdown = initialBalance - lowestBalance;
+            maxDrawdownPercent = initialBalance > 0 ? (maxDrawdown / initialBalance) * 100 : 0;
+          }
+
+          results.push({
+            credentialId: credential.id,
+            credentialName: credential.name,
+            initialBalance,
+            currentBalance,
+            pnl,
+            pnlPercent,
+            maxDrawdown,
+            maxDrawdownPercent,
+            config,
+            strategies,
+          });
+        } catch (error) {
+          console.error(`Failed to fetch performance for ${credential.name}:`, error);
+        }
+      }
+
+      return results;
     },
+    enabled: credentials.length > 0,
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 
@@ -105,551 +145,607 @@ export default function Performance() {
   const { data: investors = [] } = useQuery<Investor[]>({
     queryKey: ["investors"],
     queryFn: async () => {
-      const res = await fetch("/api/investors");
-      if (!res.ok) throw new Error("Failed to fetch investors");
-      return res.json();
+      const response = await fetch("/api/investors");
+      if (!response.ok) throw new Error("Failed to fetch investors");
+      return response.json();
     },
   });
 
-  // Fetch allocations (filtered by selected credential)
+  // Fetch investor allocations for selected credential
   const { data: allocations = [] } = useQuery<InvestorAllocation[]>({
-    queryKey: ["investor-allocations", selectedCredentialForAllocations],
+    queryKey: ["investor-allocations", selectedCredentialForInvestors],
     queryFn: async () => {
-      const url = selectedCredentialForAllocations
-        ? `/api/investor-allocations?credentialId=${selectedCredentialForAllocations}`
-        : "/api/investor-allocations";
-      const res = await fetch(url);
-      if (!res.ok) throw new Error("Failed to fetch allocations");
-      return res.json();
+      if (!selectedCredentialForInvestors) return [];
+      const response = await fetch(`/api/investor-allocations?credentialId=${selectedCredentialForInvestors}`);
+      if (!response.ok) throw new Error("Failed to fetch allocations");
+      const data = await response.json();
+
+      // Fetch investor details for each allocation
+      const allocationsWithInvestors = await Promise.all(
+        data.map(async (allocation: InvestorAllocation) => {
+          const investorResponse = await fetch(`/api/investors`);
+          const investors = await investorResponse.json();
+          const investor = investors.find((inv: Investor) => inv.id === allocation.investorId);
+          return { ...allocation, investor };
+        })
+      );
+      return allocationsWithInvestors;
     },
-    enabled: true,
+    enabled: !!selectedCredentialForInvestors,
   });
 
-  // Fetch credentials for allocation selection
-  const { data: credentials = [] } = useQuery<Credential[]>({
-    queryKey: ["credentials"],
-    queryFn: async () => {
-      const res = await fetch("/api/credentials");
-      if (!res.ok) throw new Error("Failed to fetch credentials");
-      return res.json();
-    },
-  });
-
-  // Create investor mutation
-  const createInvestorMutation = useMutation({
-    mutationFn: async (investor: { name: string; email: string; notes: string }) => {
-      const res = await fetch("/api/investors", {
+  // Create investor and allocation mutation
+  const addInvestorMutation = useMutation({
+    mutationFn: async ({ name, capital, credentialId }: { name: string; capital: string; credentialId: string }) => {
+      // First, create the investor
+      const investorResponse = await fetch("/api/investors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(investor),
+        body: JSON.stringify({ name }),
       });
-      if (!res.ok) throw new Error("Failed to create investor");
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["investors"] });
-      setInvestorDialogOpen(false);
-      setNewInvestor({ name: "", email: "", notes: "" });
-      toast({ title: "Success", description: "Investor created successfully" });
-    },
-    onError: (error: Error) => {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    },
-  });
+      if (!investorResponse.ok) throw new Error("Failed to create investor");
+      const investor = await investorResponse.json();
 
-  // Delete investor mutation
-  const deleteInvestorMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await fetch(`/api/investors/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete investor");
-      return res.json();
+      // Then, create the allocation
+      const allocationResponse = await fetch("/api/investor-allocations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          investorId: investor.id,
+          credentialId,
+          allocatedCapital: capital,
+        }),
+      });
+      if (!allocationResponse.ok) throw new Error("Failed to create allocation");
+      return allocationResponse.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["investors"] });
       queryClient.invalidateQueries({ queryKey: ["investor-allocations"] });
-      toast({ title: "Success", description: "Investor deleted successfully" });
-    },
-    onError: (error: Error) => {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    },
-  });
-
-  // Create allocation mutation
-  const createAllocationMutation = useMutation({
-    mutationFn: async (allocation: {
-      investorId: string;
-      credentialId: string;
-      allocatedCapital: string;
-      notes: string;
-    }) => {
-      const res = await fetch("/api/investor-allocations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(allocation),
+      setNewInvestorName("");
+      setNewInvestorCapital("");
+      toast({
+        title: "Investor Added",
+        description: "Investor has been added successfully",
       });
-      if (!res.ok) throw new Error("Failed to create allocation");
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["investor-allocations"] });
-      setAllocationDialogOpen(false);
-      setNewAllocation({ investorId: "", credentialId: "", allocatedCapital: "", notes: "" });
-      toast({ title: "Success", description: "Allocation created successfully" });
     },
     onError: (error: Error) => {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
     },
   });
 
   // Delete allocation mutation
   const deleteAllocationMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await fetch(`/api/investor-allocations/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete allocation");
-      return res.json();
+    mutationFn: async (allocationId: string) => {
+      const response = await fetch(`/api/investor-allocations/${allocationId}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error("Failed to delete allocation");
+      return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["investor-allocations"] });
-      toast({ title: "Success", description: "Allocation deleted successfully" });
+      toast({
+        title: "Investor Removed",
+        description: "Investor allocation has been removed",
+      });
     },
     onError: (error: Error) => {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
     },
   });
 
-  // Calculate investor performance
-  const getInvestorPerformance = (allocation: InvestorAllocation) => {
-    const credentialPerf = performanceData.find((p) => p.credentialId === allocation.credentialId);
-    if (!credentialPerf) return null;
-
-    const allocatedAmount = parseFloat(allocation.allocatedCapital);
-    const proportionOfTotal = credentialPerf.initialBalance > 0
-      ? allocatedAmount / credentialPerf.initialBalance
-      : 0;
-    const investorPnl = credentialPerf.pnl * proportionOfTotal;
-    const investorCurrentValue = allocatedAmount + investorPnl;
-
-    return {
-      allocatedAmount,
-      currentValue: investorCurrentValue,
-      pnl: investorPnl,
-      pnlPercent: credentialPerf.pnlPercent,
-    };
-  };
-
   return (
-    <div className="space-y-6">
-      {/* Credentials Performance Snapshot */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Account Performance</CardTitle>
-          <CardDescription className="dark:text-gray-300">
-            Overview of all trading credentials with P&L tracking
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {performanceLoading ? (
-            <div className="text-center py-8 text-muted-foreground dark:text-gray-300">
+    <div className="space-y-12">
+      <div>
+        <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase mb-8">
+          Overall Performance
+        </h2>
+
+        <div className="space-y-6">
+          {isLoading ? (
+            <div className="text-center text-zinc-500 py-8">
               Loading performance data...
             </div>
           ) : performanceData.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground dark:text-gray-300">
-              No credentials found
+            <div className="text-center text-zinc-500 py-8">
+              No performance data available
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-8">
               {performanceData.map((perf) => (
                 <div
                   key={perf.credentialId}
-                  className="p-4 rounded-lg border hover-elevate"
+                  className="pb-6 border-b border-zinc-200 dark:border-zinc-800 last:border-0"
                 >
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-3">
-                      <h3 className="font-semibold dark:text-white">{perf.credentialName}</h3>
-                      <Badge variant={perf.tradingEnabled ? "default" : "secondary"}>
-                        {perf.tradingEnabled ? "Trading" : "Inactive"}
-                      </Badge>
+                  <div className="flex items-center justify-between mb-6">
+                    <h3 className="text-base font-light tracking-wide text-zinc-950 dark:text-zinc-200">
+                      {perf.credentialName}
+                    </h3>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedCredential(perf);
+                        setShowDetailsDialog(true);
+                      }}
+                      className="text-xs text-zinc-500 hover:text-zinc-300"
+                    >
+                      <Eye className="h-3 w-3 mr-1" />
+                      View Settings
+                    </Button>
+                  </div>
+
+                  {/* Performance Metrics */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
+                    <div>
+                      <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                        Starting Account
+                      </div>
+                      <div className="text-lg font-semibold text-zinc-950 dark:text-zinc-200">
+                        ${perf.initialBalance.toFixed(2)}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {perf.pnl >= 0 ? (
-                        <TrendingUp className="w-4 h-4 text-green-500" />
-                      ) : (
-                        <TrendingDown className="w-4 h-4 text-red-500" />
-                      )}
+                    <div>
+                      <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                        Current Account
+                      </div>
+                      <div className="text-lg font-semibold text-zinc-950 dark:text-zinc-200">
+                        ${perf.currentBalance.toFixed(2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                        PnL ($)
+                      </div>
+                      <div className={`text-lg font-semibold ${
+                        perf.pnl >= 0
+                          ? "text-lime-600 dark:text-lime-400"
+                          : "text-red-600 dark:text-red-400"
+                      }`}>
+                        {perf.pnl >= 0 ? "+" : ""}${perf.pnl.toFixed(2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                        PnL (%)
+                      </div>
+                      <div className={`text-lg font-semibold ${
+                        perf.pnlPercent >= 0
+                          ? "text-lime-600 dark:text-lime-400"
+                          : "text-red-600 dark:text-red-400"
+                      }`}>
+                        {perf.pnlPercent >= 0 ? "+" : ""}{perf.pnlPercent.toFixed(2)}%
+                      </div>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-sm">
-                    <div>
-                      <p className="text-muted-foreground dark:text-gray-400 text-xs">Initial Balance</p>
-                      <p className="font-mono font-semibold dark:text-white">
-                        ${perf.initialBalance.toFixed(2)}
-                      </p>
+                  {/* Key Settings */}
+                  {perf.config && (
+                    <div className="mt-6 pt-6 border-t border-zinc-200 dark:border-zinc-800">
+                      <div className="text-xs font-light tracking-widest text-zinc-500 mb-4 uppercase">
+                        Configuration
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm mb-4">
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">Max Positions</div>
+                          <div className="font-medium text-zinc-950 dark:text-zinc-200">
+                            {perf.config.maxConcurrentPositions || "N/A"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">Max Capital/Asset</div>
+                          <div className="font-medium text-zinc-950 dark:text-zinc-200">
+                            {perf.config.maxCapitalPerAssetPercent || "N/A"}%
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">Max Drawdown</div>
+                          <div className={`font-medium ${
+                            perf.maxDrawdownPercent > 0
+                              ? "text-red-600 dark:text-red-400"
+                              : "text-zinc-950 dark:text-zinc-200"
+                          }`}>
+                            {perf.maxDrawdownPercent > 0 ? "-" : ""}{perf.maxDrawdownPercent.toFixed(2)}%
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">Active Assets</div>
+                          <div className="font-medium text-zinc-950 dark:text-zinc-200">
+                            {perf.strategies?.filter((s: any) => s.enabled).length || 0} / {perf.strategies?.length || 0}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">Base Position Size</div>
+                          <div className="font-medium text-zinc-950 dark:text-zinc-200">
+                            {perf.strategies?.[0]?.basePositionSizePercent || "N/A"}%
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">Max Position Size</div>
+                          <div className="font-medium text-zinc-950 dark:text-zinc-200">
+                            {perf.strategies?.[0]?.maxPositionSizePercent || "N/A"}%
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">DCA Multiplier</div>
+                          <div className="font-medium text-zinc-950 dark:text-zinc-200">
+                            {perf.strategies?.[0]?.dcaMultiplier || "N/A"}x
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-500">Trading Status</div>
+                          <div className={`font-medium ${
+                            perf.config.enabled
+                              ? "text-lime-600 dark:text-lime-400"
+                              : "text-zinc-600 dark:text-zinc-500"
+                          }`}>
+                            {perf.config.enabled ? "Enabled" : "Disabled"}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-muted-foreground dark:text-gray-400 text-xs">Current Balance</p>
-                      <p className="font-mono font-semibold dark:text-white">
-                        ${perf.currentBalance.toFixed(2)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-muted-foreground dark:text-gray-400 text-xs">P&L</p>
-                      <p
-                        className={`font-mono font-semibold ${
-                          perf.pnl >= 0 ? "text-green-500" : "text-red-500"
-                        }`}
-                      >
-                        {perf.pnl >= 0 ? "+" : ""}${perf.pnl.toFixed(2)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-muted-foreground dark:text-gray-400 text-xs">P&L %</p>
-                      <p
-                        className={`font-mono font-semibold ${
-                          perf.pnlPercent >= 0 ? "text-green-500" : "text-red-500"
-                        }`}
-                      >
-                        {perf.pnlPercent >= 0 ? "+" : ""}
-                        {perf.pnlPercent.toFixed(2)}%
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-muted-foreground dark:text-gray-400 text-xs">Days Trading</p>
-                      <p className="font-mono font-semibold dark:text-white">
-                        {perf.daysSince} days
-                      </p>
-                    </div>
-                  </div>
+                  )}
                 </div>
               ))}
+
+              {/* Total Summary */}
+              {performanceData.length > 1 && (() => {
+                const totalInitial = performanceData.reduce((sum, p) => sum + p.initialBalance, 0);
+                const totalCurrent = performanceData.reduce((sum, p) => sum + p.currentBalance, 0);
+                const totalPnl = totalCurrent - totalInitial;
+                const totalPnlPercent = totalInitial > 0 ? (totalPnl / totalInitial) * 100 : 0;
+
+                return (
+                  <div className="pt-8 mt-8 border-t-2 border-zinc-300 dark:border-zinc-700">
+                    <h3 className="text-base font-light tracking-wide text-zinc-950 dark:text-zinc-200 mb-6">
+                      Combined Total
+                    </h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-6">
+                      <div>
+                        <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                          Total Starting
+                        </div>
+                        <div className="text-xl font-bold text-zinc-950 dark:text-zinc-200">
+                          ${totalInitial.toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                          Total Current
+                        </div>
+                        <div className="text-xl font-bold text-zinc-950 dark:text-zinc-200">
+                          ${totalCurrent.toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                          Total PnL ($)
+                        </div>
+                        <div className={`text-xl font-bold ${
+                          totalPnl >= 0
+                            ? "text-lime-600 dark:text-lime-400"
+                            : "text-red-600 dark:text-red-400"
+                        }`}>
+                          {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-xs text-zinc-600 dark:text-zinc-500 mb-1">
+                          Total PnL (%)
+                        </div>
+                        <div className={`text-xl font-bold ${
+                          totalPnlPercent >= 0
+                            ? "text-lime-600 dark:text-lime-400"
+                            : "text-red-600 dark:text-red-400"
+                        }`}>
+                          {totalPnlPercent >= 0 ? "+" : ""}{totalPnlPercent.toFixed(2)}%
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
-        </CardContent>
-      </Card>
-
-      {/* Investor Management Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Investors List */}
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle>Investors</CardTitle>
-                <CardDescription className="dark:text-gray-300">
-                  Manage investor accounts
-                </CardDescription>
-              </div>
-              <Dialog open={investorDialogOpen} onOpenChange={setInvestorDialogOpen}>
-                <DialogTrigger asChild>
-                  <Button size="sm" variant="outline">
-                    <Plus className="w-4 h-4 mr-2" />
-                    Add Investor
-                  </Button>
-                </DialogTrigger>
-                <DialogContent className="dark:bg-zinc-900 dark:border-zinc-800">
-                  <DialogHeader>
-                    <DialogTitle className="dark:text-white">Add New Investor</DialogTitle>
-                    <DialogDescription className="dark:text-gray-400">
-                      Create a new investor profile for tracking allocations
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="space-y-4">
-                    <div>
-                      <Label htmlFor="investor-name" className="dark:text-white">Name</Label>
-                      <Input
-                        id="investor-name"
-                        value={newInvestor.name}
-                        onChange={(e) => setNewInvestor({ ...newInvestor, name: e.target.value })}
-                        placeholder="Investor name"
-                        className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="investor-email" className="dark:text-white">Email (optional)</Label>
-                      <Input
-                        id="investor-email"
-                        type="email"
-                        value={newInvestor.email}
-                        onChange={(e) => setNewInvestor({ ...newInvestor, email: e.target.value })}
-                        placeholder="investor@example.com"
-                        className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="investor-notes" className="dark:text-white">Notes (optional)</Label>
-                      <Textarea
-                        id="investor-notes"
-                        value={newInvestor.notes}
-                        onChange={(e) => setNewInvestor({ ...newInvestor, notes: e.target.value })}
-                        placeholder="Additional notes..."
-                        className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
-                      />
-                    </div>
-                  </div>
-                  <DialogFooter>
-                    <Button
-                      onClick={() => createInvestorMutation.mutate(newInvestor)}
-                      disabled={!newInvestor.name || createInvestorMutation.isPending}
-                    >
-                      Create Investor
-                    </Button>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              {investors.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground dark:text-gray-300">
-                  No investors yet. Add one to get started.
-                </div>
-              ) : (
-                investors.map((investor) => (
-                  <div
-                    key={investor.id}
-                    className="flex items-center justify-between p-3 rounded-lg border hover-elevate"
-                  >
-                    <div className="flex-1">
-                      <p className="font-semibold dark:text-white">{investor.name}</p>
-                      {investor.email && (
-                        <p className="text-sm text-muted-foreground dark:text-gray-400">
-                          {investor.email}
-                        </p>
-                      )}
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        if (confirm(`Delete investor ${investor.name}? This will also delete all their allocations.`)) {
-                          deleteInvestorMutation.mutate(investor.id);
-                        }
-                      }}
-                    >
-                      <Trash2 className="w-4 h-4 text-red-500" />
-                    </Button>
-                  </div>
-                ))
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Allocations List */}
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle>Investor Allocations</CardTitle>
-                <CardDescription className="dark:text-gray-300">
-                  Track capital allocations per investor
-                </CardDescription>
-              </div>
-              <Dialog open={allocationDialogOpen} onOpenChange={setAllocationDialogOpen}>
-                <DialogTrigger asChild>
-                  <Button size="sm" variant="outline" disabled={investors.length === 0}>
-                    <Plus className="w-4 h-4 mr-2" />
-                    Add Allocation
-                  </Button>
-                </DialogTrigger>
-                <DialogContent className="dark:bg-zinc-900 dark:border-zinc-800">
-                  <DialogHeader>
-                    <DialogTitle className="dark:text-white">Add Allocation</DialogTitle>
-                    <DialogDescription className="dark:text-gray-400">
-                      Assign capital to an investor for a specific credential
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="space-y-4">
-                    <div>
-                      <Label htmlFor="allocation-investor" className="dark:text-white">Investor</Label>
-                      <Select
-                        value={newAllocation.investorId}
-                        onValueChange={(value) =>
-                          setNewAllocation({ ...newAllocation, investorId: value })
-                        }
-                      >
-                        <SelectTrigger className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white">
-                          <SelectValue placeholder="Select investor" />
-                        </SelectTrigger>
-                        <SelectContent className="dark:bg-zinc-800 dark:border-zinc-700">
-                          {investors.map((inv) => (
-                            <SelectItem key={inv.id} value={inv.id} className="dark:text-white">
-                              {inv.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <Label htmlFor="allocation-credential" className="dark:text-white">Credential</Label>
-                      <Select
-                        value={newAllocation.credentialId}
-                        onValueChange={(value) =>
-                          setNewAllocation({ ...newAllocation, credentialId: value })
-                        }
-                      >
-                        <SelectTrigger className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white">
-                          <SelectValue placeholder="Select credential" />
-                        </SelectTrigger>
-                        <SelectContent className="dark:bg-zinc-800 dark:border-zinc-700">
-                          {credentials.map((cred) => (
-                            <SelectItem key={cred.id} value={cred.id} className="dark:text-white">
-                              {cred.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <Label htmlFor="allocation-capital" className="dark:text-white">Allocated Capital ($)</Label>
-                      <Input
-                        id="allocation-capital"
-                        type="number"
-                        step="0.01"
-                        value={newAllocation.allocatedCapital}
-                        onChange={(e) =>
-                          setNewAllocation({ ...newAllocation, allocatedCapital: e.target.value })
-                        }
-                        placeholder="1000.00"
-                        className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="allocation-notes" className="dark:text-white">Notes (optional)</Label>
-                      <Textarea
-                        id="allocation-notes"
-                        value={newAllocation.notes}
-                        onChange={(e) =>
-                          setNewAllocation({ ...newAllocation, notes: e.target.value })
-                        }
-                        placeholder="Additional notes..."
-                        className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
-                      />
-                    </div>
-                  </div>
-                  <DialogFooter>
-                    <Button
-                      onClick={() => createAllocationMutation.mutate(newAllocation)}
-                      disabled={
-                        !newAllocation.investorId ||
-                        !newAllocation.credentialId ||
-                        !newAllocation.allocatedCapital ||
-                        createAllocationMutation.isPending
-                      }
-                    >
-                      Create Allocation
-                    </Button>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="mb-4">
-              <Label className="dark:text-white text-sm">Filter by Credential</Label>
-              <Select
-                value={selectedCredentialForAllocations || "all"}
-                onValueChange={(value) =>
-                  setSelectedCredentialForAllocations(value === "all" ? null : value)
-                }
-              >
-                <SelectTrigger className="dark:bg-zinc-800 dark:border-zinc-700 dark:text-white">
-                  <SelectValue placeholder="All credentials" />
-                </SelectTrigger>
-                <SelectContent className="dark:bg-zinc-800 dark:border-zinc-700">
-                  <SelectItem value="all" className="dark:text-white">
-                    All credentials
-                  </SelectItem>
-                  {credentials.map((cred) => (
-                    <SelectItem key={cred.id} value={cred.id} className="dark:text-white">
-                      {cred.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              {allocations.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground dark:text-gray-300">
-                  No allocations yet. Add one to get started.
-                </div>
-              ) : (
-                allocations.map((allocation) => {
-                  const investor = investors.find((inv) => inv.id === allocation.investorId);
-                  const credential = credentials.find((cred) => cred.id === allocation.credentialId);
-                  const performance = getInvestorPerformance(allocation);
-
-                  return (
-                    <div
-                      key={allocation.id}
-                      className="p-3 rounded-lg border hover-elevate"
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <div>
-                          <p className="font-semibold dark:text-white">{investor?.name || "Unknown"}</p>
-                          <p className="text-sm text-muted-foreground dark:text-gray-400">
-                            {credential?.name || "Unknown"}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            if (confirm(`Delete this allocation for ${investor?.name}?`)) {
-                              deleteAllocationMutation.mutate(allocation.id);
-                            }
-                          }}
-                        >
-                          <Trash2 className="w-4 h-4 text-red-500" />
-                        </Button>
-                      </div>
-                      {performance && (
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div>
-                            <p className="text-muted-foreground dark:text-gray-400">Allocated</p>
-                            <p className="font-mono font-semibold dark:text-white">
-                              ${performance.allocatedAmount.toFixed(2)}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-muted-foreground dark:text-gray-400">Current Value</p>
-                            <p className="font-mono font-semibold dark:text-white">
-                              ${performance.currentValue.toFixed(2)}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-muted-foreground dark:text-gray-400">P&L</p>
-                            <p
-                              className={`font-mono font-semibold ${
-                                performance.pnl >= 0 ? "text-green-500" : "text-red-500"
-                              }`}
-                            >
-                              {performance.pnl >= 0 ? "+" : ""}${performance.pnl.toFixed(2)}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-muted-foreground dark:text-gray-400">P&L %</p>
-                            <p
-                              className={`font-mono font-semibold ${
-                                performance.pnlPercent >= 0 ? "text-green-500" : "text-red-500"
-                              }`}
-                            >
-                              {performance.pnlPercent >= 0 ? "+" : ""}
-                              {performance.pnlPercent.toFixed(2)}%
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        </div>
       </div>
+
+      {/* Investor Ledger */}
+      <div>
+        <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase mb-8">
+          Investor Ledger
+        </h2>
+
+        <div className="space-y-8">
+          {performanceData.map((perf) => {
+            // Get allocations for this credential
+            const credAllocations = selectedCredentialForInvestors === perf.credentialId ? allocations : [];
+            const totalAllocated = credAllocations.reduce((sum, a) => sum + parseFloat(a.allocatedCapital), 0);
+
+            return (
+              <div key={perf.credentialId} className="pb-6 border-b border-zinc-200 dark:border-zinc-800 last:border-0">
+                <div className="flex items-center justify-between mb-6">
+                  <h3 className="text-base font-light tracking-wide text-zinc-950 dark:text-zinc-200">
+                    {perf.credentialName}
+                  </h3>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      if (selectedCredentialForInvestors === perf.credentialId) {
+                        setSelectedCredentialForInvestors(null);
+                      } else {
+                        setSelectedCredentialForInvestors(perf.credentialId);
+                      }
+                    }}
+                    className="text-xs text-zinc-500 hover:text-zinc-300"
+                  >
+                    <Users className="h-4 w-4 mr-1" />
+                    {selectedCredentialForInvestors === perf.credentialId ? "Hide" : "Manage"}
+                  </Button>
+                </div>
+
+                  {selectedCredentialForInvestors === perf.credentialId && (
+                    <>
+                      {/* Add Investor Form */}
+                      <div className="mb-6 pb-6 border-b border-zinc-200 dark:border-zinc-800">
+                        <h4 className="text-xs font-light tracking-widest text-zinc-500 uppercase mb-4">Add Investor</h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <div>
+                            <Label htmlFor="investor-name" className="text-xs">Investor Name</Label>
+                            <Input
+                              id="investor-name"
+                              placeholder="John Doe"
+                              value={newInvestorName}
+                              onChange={(e) => setNewInvestorName(e.target.value)}
+                              className="h-8 text-sm"
+                            />
+                          </div>
+                          <div>
+                            <Label htmlFor="investor-capital" className="text-xs">Allocated Capital ($)</Label>
+                            <Input
+                              id="investor-capital"
+                              type="number"
+                              placeholder="1000"
+                              value={newInvestorCapital}
+                              onChange={(e) => setNewInvestorCapital(e.target.value)}
+                              className="h-8 text-sm"
+                            />
+                          </div>
+                          <div className="flex items-end">
+                            <Button
+                              size="sm"
+                              onClick={() => addInvestorMutation.mutate({
+                                name: newInvestorName,
+                                capital: newInvestorCapital,
+                                credentialId: perf.credentialId,
+                              })}
+                              disabled={!newInvestorName || !newInvestorCapital || addInvestorMutation.isPending}
+                              className="h-8 w-full"
+                            >
+                              <Plus className="h-3 w-3 mr-1" />
+                              Add
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Investor List */}
+                      {credAllocations.length > 0 ? (
+                        <div className="border border-zinc-200 dark:border-zinc-800 rounded overflow-hidden">
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead>Investor</TableHead>
+                                <TableHead className="text-right">Capital</TableHead>
+                                <TableHead className="text-right">Ownership</TableHead>
+                                <TableHead className="text-right">Current Value</TableHead>
+                                <TableHead className="text-right">Profit/Loss</TableHead>
+                                <TableHead className="w-[50px]"></TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {credAllocations.map((allocation) => {
+                                const capital = parseFloat(allocation.allocatedCapital);
+                                const ownership = totalAllocated > 0 ? (capital / totalAllocated) * 100 : 0;
+                                const currentValue = (perf.currentBalance * ownership) / 100;
+                                const profit = currentValue - capital;
+                                const profitPercent = capital > 0 ? (profit / capital) * 100 : 0;
+
+                                return (
+                                  <TableRow key={allocation.id}>
+                                    <TableCell className="font-medium">{allocation.investor?.name || "Unknown"}</TableCell>
+                                    <TableCell className="text-right">${capital.toFixed(2)}</TableCell>
+                                    <TableCell className="text-right">{ownership.toFixed(2)}%</TableCell>
+                                    <TableCell className="text-right font-medium">${currentValue.toFixed(2)}</TableCell>
+                                    <TableCell className="text-right">
+                                      <span className={`font-medium ${
+                                        profit >= 0
+                                          ? "text-lime-600 dark:text-lime-400"
+                                          : "text-red-600 dark:text-red-400"
+                                      }`}>
+                                        {profit >= 0 ? "+" : ""}${profit.toFixed(2)} ({profitPercent >= 0 ? "+" : ""}{profitPercent.toFixed(2)}%)
+                                      </span>
+                                    </TableCell>
+                                    <TableCell>
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => deleteAllocationMutation.mutate(allocation.id)}
+                                        disabled={deleteAllocationMutation.isPending}
+                                        className="h-7 w-7 p-0"
+                                      >
+                                        <Trash2 className="h-3 w-3 text-red-500" />
+                                      </Button>
+                                    </TableCell>
+                                  </TableRow>
+                                );
+                              })}
+                            </TableBody>
+                          </Table>
+                        </div>
+                      ) : (
+                        <div className="text-center text-zinc-500 py-8 text-sm font-light">
+                          No investors added yet
+                        </div>
+                      )}
+                    </>
+                  )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Settings Details Dialog */}
+      <Dialog open={showDetailsDialog} onOpenChange={setShowDetailsDialog}>
+        <DialogContent className="max-w-4xl max-h-[80vh]">
+          <DialogHeader>
+            <DialogTitle>Settings Details</DialogTitle>
+            <DialogDescription>
+              Complete configuration and strategy details for {selectedCredential?.credentialName}
+            </DialogDescription>
+          </DialogHeader>
+          {selectedCredential && (
+            <ScrollArea className="max-h-[60vh] pr-4">
+              <div className="space-y-6 py-4">
+                {/* Global Configuration */}
+                {selectedCredential.config && (
+                  <div className="space-y-3">
+                    <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
+                      Global Settings
+                    </h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-300 dark:border-zinc-800">
+                      <div>
+                        <span className="text-xs text-zinc-600 dark:text-zinc-500">Max Concurrent Positions</span>
+                        <p className="font-medium text-zinc-950 dark:text-zinc-200">
+                          {selectedCredential.config.maxConcurrentPositions}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-xs text-zinc-600 dark:text-zinc-500">Max Capital Per Asset</span>
+                        <p className="font-medium text-zinc-950 dark:text-zinc-200">
+                          {selectedCredential.config.maxCapitalPerAssetPercent}%
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-xs text-zinc-600 dark:text-zinc-500">Max Drawdown</span>
+                        <p className={`font-medium ${
+                          selectedCredential.maxDrawdownPercent > 0
+                            ? "text-red-600 dark:text-red-400"
+                            : "text-zinc-950 dark:text-zinc-200"
+                        }`}>
+                          {selectedCredential.maxDrawdownPercent > 0 ? "-" : ""}{selectedCredential.maxDrawdownPercent.toFixed(2)}%
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-xs text-zinc-600 dark:text-zinc-500">Hedge Mode</span>
+                        <p className="font-medium text-zinc-950 dark:text-zinc-200">
+                          {selectedCredential.config.hedgeModeEnabled ? "Enabled" : "Disabled"}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-xs text-zinc-600 dark:text-zinc-500">Trading Status</span>
+                        <p className="font-medium text-zinc-950 dark:text-zinc-200">
+                          {selectedCredential.config.enabled ? "Enabled" : "Disabled"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Asset Strategies */}
+                {selectedCredential.strategies && selectedCredential.strategies.length > 0 && (
+                  <div className="space-y-3">
+                    <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
+                      Asset Strategies ({selectedCredential.strategies.length})
+                    </h4>
+                    <div className="space-y-2">
+                      {selectedCredential.strategies.map((strategy: any, idx: number) => (
+                        <div
+                          key={idx}
+                          className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-300 dark:border-zinc-800"
+                        >
+                          <div className="flex items-center justify-between mb-3">
+                            <h5 className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.symbol}</h5>
+                            <span className={`text-xs px-2 py-1 rounded-full ${
+                              strategy.enabled
+                                ? "bg-lime-500/10 text-black dark:text-lime-400 border border-zinc-300 dark:border-lime-500/20"
+                                : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-300 dark:border-zinc-700"
+                            }`}>
+                              {strategy.enabled ? "Enabled" : "Disabled"}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-3 text-sm">
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Leverage</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.leverage}x</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Margin Type</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200 capitalize">{strategy.marginType}</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Base Position</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.basePositionSizePercent}%</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Take Profit</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.takeProfitPercent}%</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Stop Loss</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.stopLossPercent}%</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">DCA Multiplier</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.dcaMultiplier}x</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Max Position</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.maxPositionSizePercent}%</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Min Percentile</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.minLiquidationPercentile}</p>
+                            </div>
+                            <div>
+                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Cooldown</span>
+                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.cooldownSeconds}s</p>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </ScrollArea>
+          )}
+          <div className="flex justify-end">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setShowDetailsDialog(false);
+                setSelectedCredential(null);
+              }}
+            >
+              Close
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

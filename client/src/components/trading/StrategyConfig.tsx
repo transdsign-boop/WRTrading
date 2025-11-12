@@ -352,7 +352,7 @@ export function StrategyConfig() {
             </Badge>
             <span className="text-sm font-medium">{selectedCredential.name}</span>
           </div>
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-zinc-950 dark:text-zinc-400">
             Settings on this page are specific to this credential
           </p>
         </div>

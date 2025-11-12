@@ -154,6 +154,17 @@ export const investorAllocations = pgTable("investor_allocations", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+// Saved configurations - save/load trading configs and strategies
+export const savedConfigurations = pgTable("saved_configurations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(), // User-friendly name for this configuration
+  description: text("description"), // Optional description
+  globalConfig: text("global_config").notNull(), // JSON string of TradingConfig
+  strategies: text("strategies").notNull(), // JSON string of AssetStrategyConfig[]
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 export const insertApiCredentialSchema = createInsertSchema(apiCredentials).omit({
   id: true,
   createdAt: true,
@@ -256,3 +267,12 @@ export type Investor = typeof investors.$inferSelect;
 
 export type InsertInvestorAllocation = z.infer<typeof insertInvestorAllocationSchema>;
 export type InvestorAllocation = typeof investorAllocations.$inferSelect;
+
+export const insertSavedConfigurationSchema = createInsertSchema(savedConfigurations).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertSavedConfiguration = z.infer<typeof insertSavedConfigurationSchema>;
+export type SavedConfiguration = typeof savedConfigurations.$inferSelect;

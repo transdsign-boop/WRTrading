@@ -756,6 +756,17 @@ export class PositionMonitor {
         if (!exchangePos) {
           console.log(`🔄 Position ${dbPos.symbol} ${dbPos.side} not on exchange - verifying close...`);
 
+          // Check if we already recorded a closing trade for this position
+          const positionTrades = await storage.getTradesByPosition(dbPos.id, this.credentialId!);
+          const alreadyHasClosingTrade = positionTrades.some(t =>
+            t.tradeType === "TAKE_PROFIT" || t.tradeType === "STOP_LOSS" || t.tradeType === "HUMAN_TRADE"
+          );
+
+          if (alreadyHasClosingTrade && dbPos.status === "CLOSED") {
+            console.log(`✓ Position ${dbPos.symbol} ${dbPos.side} already has closing trade recorded - skipping duplicate`);
+            continue;
+          }
+
           // Get final P&L from position
           const currentPrice = await this.orderExecutor!.getCurrentPrice(dbPos.symbol);
           if (currentPrice) {

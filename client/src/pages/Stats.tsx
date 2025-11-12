@@ -96,6 +96,14 @@ export default function Stats() {
     const now = new Date();
 
     switch (dateRange) {
+      case "1h":
+        return itemDate >= new Date(now.getTime() - 1 * 60 * 60 * 1000);
+      case "4h":
+        return itemDate >= new Date(now.getTime() - 4 * 60 * 60 * 1000);
+      case "8h":
+        return itemDate >= new Date(now.getTime() - 8 * 60 * 60 * 1000);
+      case "12h":
+        return itemDate >= new Date(now.getTime() - 12 * 60 * 60 * 1000);
       case "1d":
         return itemDate >= new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
       case "2d":
@@ -360,6 +368,10 @@ export default function Stats() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value="1h">Last 1 hour</SelectItem>
+                <SelectItem value="4h">Last 4 hours</SelectItem>
+                <SelectItem value="8h">Last 8 hours</SelectItem>
+                <SelectItem value="12h">Last 12 hours</SelectItem>
                 <SelectItem value="1d">Last 24 hours</SelectItem>
                 <SelectItem value="2d">Last 2 days</SelectItem>
                 <SelectItem value="3d">Last 3 days</SelectItem>

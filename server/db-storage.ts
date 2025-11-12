@@ -22,6 +22,8 @@ import {
   type InsertInvestor,
   type InvestorAllocation,
   type InsertInvestorAllocation,
+  type SavedConfiguration,
+  type InsertSavedConfiguration,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -33,6 +35,7 @@ import {
   balanceSnapshots,
   investors,
   investorAllocations,
+  savedConfigurations,
 } from "@shared/schema";
 import { eq, desc, sql, and, gte } from "drizzle-orm";
 import type { IStorage } from "./storage";
@@ -585,6 +588,34 @@ export class DbStorage implements IStorage {
 
   async deleteInvestorAllocation(id: string): Promise<boolean> {
     const result = await db.delete(investorAllocations).where(eq(investorAllocations.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  // Saved Configurations
+  async getSavedConfigurations(): Promise<SavedConfiguration[]> {
+    return db.select().from(savedConfigurations).orderBy(desc(savedConfigurations.createdAt));
+  }
+
+  async getSavedConfiguration(id: string): Promise<SavedConfiguration | undefined> {
+    const results = await db.select().from(savedConfigurations).where(eq(savedConfigurations.id, id)).limit(1);
+    return results[0];
+  }
+
+  async createSavedConfiguration(config: InsertSavedConfiguration): Promise<SavedConfiguration> {
+    const result = await db.insert(savedConfigurations).values(config).returning();
+    return result[0];
+  }
+
+  async updateSavedConfiguration(id: string, config: Partial<InsertSavedConfiguration>): Promise<SavedConfiguration | undefined> {
+    const result = await db.update(savedConfigurations)
+      .set({ ...config, updatedAt: new Date() })
+      .where(eq(savedConfigurations.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async deleteSavedConfiguration(id: string): Promise<boolean> {
+    const result = await db.delete(savedConfigurations).where(eq(savedConfigurations.id, id));
     return result.rowCount ? result.rowCount > 0 : false;
   }
 }

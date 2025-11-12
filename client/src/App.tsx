@@ -9,12 +9,12 @@ import { CredentialProvider, useCredentialContext } from "@/lib/credential-conte
 import Home from "@/pages/Home";
 import Stats from "@/pages/Stats";
 import Performance from "@/pages/Performance";
-import InnerWorkings from "@/pages/InnerWorkings";
+import Settings from "@/pages/Settings";
 import NotFound from "@/pages/not-found";
 import { LiveLiquidations } from "@/components/LiveLiquidations";
 import { PositionNotifications } from "@/components/PositionNotifications";
 import { cn } from "@/lib/utils";
-import { Play, Square, FileText, Sun, Moon, ChevronDown } from "lucide-react";
+import { Play, Square, Bell, Sun, Moon, ChevronDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useTheme } from "@/lib/theme-provider";
 import { useGlobalErrorHandler } from "@/hooks/use-global-error-handler";
@@ -41,7 +41,7 @@ const navItems = [
   { path: "/", label: "Active Trades" },
   { path: "/stats", label: "Stats" },
   { path: "/performance", label: "Performance" },
-  { path: "/inner-workings", label: "Settings" },
+  { path: "/settings", label: "Settings" },
 ];
 
 function Router() {
@@ -50,7 +50,7 @@ function Router() {
       <Route path="/" component={Home} />
       <Route path="/stats" component={Stats} />
       <Route path="/performance" component={Performance} />
-      <Route path="/inner-workings" component={InnerWorkings} />
+      <Route path="/settings" component={Settings} />
       <Route component={NotFound} />
     </Switch>
   );
@@ -142,19 +142,18 @@ function CompactTradingControls() {
     refetchInterval: 20000,
   });
 
-  // Check for recent errors (last 30 minutes)
-  const { data: errorData } = useQuery<{ logs: any[]; counts: { total: number; errors?: number } }>({
+  // Check for errors
+  const { data: errorData } = useQuery<{ logs: any[]; counts: { total: number; errors: number; warnings: number; info: number } }>({
     queryKey: ["error-logs-status"],
     queryFn: async () => {
-      const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-      const res = await fetch(`/api/trading/error-logs?limit=1&since=${thirtyMinutesAgo}`);
+      const res = await fetch(`/api/trading/error-logs`);
       if (!res.ok) throw new Error("Failed to fetch error logs");
       return res.json();
     },
     refetchInterval: 30000, // Check every 30 seconds
   });
 
-  const hasRecentErrors = (errorData?.logs?.length ?? 0) > 0;
+  const hasErrors = (errorData?.counts?.errors ?? 0) > 0;
 
   // Find the status for the currently selected credential
   const selectedEngineStatus = engineStatuses.find(
@@ -280,16 +279,20 @@ function CompactTradingControls() {
         <TooltipTrigger asChild>
           <button
             onClick={() => setShowErrorLog(true)}
-            className={hasRecentErrors
-              ? "flex items-center gap-1 text-xs text-red-500 hover:text-red-400 transition-colors"
-              : "flex items-center gap-1 text-xs text-zinc-700 hover:text-zinc-300 transition-colors dark:text-zinc-700 dark:hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
-            }
+            className="p-0 border-0 bg-transparent hover:bg-transparent focus:bg-transparent active:bg-transparent"
           >
-            <FileText className="w-3 h-3" />
+            <Bell
+              className={hasErrors
+                ? "w-4 h-4 text-red-500 hover:text-red-400 transition-colors"
+                : "w-4 h-4 text-zinc-900 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
+              }
+              fill="none"
+              strokeWidth={2}
+            />
           </button>
         </TooltipTrigger>
         <TooltipContent>
-          <p>View Error Logs{hasRecentErrors ? " (Recent errors detected)" : ""}</p>
+          <p>View Error Logs{hasErrors ? " (Errors detected)" : ""}</p>
         </TooltipContent>
       </Tooltip>
 

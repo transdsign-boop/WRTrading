@@ -55,7 +55,14 @@
       "Bash(cut:*)",
       "Bash(timeout 3 curl:*)",
       "Bash(npx drizzle-kit push --force)",
-      "Bash(timeout 10 curl:*)"
+      "Bash(timeout 10 curl:*)",
+      "Bash(/home/runner/workspace/client/src/pages/Performance.tsx)",
+      "Bash(if [ -f /tmp/server.log ])",
+      "Bash(then tail -100 /tmp/server.log)",
+      "Bash(else echo \"Server not running\")",
+      "Bash(fi)",
+      "Bash(else echo \"No server log found\")",
+      "Bash(then tail -50 /tmp/server.log)"
     ],
     "deny": [],
     "ask": []

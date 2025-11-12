@@ -19,6 +19,8 @@ import {
   type InsertInvestor,
   type InvestorAllocation,
   type InsertInvestorAllocation,
+  type SavedConfiguration,
+  type InsertSavedConfiguration,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -95,6 +97,13 @@ export interface IStorage {
   createInvestorAllocation(allocation: InsertInvestorAllocation): Promise<InvestorAllocation>;
   updateInvestorAllocation(id: string, allocation: Partial<InsertInvestorAllocation>): Promise<InvestorAllocation | undefined>;
   deleteInvestorAllocation(id: string): Promise<boolean>;
+
+  // Saved Configurations
+  getSavedConfigurations(): Promise<SavedConfiguration[]>;
+  getSavedConfiguration(id: string): Promise<SavedConfiguration | undefined>;
+  createSavedConfiguration(config: InsertSavedConfiguration): Promise<SavedConfiguration>;
+  updateSavedConfiguration(id: string, config: Partial<InsertSavedConfiguration>): Promise<SavedConfiguration | undefined>;
+  deleteSavedConfiguration(id: string): Promise<boolean>;
 }
 
 import { DbStorage } from "./db-storage";

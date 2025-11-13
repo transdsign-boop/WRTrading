@@ -213,6 +213,7 @@ export class TpSlManager {
         quantity: qtyStr,
         price: priceStr,
         timeInForce: 'GTC',
+        reduceOnly: true, // CRITICAL: Prevents margin lock-up
       };
 
       if (hedgeModeEnabled) {
@@ -256,6 +257,7 @@ export class TpSlManager {
         quantity: qtyStr,
         stopPrice: stopPriceStr,
         timeInForce: 'GTC',
+        reduceOnly: true, // CRITICAL: Prevents margin lock-up
       };
 
       if (hedgeModeEnabled) {

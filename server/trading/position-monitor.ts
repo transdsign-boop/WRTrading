@@ -434,10 +434,21 @@ export class PositionMonitor {
       const livePositionSize = Math.abs(parseFloat(livePosition.positionAmt));
       const side = position.side as "LONG" | "SHORT";
 
-      // Get strategy config to calculate TP/SL percentages (CRITICAL: Use this engine's credential ID)
-      const strategyConfig = await storage.getAssetStrategyConfig(position.symbol, this.credentialId!);
+      // Get strategy config to calculate TP/SL percentages using the POSITION'S credential ID
+      if (!position.credentialId) {
+        console.error(`❌ Position ${position.symbol} has no credentialId`);
+        return;
+      }
+
+      const strategyConfig = await storage.getAssetStrategyConfig(position.symbol, position.credentialId);
       if (!strategyConfig) {
-        console.error(`❌ No strategy config found for ${position.symbol}`);
+        console.error(`❌ No strategy config found for ${position.symbol} on credential ${position.credentialId}`);
+        return;
+      }
+
+      // Only place TP/SL if the strategy is currently enabled
+      if (!strategyConfig.enabled) {
+        console.log(`⏸️  Strategy for ${position.symbol} is disabled - skipping TP/SL placement`);
         return;
       }
 
@@ -1138,6 +1149,207 @@ export class PositionMonitor {
   }
 
   /**
+   * Reconcile TP/SL orders - ensures ALL positions have correct TP/SL orders placed
+   * This is a comprehensive check that verifies orders exist on exchange and match strategy settings
+   * Runs every 1 minute for maximum safety
+   */
+  async reconcileTpSlOrders(): Promise<void> {
+    if (!this.asterClient) {
+      console.warn('⚠️  Aster client not initialized, skipping TP/SL reconciliation');
+      return;
+    }
+
+    // Check if we're banned
+    if (this.isBanned && Date.now() < this.bannedUntil) {
+      const remainingTime = Math.ceil((this.bannedUntil - Date.now()) / 1000);
+      console.warn(`⏸️  Skipping TP/SL reconciliation - IP banned for ${remainingTime} more seconds`);
+      return;
+    }
+
+    try {
+      console.log(`🔍 [${this.credentialId?.slice(0, 8)}] Starting TP/SL reconciliation...`);
+
+      // Get all open positions for this credential
+      const openPositions = await storage.getOpenPositions(this.credentialId!);
+
+      if (openPositions.length === 0) {
+        console.log(`   No open positions to reconcile`);
+        return;
+      }
+
+      console.log(`   Checking ${openPositions.length} position(s)...`);
+
+      // Fetch all exchange positions and orders ONCE for efficiency
+      const exchangePositions = await this.asterClient.getPositions();
+      const allOpenOrdersBySymbol = new Map<string, any[]>();
+      const symbols = new Set(openPositions.map(p => p.symbol));
+
+      for (const symbol of symbols) {
+        try {
+          const orders = await this.asterClient.getOpenOrders(symbol);
+          allOpenOrdersBySymbol.set(symbol, orders);
+        } catch (error: any) {
+          console.error(`   ⚠️ Failed to fetch orders for ${symbol}: ${error.message}`);
+        }
+      }
+
+      let fixed = 0;
+      let verified = 0;
+      let skipped = 0;
+
+      for (const position of openPositions) {
+        try {
+          // Verify position has credentialId
+          if (!position.credentialId) {
+            console.error(`   ❌ Position ${position.symbol} has no credentialId, skipping`);
+            skipped++;
+            continue;
+          }
+
+          // Get strategy config for THIS position's account
+          const strategyConfig = await storage.getAssetStrategyConfig(position.symbol, position.credentialId);
+
+          if (!strategyConfig) {
+            console.log(`   ⚠️ No strategy config for ${position.symbol} on credential ${position.credentialId.slice(0, 8)}, skipping`);
+            skipped++;
+            continue;
+          }
+
+          // Skip if strategy is disabled
+          if (!strategyConfig.enabled) {
+            console.log(`   ⏸️  Strategy for ${position.symbol} is disabled, skipping`);
+            skipped++;
+            continue;
+          }
+
+          // Find the LIVE exchange position
+          const livePosition = exchangePositions.find(pos => {
+            const matchesSymbol = pos.symbol === position.symbol;
+            const hasPosition = parseFloat(pos.positionAmt) !== 0;
+
+            // In hedge mode, match position side
+            if (pos.positionSide && pos.positionSide !== "BOTH") {
+              return matchesSymbol && hasPosition && pos.positionSide === position.side;
+            }
+
+            // In one-way mode, match by position amount direction
+            const isLong = parseFloat(pos.positionAmt) > 0;
+            const matchesSide = (position.side === "LONG" && isLong) || (position.side === "SHORT" && !isLong);
+            return matchesSymbol && hasPosition && matchesSide;
+          });
+
+          if (!livePosition) {
+            console.log(`   ⚠️ Position ${position.symbol} ${position.side} not found on exchange (likely closed), skipping`);
+            skipped++;
+            continue;
+          }
+
+          // Get open orders for this symbol
+          const openOrders = allOpenOrdersBySymbol.get(position.symbol) || [];
+
+          // Check for existing TP/SL orders
+          const side = position.side as "LONG" | "SHORT";
+          const closeSide = side === "LONG" ? "SELL" : "BUY";
+
+          const tpOrder = openOrders.find(o =>
+            o.side === closeSide &&
+            (o.type === "TAKE_PROFIT_MARKET" || o.type === "TAKE_PROFIT") &&
+            o.positionSide === position.side
+          );
+
+          const slOrder = openOrders.find(o =>
+            o.side === closeSide &&
+            (o.type === "STOP_MARKET" || o.type === "STOP") &&
+            o.positionSide === position.side
+          );
+
+          // Calculate expected TP/SL from strategy config
+          const liveEntryPrice = parseFloat(livePosition.entryPrice);
+          const livePositionSize = Math.abs(parseFloat(livePosition.positionAmt));
+          const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+          const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+          let expectedTpPrice: number;
+          let expectedSlPrice: number;
+
+          if (side === "LONG") {
+            expectedTpPrice = liveEntryPrice * (1 + tpPercent / 100);
+            expectedSlPrice = liveEntryPrice * (1 - slPercent / 100);
+          } else {
+            expectedTpPrice = liveEntryPrice * (1 - tpPercent / 100);
+            expectedSlPrice = liveEntryPrice * (1 + slPercent / 100);
+          }
+
+          // If both orders exist, verify they match strategy settings
+          if (tpOrder && slOrder) {
+            const actualTpPrice = parseFloat(tpOrder.stopPrice || tpOrder.price);
+            const actualSlPrice = parseFloat(slOrder.stopPrice || slOrder.price);
+
+            // Check if prices match (within 0.1% tolerance for rounding)
+            const tpMatches = Math.abs((actualTpPrice - expectedTpPrice) / expectedTpPrice) < 0.001;
+            const slMatches = Math.abs((actualSlPrice - expectedSlPrice) / expectedSlPrice) < 0.001;
+
+            if (tpMatches && slMatches) {
+              verified++;
+              continue;
+            }
+
+            // Orders exist but prices don't match - need to update
+            console.log(`   🔄 ${position.symbol} ${position.side}: TP/SL prices don't match strategy settings`);
+            console.log(`      Expected: TP=$${expectedTpPrice.toFixed(4)} (${tpPercent}%), SL=$${expectedSlPrice.toFixed(4)} (${slPercent}%)`);
+            console.log(`      Actual: TP=$${actualTpPrice.toFixed(4)}, SL=$${actualSlPrice.toFixed(4)}`);
+          } else {
+            // Orders are missing or incomplete
+            console.log(`   🔧 ${position.symbol} ${position.side}: Missing ${!tpOrder ? 'TP' : ''} ${!slOrder ? 'SL' : ''} orders`);
+          }
+
+          // Place/update TP/SL orders with correct prices from strategy config
+          if (this.orderExecutor) {
+            const result = await this.orderExecutor.cleanupAndPlaceTpSlOrders(
+              position.symbol,
+              side,
+              livePositionSize,
+              expectedTpPrice,
+              expectedSlPrice
+            );
+
+            // Update position with correct order IDs and prices
+            await storage.updatePosition(position.id, {
+              entryPrice: liveEntryPrice.toString(),
+              currentSize: livePositionSize.toString(),
+              takeProfitPrice: expectedTpPrice.toString(),
+              stopLossPrice: expectedSlPrice.toString(),
+              takeProfitOrderId: result.takeProfitOrderId,
+              stopLossOrderId: result.stopLossOrderId,
+            });
+
+            console.log(`   ✅ Updated ${position.symbol} ${position.side}: TP=${result.takeProfitOrderId} ($${expectedTpPrice.toFixed(4)}), SL=${result.stopLossOrderId} ($${expectedSlPrice.toFixed(4)})`);
+            fixed++;
+          } else {
+            console.error(`   ❌ No order executor available to fix ${position.symbol}`);
+            skipped++;
+          }
+
+        } catch (error: any) {
+          if (error.message.includes("no longer exists on exchange")) {
+            console.log(`   ℹ️ ${position.symbol} position closed during reconciliation`);
+          } else {
+            console.error(`   ❌ Error reconciling ${position.symbol}:`, error.message);
+            errorLogger.logError("TP_SL_RECONCILIATION", `Failed to reconcile ${position.symbol}`, error.message, position.symbol, undefined, this.credentialId);
+          }
+          skipped++;
+        }
+      }
+
+      console.log(`✅ [${this.credentialId?.slice(0, 8)}] Reconciliation complete: ${verified} verified, ${fixed} fixed, ${skipped} skipped`);
+
+    } catch (error: any) {
+      console.error(`❌ Error in TP/SL reconciliation:`, error.message);
+      errorLogger.logError("TP_SL_RECONCILIATION", "Reconciliation failed", error.message, undefined, undefined, this.credentialId);
+    }
+  }
+
+  /**
    * Update TP/SL orders for all positions based on current entry prices
    * This runs every 5 minutes to adjust TP/SL after DCA entries
    */
@@ -1173,14 +1385,22 @@ export class PositionMonitor {
         allOpenOrdersBySymbol.set(symbol, orders);
       }
 
-      // Get all strategy configs to recalculate TP/SL (CRITICAL: Use this engine's credential ID)
-      const allConfigs = await storage.getAssetStrategyConfigs(this.credentialId!);
-
       for (const position of openPositions) {
         try {
-          // Find strategy config for this symbol
-          const strategyConfig = allConfigs.find(c => c.symbol === position.symbol);
+          // Get strategy config for THIS position's credential and symbol
+          if (!position.credentialId) {
+            console.error(`❌ Position ${position.symbol} has no credentialId, skipping TP/SL update`);
+            continue;
+          }
+
+          const strategyConfig = await storage.getAssetStrategyConfig(position.symbol, position.credentialId);
           if (!strategyConfig) {
+            continue;
+          }
+
+          // Only update TP/SL if the strategy is enabled for this account
+          if (!strategyConfig.enabled) {
+            console.log(`⏸️  Strategy for ${position.symbol} on credential ${position.credentialId} is disabled - skipping TP/SL update`);
             continue;
           }
 

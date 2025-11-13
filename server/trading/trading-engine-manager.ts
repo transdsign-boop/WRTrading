@@ -22,6 +22,8 @@ export class TradingEngineManager {
   private engines: Map<string, EngineInstance> = new Map();
   private connectedClients: Set<WebSocket> = new Set();
   private sharedLiquidationWs: WebSocket | null = null;
+  private globalReconciliationInterval: NodeJS.Timeout | null = null;
+  private readonly RECONCILIATION_INTERVAL_MS = 60000; // 1 minute
 
   /**
    * Initialize all engines from stored credentials
@@ -59,6 +61,7 @@ export class TradingEngineManager {
       // Create a SINGLE shared liquidation WebSocket for ALL engines
       if (this.engines.size > 0) {
         this.initializeSharedLiquidationStream();
+        this.startGlobalReconciliation();
       }
     } catch (error: any) {
       console.error("Failed to initialize Trading Engine Manager:", error);
@@ -382,13 +385,6 @@ export class TradingEngineManager {
   }
 
   /**
-   * Get a specific engine instance
-   */
-  getEngine(credentialId: string): TradingEngine | null {
-    return this.engines.get(credentialId)?.tradingEngine || null;
-  }
-
-  /**
    * Register a WebSocket client for broadcasts
    */
   addWebSocketClient(client: WebSocket): void {
@@ -403,10 +399,72 @@ export class TradingEngineManager {
   }
 
   /**
+   * Start global TP/SL reconciliation for all accounts
+   * Runs every 1 minute to ensure all positions have correct TP/SL orders
+   */
+  private startGlobalReconciliation(): void {
+    console.log(`🔍 Starting global TP/SL reconciliation (runs every ${this.RECONCILIATION_INTERVAL_MS / 1000}s)`);
+
+    // Run immediately on startup
+    this.reconcileAllAccounts();
+
+    // Then run on interval
+    this.globalReconciliationInterval = setInterval(() => {
+      this.reconcileAllAccounts();
+    }, this.RECONCILIATION_INTERVAL_MS);
+  }
+
+  /**
+   * Reconcile TP/SL orders for ALL accounts
+   * Checks every position across all credentials and ensures TP/SL orders are correctly placed
+   */
+  private async reconcileAllAccounts(): Promise<void> {
+    try {
+      console.log(`\n🔍 ===== GLOBAL TP/SL RECONCILIATION START =====`);
+      console.log(`   Checking ${this.engines.size} account(s)...`);
+
+      const promises = [];
+
+      // Run reconciliation for all engines in parallel
+      for (const [credentialId, instance] of this.engines) {
+        if (instance.isRunning && instance.tradingEngine) {
+          const promise = instance.tradingEngine.reconcileTpSlOrders()
+            .catch((error: any) => {
+              console.error(`❌ Reconciliation failed for ${instance.credentialName}:`, error.message);
+              errorLogger.logError(
+                "GLOBAL_RECONCILIATION",
+                `Failed to reconcile ${instance.credentialName}`,
+                error.message,
+                undefined,
+                undefined,
+                credentialId
+              );
+            });
+          promises.push(promise);
+        }
+      }
+
+      await Promise.all(promises);
+      console.log(`✅ ===== GLOBAL TP/SL RECONCILIATION COMPLETE =====\n`);
+
+    } catch (error: any) {
+      console.error(`❌ Error in global reconciliation:`, error.message);
+      errorLogger.logError("GLOBAL_RECONCILIATION", "Global reconciliation failed", error.message);
+    }
+  }
+
+  /**
    * Stop all engines
    */
   async stopAll(): Promise<void> {
     console.log("🛑 Stopping all trading engines...");
+
+    // Stop global reconciliation
+    if (this.globalReconciliationInterval) {
+      clearInterval(this.globalReconciliationInterval);
+      this.globalReconciliationInterval = null;
+      console.log("🔍 Stopped global TP/SL reconciliation");
+    }
 
     for (const [credentialId, instance] of this.engines) {
       try {

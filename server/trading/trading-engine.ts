@@ -798,4 +798,15 @@ export class TradingEngine {
     }
   }
 
+  /**
+   * Reconcile TP/SL orders for all positions under this engine's credential
+   * Called by the global reconciliation process every minute
+   */
+  async reconcileTpSlOrders(): Promise<void> {
+    if (!this.isRunning) {
+      return;
+    }
+    await this.positionMonitor.reconcileTpSlOrders();
+  }
+
 }

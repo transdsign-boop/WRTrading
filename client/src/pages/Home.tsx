@@ -544,6 +544,10 @@ export default function Home() {
               }
               progress = Math.max(0, Math.min(100, progress)); // Clamp between 0-100
 
+              // Calculate actual TP/SL percentage from ENTRY price (to verify strategy settings)
+              const tpPercentFromEntry = ((tpPrice - entryPrice) / entryPrice) * 100;
+              const slPercentFromEntry = Math.abs((slPrice - entryPrice) / entryPrice) * 100;
+
               return (
                 <div
                   key={position.id}
@@ -613,11 +617,21 @@ export default function Home() {
                       />
                     </div>
                     <div className="flex justify-between text-[10px] text-zinc-700">
-                      <span className="text-red-500/60">SL</span>
+                      <div className="text-left">
+                        <div className="text-red-500/60">SL</div>
+                        <div className="text-[9px] text-red-500/50">
+                          -{slPercentFromEntry.toFixed(2)}%
+                        </div>
+                      </div>
                       <span className={progress > 50 ? "text-lime-400/60" : "text-red-500/60"}>
                         {priceChange >= 0 ? "+" : ""}{priceChange.toFixed(2)}%
                       </span>
-                      <span className="text-lime-400/60">TP</span>
+                      <div className="text-right">
+                        <div className="text-lime-400/60">TP</div>
+                        <div className="text-[9px] text-lime-400/50">
+                          +{tpPercentFromEntry.toFixed(2)}%
+                        </div>
+                      </div>
                     </div>
                   </div>
 

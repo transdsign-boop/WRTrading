@@ -304,6 +304,14 @@ export function ActivePositions() {
                     );
                     const isProfit = pnl >= 0;
 
+                    // Calculate TP/SL percentage from ENTRY price (to verify strategy settings)
+                    const entryPrice = parseFloat(position.entryPrice);
+                    const tpPrice = parseFloat(position.takeProfitPrice);
+                    const slPrice = parseFloat(position.stopLossPrice);
+
+                    const tpPercent = ((tpPrice - entryPrice) / entryPrice) * 100;
+                    const slPercent = Math.abs((slPrice - entryPrice) / entryPrice) * 100;
+
                     // Get entry trades for this position (ENTRY and DCA)
                     // Now filtered by open position status from API
                     // Also filter out invalid trades with zero size or price
@@ -344,10 +352,16 @@ export function ActivePositions() {
                         </TableCell>
                         <TableCell className="font-mono text-xs">
                           <div className="text-green-500">
-                            ${formatPrice(position.takeProfitPrice)}
+                            TP ${formatPrice(position.takeProfitPrice)}
+                            <div className="text-[10px] text-green-600/80">
+                              +{tpPercent.toFixed(2)}%
+                            </div>
                           </div>
-                          <div className="text-red-500">
-                            ${formatPrice(position.stopLossPrice)}
+                          <div className="text-red-500 mt-1">
+                            SL ${formatPrice(position.stopLossPrice)}
+                            <div className="text-[10px] text-red-600/80">
+                              -{slPercent.toFixed(2)}%
+                            </div>
                           </div>
                         </TableCell>
                         <TableCell>

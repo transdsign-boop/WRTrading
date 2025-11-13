@@ -246,6 +246,13 @@ export class OrderExecutor {
           throw new Error(error);
         }
 
+        if (!strategyConfig.enabled) {
+          const error = `Strategy for ${signal.symbol} is disabled - cannot place TP/SL`;
+          console.error(`❌ ${error}`);
+          errorLogger.logError("TP_SL_CONFIG", error, undefined, signal.symbol, undefined, this.credentialId);
+          throw new Error(error);
+        }
+
         const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
         const slPercent = parseFloat(strategyConfig.stopLossPercent);
 

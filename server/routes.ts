@@ -1216,8 +1216,51 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/trading/positions/ensure-tpsl - Ensure all positions have TP/SL orders
   app.post("/api/trading/positions/ensure-tpsl", async (req, res) => {
     try {
-      // TODO: Implement ensure TP/SL through trading engine manager
-      res.status(501).json({ message: "Ensure TP/SL not yet implemented" });
+      const { symbol, credentialId } = req.body;
+
+      // Get all engines or specific engine by credential ID
+      const engines = credentialId
+        ? [tradingEngineManager.getEngine(credentialId)]
+        : tradingEngineManager.getAllEngines();
+
+      const results: any[] = [];
+
+      for (const engine of engines) {
+        if (!engine) continue;
+
+        const positionMonitor = (engine as any).positionMonitor;
+        if (!positionMonitor) {
+          results.push({
+            credentialId: (engine as any).credentialId,
+            error: "Position monitor not available"
+          });
+          continue;
+        }
+
+        if (symbol) {
+          // Force update for specific symbol
+          console.log(`🔄 Forcing TP/SL update for ${symbol}...`);
+          await positionMonitor.updateTpSlForSymbol(symbol);
+          results.push({
+            credentialId: (engine as any).credentialId,
+            symbol,
+            success: true
+          });
+        } else {
+          // Force update for all positions
+          console.log(`🔄 Forcing TP/SL check for all positions...`);
+          const result = await positionMonitor.ensureAllPositionsHaveTpSl();
+          results.push({
+            credentialId: (engine as any).credentialId,
+            ...result
+          });
+        }
+      }
+
+      res.json({
+        success: true,
+        results
+      });
     } catch (error: any) {
       console.error("Error ensuring TP/SL orders:", error);
       res.status(500).json({ message: error.message });
@@ -1271,6 +1314,92 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("Error fetching position trades:", error);
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/trades/sync - Sync historical trades from exchange
+  app.post("/api/trading/trades/sync", async (req, res) => {
+    try {
+      const { credentialId } = req.body;
+
+      if (!credentialId) {
+        return res.status(400).json({ message: "credentialId is required" });
+      }
+
+      const credential = await storage.getApiCredential(credentialId);
+      if (!credential) {
+        return res.status(404).json({ message: "Credential not found" });
+      }
+
+      console.log(`🔄 Syncing trades for ${credential.name}...`);
+
+      const asterClient = new AsterClient({
+        apiKey: credential.apiKey,
+        apiSecret: credential.apiSecret,
+      });
+
+      // Fetch trades from the last 7 days
+      const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      const exchangeTrades = await asterClient.getUserTrades({
+        startTime: sevenDaysAgo,
+        limit: 1000,
+      });
+
+      console.log(`📥 Fetched ${exchangeTrades.length} trades from exchange`);
+
+      // Get existing trade IDs from database to avoid duplicates
+      const existingTrades = await storage.getTrades(undefined, credentialId);
+      const existingTradeIds = new Set(
+        existingTrades
+          .filter(t => t.asterOrderId)
+          .map(t => t.asterOrderId)
+      );
+
+      let stored = 0;
+      let skipped = 0;
+
+      for (const trade of exchangeTrades) {
+        // Skip if already exists
+        if (existingTradeIds.has(trade.id.toString())) {
+          skipped++;
+          continue;
+        }
+
+        try {
+          await storage.createTrade({
+            symbol: trade.symbol,
+            tradeType: "EXCHANGE_SYNC", // Special type for synced trades
+            side: trade.side,
+            price: trade.price,
+            size: trade.qty,
+            costUsd: trade.quoteQty,
+            leverage: null,
+            status: "executed",
+            executedAt: new Date(trade.time),
+            asterOrderId: trade.id.toString(),
+            positionId: null,
+            liquidationEventId: null,
+          }, credentialId);
+          stored++;
+        } catch (error: any) {
+          console.error(`Failed to store trade ${trade.id}:`, error.message);
+        }
+      }
+
+      console.log(`✅ Trade sync complete: ${stored} new, ${skipped} already existed`);
+
+      res.json({
+        success: true,
+        fetched: exchangeTrades.length,
+        stored,
+        skipped,
+      });
+    } catch (error: any) {
+      console.error("Error syncing trades:", error);
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
     }
   });
 
@@ -1371,10 +1500,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // If exchange check fails, fall back to calculating from DB positions
         // Note: This is less accurate than using exchange account data
         for (const position of openPositions) {
+          if (!position?.totalCostUsd) continue;
           const cost = parseFloat(position.totalCostUsd);
           const leverage = position.leverage || 1;
-          marginInUse += cost;
-          totalNotionalExposure += cost * leverage;
+          if (!isNaN(cost)) {
+            marginInUse += cost;
+            totalNotionalExposure += cost * leverage;
+          }
         }
         console.log("[STATS_FALLBACK] Using DB-based calculation due to exchange error");
       }
@@ -1556,10 +1688,52 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (limit) filter.limit = parseInt(limit as string);
       if (since) filter.since = new Date(since as string);
 
-      const logs = await errorLogger.getLogs(filter);
+      const allLogs = await errorLogger.getLogs(filter);
       const counts = await errorLogger.getLogsCounts();
 
-      res.json({ logs, counts });
+      // Group logs by level, category, and message
+      const groupedLogsMap = new Map<string, {
+        level: string;
+        category: string;
+        message: string;
+        count: number;
+        firstOccurrence: Date;
+        lastOccurrence: Date;
+        symbol?: string;
+        details?: string;
+        positionId?: string;
+        logs: typeof allLogs;
+      }>();
+
+      for (const log of allLogs) {
+        const key = `${log.level}|${log.category}|${log.message}`;
+
+        if (groupedLogsMap.has(key)) {
+          const group = groupedLogsMap.get(key)!;
+          group.count++;
+          group.lastOccurrence = new Date(log.timestamp);
+          group.logs.push(log);
+        } else {
+          groupedLogsMap.set(key, {
+            level: log.level,
+            category: log.category,
+            message: log.message,
+            count: 1,
+            firstOccurrence: new Date(log.timestamp),
+            lastOccurrence: new Date(log.timestamp),
+            symbol: log.symbol || undefined,
+            details: log.details || undefined,
+            positionId: log.positionId || undefined,
+            logs: [log],
+          });
+        }
+      }
+
+      // Convert to array and sort by count (descending)
+      const groupedLogs = Array.from(groupedLogsMap.values())
+        .sort((a, b) => b.count - a.count);
+
+      res.json({ logs: allLogs, groupedLogs, counts });
     } catch (error: any) {
       console.error("Error fetching error logs:", error);
       res.status(500).json({ message: error.message });

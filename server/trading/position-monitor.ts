@@ -1,5 +1,6 @@
 import type { PositionManager } from "./position-manager";
 import type { OrderExecutor } from "./order-executor";
+import { TpSlManager } from "./tp-sl-manager";
 import { riskManager } from "./risk-manager";
 import { storage } from "../storage";
 import type { PositionWithPnL } from "./types";
@@ -13,22 +14,28 @@ export class PositionMonitor {
   private reconciliationInterval: NodeJS.Timeout | null = null;
   private isMonitoring = false;
   private checkIntervalMs = 60000; // 60 seconds - Balanced to avoid IP bans while staying responsive
-  private tpSlUpdateIntervalMs = 60000; // 1 minute for TP/SL updates - CRITICAL for position protection
+  private tpSlUpdateIntervalMs = 120000; // 2 minutes for TP/SL updates (reduced frequency to prevent spam)
   private orphanedOrderCleanupIntervalMs = 300000; // 5 minutes for orphaned order cleanup
-  private reconciliationIntervalMs = 180000; // 3 minutes for reconciliation (ensures DB always matches exchange)
+  private reconciliationIntervalMs = 300000; // 5 minutes for reconciliation (reduced to prevent spam)
   private asterClient: AsterClient | null = null;
   private credentialId: string | null = null;
   private isSyncing = false; // Prevent concurrent syncs
   private isBanned = false; // Track if IP is banned
   private bannedUntil: number = 0; // Timestamp when ban expires
 
+  // Track TP/SL placement attempts to prevent spam (only successful placements)
+  private tpSlPlacementTracker = new Map<string, { lastAttempt: number; failureCount: number }>();
+  private TPSL_COOLDOWN_MS = 60000; // 1 minute cooldown after successful placement (allows retry next sync cycle on failure)
+
   // Per-engine dependencies
   private positionManager: PositionManager | null = null;
   private orderExecutor: OrderExecutor | null = null;
+  private tpSlManager: TpSlManager | null = null;
 
   setAsterClient(client: AsterClient, credentialId: string): void {
     this.asterClient = client;
     this.credentialId = credentialId;
+    this.tpSlManager = new TpSlManager(client, credentialId);
   }
 
   setDependencies(positionManager: PositionManager, orderExecutor: OrderExecutor): void {
@@ -93,6 +100,100 @@ export class PositionMonitor {
   }
 
   /**
+   * IMMEDIATELY ensure ALL positions have TP/SL protection
+   * Called on startup to protect positions right away
+   */
+  private async ensureAllPositionsProtected(): Promise<void> {
+    if (!this.asterClient || !this.tpSlManager) {
+      console.warn("⚠️  Cannot ensure protection: client or manager not initialized");
+      return;
+    }
+
+    try {
+      console.log(`\n${'='.repeat(60)}`);
+      console.log(`🛡️  IMMEDIATE TP/SL PROTECTION CHECK`);
+      console.log(`${'='.repeat(60)}\n`);
+
+      // Get all positions from exchange
+      const exchangePositions = await this.asterClient.getPositions();
+      const openPositions = exchangePositions.filter(pos => Math.abs(parseFloat(pos.positionAmt)) > 0);
+
+      console.log(`Found ${openPositions.length} open position(s) on exchange\n`);
+
+      if (openPositions.length === 0) {
+        console.log(`✅ No positions to protect\n`);
+        return;
+      }
+
+      // Check and protect each position
+      let protectedCount = 0;
+      let alreadyProtected = 0;
+
+      for (const pos of openPositions) {
+        const size = Math.abs(parseFloat(pos.positionAmt));
+        const side = parseFloat(pos.positionAmt) > 0 ? 'LONG' : 'SHORT';
+        const entryPrice = parseFloat(pos.entryPrice);
+
+        // Get strategy config
+        const strategyConfig = await storage.getAssetStrategyConfig(pos.symbol, this.credentialId!);
+        if (!strategyConfig) {
+          console.log(`⚠️  ${pos.symbol} ${side}: No strategy config, skipping`);
+          continue;
+        }
+
+        const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+        const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+        // Check if position already has TP/SL orders
+        const openOrders = await this.asterClient.getOpenOrders(pos.symbol);
+        const closeSide = side === 'LONG' ? 'SELL' : 'BUY';
+
+        const hasTP = openOrders.some(o =>
+          o.side === closeSide &&
+          (o.type === 'LIMIT' || o.type === 'TAKE_PROFIT' || o.type === 'TAKE_PROFIT_MARKET')
+        );
+        const hasSL = openOrders.some(o =>
+          o.side === closeSide &&
+          (o.type === 'STOP_MARKET' || o.type === 'STOP')
+        );
+
+        if (hasTP && hasSL) {
+          console.log(`✅ ${pos.symbol} ${side}: Already protected (TP + SL exist)`);
+          alreadyProtected++;
+          continue;
+        }
+
+        // PLACE TP/SL IMMEDIATELY
+        console.log(`🚨 ${pos.symbol} ${side}: MISSING PROTECTION - placing now...`);
+        try {
+          await this.tpSlManager.ensurePositionHasTpSl(
+            pos.symbol,
+            side,
+            size,
+            entryPrice,
+            tpPercent,
+            slPercent
+          );
+          protectedCount++;
+          console.log(`✅ ${pos.symbol} ${side}: NOW PROTECTED\n`);
+        } catch (error: any) {
+          console.error(`❌ ${pos.symbol} ${side}: Failed to protect - ${error.message}\n`);
+        }
+      }
+
+      console.log(`\n${'='.repeat(60)}`);
+      console.log(`📊 PROTECTION SUMMARY:`);
+      console.log(`   Already protected: ${alreadyProtected}`);
+      console.log(`   Just protected: ${protectedCount}`);
+      console.log(`   Total positions: ${openPositions.length}`);
+      console.log(`${'='.repeat(60)}\n`);
+
+    } catch (error: any) {
+      console.error(`❌ Error ensuring protection:`, error.message);
+    }
+  }
+
+  /**
    * Start monitoring positions
    */
   start(intervalMs: number = 60000): void {
@@ -115,6 +216,12 @@ export class PositionMonitor {
     // Run startup reconciliation immediately
     console.log(`🔧 Running startup reconciliation to ensure DB matches exchange...`);
     this.reconcileWithExchange();
+
+    // CRITICAL: Immediately protect all positions with TP/SL
+    console.log(`🚨 IMMEDIATE: Ensuring all positions have TP/SL protection...`);
+    this.ensureAllPositionsProtected().catch(error => {
+      console.error("❌ Error in immediate TP/SL protection:", error.message);
+    });
 
     // Run monitoring tasks immediately
     this.checkPositions();
@@ -617,9 +724,17 @@ export class PositionMonitor {
           const configs = await storage.getAssetStrategyConfigs(this.credentialId!);
           const config = configs.find(c => c.symbol === exPos.symbol);
 
+          if (!config) {
+            console.log(`   ⚠️  No strategy config found for ${exPos.symbol} - cannot calculate TP/SL for imported position. Skipping import.`);
+            errorLogger.logWarning("RECONCILIATION", `No strategy config for ${exPos.symbol} - skipping position import`, undefined, exPos.symbol, undefined, this.credentialId);
+            continue;
+          }
+
           const entryPrice = parseFloat(exPos.entryPrice);
-          const tpPercent = config ? parseFloat(config.takeProfitPercent) : 2;
-          const slPercent = config ? parseFloat(config.stopLossPercent) : 1;
+          const tpPercent = parseFloat(config.takeProfitPercent);
+          const slPercent = parseFloat(config.stopLossPercent);
+
+          console.log(`   Using TP/SL settings from credential ${this.credentialId}: TP=${tpPercent}%, SL=${slPercent}%`);
 
           // Calculate TP/SL prices
           const tpPrice = side === "LONG"
@@ -657,6 +772,9 @@ export class PositionMonitor {
           if (this.orderExecutor) {
             try {
               console.log(`   Placing TP/SL orders for imported ${exPos.symbol} ${side}...`);
+
+              const positionKey = `${exPos.symbol}-${side}`;
+
               const result = await this.orderExecutor.cleanupAndPlaceTpSlOrders(
                 exPos.symbol,
                 side,
@@ -672,6 +790,12 @@ export class PositionMonitor {
               });
 
               console.log(`   ✅ TP/SL orders placed: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
+
+              // Record successful placement to apply cooldown (only after success)
+              this.tpSlPlacementTracker.set(positionKey, {
+                lastAttempt: Date.now(),
+                failureCount: 0
+              });
             } catch (error: any) {
               // Position closed while we were processing - this is expected
               if (error.message.includes("no longer exists on exchange")) {
@@ -909,10 +1033,11 @@ export class PositionMonitor {
         }
       }
 
-      // PHASE 3: CRITICAL - Verify ALL positions have TP/SL orders
+      // PHASE 3: CRITICAL - Verify ALL positions have TP/SL orders (with cooldown to prevent spam)
       console.log(`\n🔍 CRITICAL: Verifying TP/SL orders for all positions...`);
       const freshDbPositions = await storage.getOpenPositions(this.credentialId!);
       let missingOrderCount = 0;
+      let skippedDueToCooldown = 0;
 
       for (const pos of freshDbPositions) {
         try {
@@ -921,7 +1046,8 @@ export class PositionMonitor {
 
           const tpOrders = orders.filter(o =>
             o.side === closeSide &&
-            (o.type === "TAKE_PROFIT_MARKET" || o.type === "TAKE_PROFIT")
+            (o.type === "TAKE_PROFIT_MARKET" || o.type === "TAKE_PROFIT" ||
+             (o.type === "LIMIT" && ((o as any).reduceOnly === true || (o.positionSide && o.positionSide !== "BOTH"))))
           );
 
           const slOrders = orders.filter(o =>
@@ -930,22 +1056,46 @@ export class PositionMonitor {
           );
 
           if (tpOrders.length === 0 || slOrders.length === 0) {
+            // Check cooldown to prevent spam (use the same tracker as updateTpSlOrders)
+            const positionKey = `${pos.symbol}-${pos.side}`;
+            const placementRecord = this.tpSlPlacementTracker.get(positionKey);
+            const isInCooldown = placementRecord && (Date.now() - placementRecord.lastAttempt < this.TPSL_COOLDOWN_MS);
+
+            if (isInCooldown) {
+              skippedDueToCooldown++;
+              console.log(`⏸️  ${pos.symbol} ${pos.side} - Missing orders but in cooldown (${Math.ceil((this.TPSL_COOLDOWN_MS - (Date.now() - placementRecord.lastAttempt)) / 1000)}s remaining)`);
+              continue;
+            }
+
             console.log(`❌ ${pos.symbol} ${pos.side} - Missing orders! TP: ${tpOrders.length}, SL: ${slOrders.length}`);
             console.log(`   🚨 URGENT: Triggering immediate TP/SL placement...`);
             missingOrderCount++;
 
-            // Immediately trigger TP/SL update for this symbol
-            await this.updateTpSlForSymbol(pos.symbol);
+            try {
+              // Immediately trigger TP/SL update for this symbol
+              await this.updateTpSlForSymbol(pos.symbol);
+
+              // Only record successful placement to prevent retries being blocked
+              this.tpSlPlacementTracker.set(positionKey, {
+                lastAttempt: Date.now(),
+                failureCount: 0
+              });
+            } catch (error: any) {
+              // Don't record in tracker on failure - allow retry next cycle
+              console.error(`   ❌ Failed to place TP/SL for ${pos.symbol} ${pos.side}:`, error.message);
+            }
           }
         } catch (error: any) {
           console.error(`Failed to verify orders for ${pos.symbol} ${pos.side}:`, error.message);
         }
       }
 
-      if (missingOrderCount === 0) {
+      if (missingOrderCount === 0 && skippedDueToCooldown === 0) {
         console.log(`✅ All ${freshDbPositions.length} positions have TP/SL orders`);
+      } else if (missingOrderCount > 0) {
+        console.log(`⚠️  Fixed ${missingOrderCount} positions with missing TP/SL orders${skippedDueToCooldown > 0 ? ` (${skippedDueToCooldown} skipped due to cooldown)` : ''}`);
       } else {
-        console.log(`⚠️  Fixed ${missingOrderCount} positions with missing TP/SL orders`);
+        console.log(`⏸️  ${skippedDueToCooldown} positions with missing orders are in cooldown`);
       }
     } catch (error: any) {
       // Handle 418 IP ban errors
@@ -1063,6 +1213,8 @@ export class PositionMonitor {
           const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
           const slPercent = parseFloat(strategyConfig.stopLossPercent);
 
+          console.log(`   Using TP/SL from credential ${this.credentialId}: TP=${tpPercent}%, SL=${slPercent}%`);
+
           // Calculate new TP/SL based on LIVE entry price from exchange
           let newTakeProfitPrice: number;
           let newStopLossPrice: number;
@@ -1075,13 +1227,7 @@ export class PositionMonitor {
             newStopLossPrice = liveEntryPrice * (1 + slPercent / 100);
           }
 
-          // Check if TP/SL prices have changed significantly (more than 0.1%)
-          const currentTP = parseFloat(position.takeProfitPrice);
-          const currentSL = parseFloat(position.stopLossPrice);
-          const tpChange = Math.abs((newTakeProfitPrice - currentTP) / currentTP) * 100;
-          const slChange = Math.abs((newStopLossPrice - currentSL) / currentSL) * 100;
-
-          // Also check if entry price has changed (DCA updates)
+          // Check if entry price has changed (DCA updates) - this is the main trigger
           const dbEntryPrice = parseFloat(position.entryPrice);
           const entryPriceChange = Math.abs((liveEntryPrice - dbEntryPrice) / dbEntryPrice) * 100;
 
@@ -1111,10 +1257,33 @@ export class PositionMonitor {
             order.type === "STOP"
           );
 
-          const hasCorrectOrders = existingTpOrders.length === 1 && existingSlOrders.length === 1;
+          // Orders are correct if we have at least 1 TP and 1 SL (may have multiple for large positions)
+          const hasOrders = existingTpOrders.length >= 1 && existingSlOrders.length >= 1;
 
-          // Update if prices changed by more than 0.5% OR entry price differs OR orders are missing/wrong
-          if (tpChange > 0.5 || slChange > 0.5 || entryPriceChange > 0.5 || !hasCorrectOrders) {
+          // Check if we're in cooldown for this position
+          const positionKey = `${position.symbol}-${position.side}`;
+          const placementRecord = this.tpSlPlacementTracker.get(positionKey);
+          const isInCooldown = placementRecord && (Date.now() - placementRecord.lastAttempt < this.TPSL_COOLDOWN_MS);
+
+          if (isInCooldown && hasOrders) {
+            // Skip update if in cooldown and orders exist - prevent spam
+            // (Orders may be multiple if position exceeds max order quantity)
+            continue;
+          }
+
+          // Only update if:
+          // 1. Entry price changed significantly (>1%) - indicates DCA happened
+          // 2. Orders are missing - initial placement or reconciliation
+          const shouldUpdate = entryPriceChange > 1.0 || !hasOrders;
+
+          // Additional check: Skip if in cooldown even for missing orders (prevents rapid retries)
+          if (shouldUpdate && isInCooldown) {
+            const timeRemaining = Math.ceil((this.TPSL_COOLDOWN_MS - (Date.now() - placementRecord.lastAttempt)) / 1000);
+            console.log(`⏸️  ${position.symbol} ${position.side} - TP/SL update needed but in cooldown (${timeRemaining}s remaining)`);
+            continue;
+          }
+
+          if (shouldUpdate) {
             // CRITICAL: Check if position still has size on exchange
             if (livePositionSize === 0) {
               console.log(`⚠️  Position ${position.symbol} ${position.side} has 0 size on exchange, verifying close reason...`);
@@ -1197,20 +1366,26 @@ export class PositionMonitor {
               continue;
             }
 
-            if (tpChange > 0.5 || slChange > 0.5 || entryPriceChange > 0.5) {
-              console.log(`🔄 Updating TP/SL for ${position.symbol} ${position.side} - LIVE entry=$${liveEntryPrice.toFixed(4)} (DB entry=$${dbEntryPrice.toFixed(4)}), TP change: ${tpChange.toFixed(2)}%, SL change: ${slChange.toFixed(2)}%`);
+            if (entryPriceChange > 1.0) {
+              console.log(`🔄 Updating TP/SL for ${position.symbol} ${position.side} - LIVE entry=$${liveEntryPrice.toFixed(4)} (DB entry=$${dbEntryPrice.toFixed(4)}), entry change: ${entryPriceChange.toFixed(2)}%`);
             } else {
-              console.log(`🔄 Reconciling TP/SL for ${position.symbol} ${position.side} - has ${existingTpOrders.length} TP and ${existingSlOrders.length} SL orders (expected 1 each)`);
+              console.log(`🔄 Reconciling TP/SL for ${position.symbol} ${position.side} - has ${existingTpOrders.length} TP and ${existingSlOrders.length} SL orders (expected at least 1 each)`);
             }
 
-            // Use cleanup method to cancel ALL old TP/SL orders and place new ones
-            // This ensures exactly 1 TP and 1 SL order
-            const result = await this.orderExecutor!.cleanupAndPlaceTpSlOrders(
+            // Record placement attempt NOW to prevent concurrent updates
+            this.tpSlPlacementTracker.set(positionKey, {
+              lastAttempt: Date.now(),
+              failureCount: 0
+            });
+
+            // Use new TP/SL manager - cleaner, more reliable
+            const result = await this.tpSlManager!.ensurePositionHasTpSl(
               position.symbol,
               side,
               livePositionSize,
-              newTakeProfitPrice,
-              newStopLossPrice
+              liveEntryPrice,
+              tpPercent,
+              slPercent
             );
 
             // Update position in database with LIVE exchange data
@@ -1219,19 +1394,39 @@ export class PositionMonitor {
               currentSize: livePositionSize.toString(),
               takeProfitPrice: newTakeProfitPrice.toString(),
               stopLossPrice: newStopLossPrice.toString(),
-              takeProfitOrderId: result.takeProfitOrderId,
-              stopLossOrderId: result.stopLossOrderId,
+              takeProfitOrderId: result.takeProfitOrderIds.join(','),
+              stopLossOrderId: result.stopLossOrderIds.join(','),
             });
 
-            console.log(`✅ Updated TP/SL for ${position.symbol} ${position.side}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
+            console.log(`✅ Updated TP/SL for ${position.symbol} ${position.side}`);
+
+            // Cooldown already recorded before placement - no need to update again
           }
         } catch (error: any) {
-          // Position closed while we were processing - this is expected
-          if (error.message.includes("no longer exists on exchange")) {
+          // Track failure for cooldown (increment failure count but keep the timestamp)
+          const positionKey = `${position.symbol}-${position.side}`;
+          const currentFailure = this.tpSlPlacementTracker.get(positionKey) || { lastAttempt: Date.now(), failureCount: 0 };
+          this.tpSlPlacementTracker.set(positionKey, {
+            lastAttempt: Date.now(),
+            failureCount: currentFailure.failureCount + 1
+          });
+
+          // Position closed while we were processing - this is expected, don't log as error
+          const errorMsg = error.message?.toLowerCase() || '';
+          const isPositionGone = errorMsg.includes('no longer exists on exchange') ||
+                                 errorMsg.includes('position no longer exists') ||
+                                 errorMsg.includes('position does not exist');
+
+          if (isPositionGone) {
             console.log(`ℹ️  ${position.symbol} position already closed, TP/SL not needed`);
+            // Don't record failure for closed positions - clear from tracker
+            this.tpSlPlacementTracker.delete(positionKey);
           } else {
-            console.error(`❌ Failed to update TP/SL for ${position.symbol}:`, error.message);
-            errorLogger.logError("POSITION_MONITOR", "Failed to update TP/SL orders", error.message, position.symbol, position.id, this.credentialId);
+            // Only log error if this is the first or infrequent failure
+            if (currentFailure.failureCount === 0 || currentFailure.failureCount % 5 === 0) {
+              console.error(`❌ Failed to update TP/SL for ${position.symbol} (attempt ${currentFailure.failureCount + 1}):`, error.message);
+              errorLogger.logError("POSITION_MONITOR", `Error updating TP/SL for ${position.symbol}`, error.message, position.symbol, position.id, this.credentialId);
+            }
           }
         }
       }
@@ -1286,6 +1481,8 @@ export class PositionMonitor {
       const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
       const slPercent = parseFloat(strategyConfig.stopLossPercent);
 
+      console.log(`   Using TP/SL settings from credential ${this.credentialId}: TP=${tpPercent}%, SL=${slPercent}%`);
+
       // Update each position for this symbol
       for (const position of symbolPositions) {
         // Find the LIVE exchange position
@@ -1325,21 +1522,30 @@ export class PositionMonitor {
 
         console.log(`   ${position.symbol} ${position.side}: TP=${takeProfitPrice.toFixed(4)} (${tpPercent}%), SL=${stopLossPrice.toFixed(4)} (${slPercent}%)`);
 
-        // Place new TP/SL orders
-        const result = await this.orderExecutor!.cleanupAndPlaceTpSlOrders(
+        const positionKey = `${position.symbol}-${position.side}`;
+
+        // Record placement attempt NOW to prevent concurrent updates
+        this.tpSlPlacementTracker.set(positionKey, {
+          lastAttempt: Date.now(),
+          failureCount: 0
+        });
+
+        // Use new TP/SL manager
+        const result = await this.tpSlManager!.ensurePositionHasTpSl(
           position.symbol,
           side,
           livePositionSize,
-          takeProfitPrice,
-          stopLossPrice
+          liveEntryPrice,
+          tpPercent,
+          slPercent
         );
 
         // Update position in database
         await storage.updatePosition(position.id, {
           takeProfitPrice: takeProfitPrice.toString(),
           stopLossPrice: stopLossPrice.toString(),
-          takeProfitOrderId: result.takeProfitOrderId,
-          stopLossOrderId: result.stopLossOrderId,
+          takeProfitOrderId: result.takeProfitOrderIds.join(','),
+          stopLossOrderId: result.stopLossOrderIds.join(','),
         });
 
         console.log(`   ✅ Updated TP/SL orders for ${position.symbol} ${position.side}`);

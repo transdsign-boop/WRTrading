@@ -63,7 +63,10 @@
       "Bash(fi)",
       "Bash(else echo \"No server log found\")",
       "Bash(then tail -50 /tmp/server.log)",
-      "Bash(timeout 30 npx tsc:*)"
+      "Bash(timeout 30 npx tsc:*)",
+      "Bash(mv:*)",
+      "Bash(then tail -200 /tmp/server.log)",
+      "Bash(timeout 10 tail:*)"
     ],
     "deny": [],
     "ask": []

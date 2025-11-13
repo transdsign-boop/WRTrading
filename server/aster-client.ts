@@ -454,6 +454,26 @@ export class AsterClient {
     return this.makeRequest("/fapi/v1/income", { limit: 1000, ...params }, "GET");
   }
 
+  async getUserTrades(params: { symbol?: string; startTime?: number; endTime?: number; fromId?: number; limit?: number } = {}): Promise<Array<{
+    symbol: string;
+    id: number;
+    orderId: number;
+    side: string;
+    price: string;
+    qty: string;
+    realizedPnl: string;
+    marginAsset: string;
+    quoteQty: string;
+    commission: string;
+    commissionAsset: string;
+    time: number;
+    positionSide: string;
+    buyer: boolean;
+    maker: boolean;
+  }>> {
+    return this.makeRequest("/fapi/v1/userTrades", { limit: 1000, ...params }, "GET");
+  }
+
   createLiquidationStream(
     onLiquidation: (liquidation: AsterLiquidation) => void,
     onError?: (error: Error) => void

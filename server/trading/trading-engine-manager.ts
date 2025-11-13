@@ -77,10 +77,14 @@ export class TradingEngineManager {
     console.log("🔗 Creating shared liquidation stream for all credentials...");
 
     this.sharedLiquidationWs = firstEngine.asterClient.createLiquidationStream(
-      (liquidation) => {
-        // Broadcast this liquidation to ALL engines
+      async (liquidation) => {
+        // Store liquidation ONCE before broadcasting to all engines
+        const storedEvent = await this.storeLiquidation(liquidation);
+        if (!storedEvent) return;
+
+        // Broadcast this stored liquidation to ALL engines
         for (const [credentialId, instance] of this.engines) {
-          this.handleLiquidation(credentialId, instance.credentialName, liquidation);
+          this.handleLiquidation(credentialId, instance.credentialName, liquidation, storedEvent);
         }
       },
       (error) => {
@@ -147,38 +151,32 @@ export class TradingEngineManager {
   /**
    * Handle incoming liquidation event
    */
-  private async handleLiquidation(
-    credentialId: string,
-    credentialName: string,
-    liquidation: any
-  ): Promise<void> {
+  /**
+   * Store liquidation to database once (called before broadcasting to engines)
+   */
+  private async storeLiquidation(liquidation: any): Promise<any | null> {
     // Validate liquidation data before processing
     if (!liquidation?.symbol || !liquidation?.side || !liquidation?.originalQuantity || !liquidation?.price || !liquidation?.orderTradeTime) {
-      console.error(`[${credentialName}] Invalid liquidation data received:`, JSON.stringify(liquidation));
-      return;
+      console.error(`Invalid liquidation data received:`, JSON.stringify(liquidation));
+      return null;
     }
 
     // Validate timestamp is a valid number and creates a valid Date
     const timestamp = Number(liquidation.orderTradeTime);
     if (isNaN(timestamp) || timestamp <= 0) {
-      console.error(`[${credentialName}] Invalid timestamp in liquidation: ${liquidation.orderTradeTime}`);
-      return;
+      console.error(`Invalid timestamp in liquidation: ${liquidation.orderTradeTime}`);
+      return null;
     }
 
     // Validate that the timestamp creates a valid Date object
     const dateObj = new Date(timestamp);
     if (isNaN(dateObj.getTime())) {
-      console.error(`[${credentialName}] Timestamp does not create valid Date: ${timestamp}`);
-      return;
+      console.error(`Timestamp does not create valid Date: ${timestamp}`);
+      return null;
     }
 
-    console.log(
-      `📊 [${credentialName}] Liquidation: ${liquidation.symbol} ${liquidation.side} ${liquidation.originalQuantity} @ ${liquidation.price}`
-    );
-    console.log(`   Broadcasting to ${this.connectedClients.size} connected clients`);
-
     try {
-      // Store to database
+      // Store to database ONCE
       const storedEvent = await storage.createLiquidationEvent({
         pair: liquidation.symbol,
         side: liquidation.side,
@@ -188,31 +186,59 @@ export class TradingEngineManager {
         timestamp: dateObj,
       });
 
+      console.log(
+        `📊 Liquidation stored: ${liquidation.symbol} ${liquidation.side} ${liquidation.originalQuantity} @ ${liquidation.price}`
+      );
+
+      return storedEvent;
+    } catch (error: any) {
+      console.error(`Error storing liquidation:`, error);
+      errorLogger.logError(
+        "LIQUIDATION_STORAGE",
+        `Error storing liquidation`,
+        error.message
+      );
+      return null;
+    }
+  }
+
+  private async handleLiquidation(
+    credentialId: string,
+    credentialName: string,
+    liquidation: any,
+    storedEvent: any
+  ): Promise<void> {
+    try {
       // Process through the appropriate trading engine
       const instance = this.engines.get(credentialId);
       if (instance && instance.isRunning) {
         await instance.tradingEngine.processLiquidation(storedEvent);
       }
 
-      // Broadcast to connected clients
-      const message = JSON.stringify({
-        type: "liquidation",
-        data: {
-          credentialId,
-          credentialName,
-          pair: liquidation.symbol,
-          side: liquidation.side.toLowerCase(),
-          amount: liquidation.originalQuantity,
-          price: liquidation.price,
-          timestamp: dateObj,
-        },
-      });
+      // Broadcast to connected clients (only once from first engine to avoid duplicates)
+      const firstCredentialId = Array.from(this.engines.keys())[0];
+      if (credentialId === firstCredentialId) {
+        const dateObj = new Date(liquidation.orderTradeTime);
+        const message = JSON.stringify({
+          type: "liquidation",
+          data: {
+            credentialId,
+            credentialName,
+            pair: liquidation.symbol,
+            side: liquidation.side.toLowerCase(),
+            amount: liquidation.originalQuantity,
+            price: liquidation.price,
+            timestamp: dateObj,
+          },
+        });
 
-      this.connectedClients.forEach((client) => {
-        if (client.readyState === WebSocket.OPEN) {
-          client.send(message);
-        }
-      });
+        console.log(`   Broadcasting to ${this.connectedClients.size} connected clients`);
+        this.connectedClients.forEach((client) => {
+          if (client.readyState === WebSocket.OPEN) {
+            client.send(message);
+          }
+        });
+      }
     } catch (error: any) {
       console.error(`[${credentialName}] Error processing liquidation:`, error);
       errorLogger.logError(

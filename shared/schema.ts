@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, decimal, boolean, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, decimal, boolean, integer, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -22,7 +22,16 @@ export const liquidationEvents = pgTable("liquidation_events", {
   price: decimal("price", { precision: 20, scale: 8 }).notNull(),
   timestamp: timestamp("timestamp").notNull().defaultNow(),
   exchange: text("exchange").notNull().default("aster"),
-});
+}, (table) => ({
+  // Unique constraint to prevent duplicate liquidations
+  uniqueLiquidation: uniqueIndex("unique_liquidation_idx").on(
+    table.pair,
+    table.side,
+    table.amount,
+    table.price,
+    table.timestamp
+  ),
+}));
 
 // Trading configuration - one config per credential
 export const tradingConfig = pgTable("trading_config", {

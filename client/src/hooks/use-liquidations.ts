@@ -75,16 +75,8 @@ export function useLiquidations() {
 
           console.log(`📡 Liquidation received: ${newLiquidation.pair} - Actionable: ${newLiquidation.isActionable}`);
 
-          // Deduplicate: only add if not already present
-          setLiquidations((prev) => {
-            const exists = prev.some(liq => liq.id === uniqueId);
-            if (exists) {
-              console.log(`⚠️ Duplicate liquidation filtered: ${uniqueId}`);
-              return prev;
-            }
-            // Keep up to 500 recent liquidations
-            return [newLiquidation, ...prev].slice(0, 500);
-          });
+          // Add liquidation and keep up to 500 recent liquidations
+          setLiquidations((prev) => [newLiquidation, ...prev].slice(0, 500));
         }
       } catch (err) {
         console.error("Error parsing WebSocket message:", err);

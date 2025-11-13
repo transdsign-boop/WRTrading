@@ -7,13 +7,19 @@ import { errorLogger } from "../error-logger";
 export class OrderExecutor {
   private asterClient: AsterClient | null = null;
   private credentialId: string | null = null;
-  private retryAttempts = 3;
+  private retryAttempts = 1; // Reduced from 3 to prevent error spam
   private retryDelayMs = 1000;
   private symbolPrecisionCache: Record<string, number> = {};
   private pricePrecisionCache: Record<string, number> = {};
   private priceTickSizeCache: Record<string, number> = {};
   private minQuantityCache: Record<string, number> = {};
+  private maxQuantityCache: Record<string, number> = {};
+  private minPriceCache: Record<string, number> = {};
+  private maxPriceCache: Record<string, number> = {};
   private exchangeInfoFetched = false;
+
+  // Mutex to prevent concurrent TP/SL updates for the same position
+  private tpSlUpdateLocks = new Map<string, Promise<any>>();
 
   async setAsterClient(client: AsterClient, credentialId: string): Promise<void> {
     this.asterClient = client;
@@ -39,16 +45,25 @@ export class OrderExecutor {
         this.symbolPrecisionCache[symbol.symbol] = symbol.quantityPrecision;
         this.pricePrecisionCache[symbol.symbol] = symbol.pricePrecision;
 
-        // Extract tick size from PRICE_FILTER
+        // Extract tick size, min price, and max price from PRICE_FILTER
         const priceFilter = symbol.filters.find(f => f.filterType === 'PRICE_FILTER');
         if (priceFilter?.tickSize) {
           this.priceTickSizeCache[symbol.symbol] = parseFloat(priceFilter.tickSize);
         }
+        if (priceFilter?.minPrice) {
+          this.minPriceCache[symbol.symbol] = parseFloat(priceFilter.minPrice);
+        }
+        if (priceFilter?.maxPrice) {
+          this.maxPriceCache[symbol.symbol] = parseFloat(priceFilter.maxPrice);
+        }
 
-        // Extract minimum quantity from LOT_SIZE filter
+        // Extract minimum and maximum quantity from LOT_SIZE filter
         const lotSizeFilter = symbol.filters.find(f => f.filterType === 'LOT_SIZE');
         if (lotSizeFilter?.minQty) {
           this.minQuantityCache[symbol.symbol] = parseFloat(lotSizeFilter.minQty);
+        }
+        if (lotSizeFilter?.maxQty) {
+          this.maxQuantityCache[symbol.symbol] = parseFloat(lotSizeFilter.maxQty);
         }
       }
 
@@ -61,6 +76,9 @@ export class OrderExecutor {
       this.pricePrecisionCache = {};
       this.priceTickSizeCache = {};
       this.minQuantityCache = {};
+      this.maxQuantityCache = {};
+      this.minPriceCache = {};
+      this.maxPriceCache = {};
     }
   }
 
@@ -81,20 +99,32 @@ export class OrderExecutor {
   }
 
   /**
-   * Round price to valid tick size
+   * Round price to valid tick size and cap at min/max limits
    */
   private roundPriceToTickSize(symbol: string, price: number): number {
     const tickSize = this.priceTickSizeCache[symbol];
     const precision = this.getPricePrecision(symbol);
+    const minPrice = this.minPriceCache[symbol] ?? 0;
+    const maxPrice = this.maxPriceCache[symbol] ?? Infinity;
 
-    if (!tickSize) {
-      // Fall back to precision-based rounding
-      return parseFloat(price.toFixed(precision));
+    let finalPrice = price;
+
+    if (tickSize) {
+      // Round to nearest tick size
+      finalPrice = Math.round(price / tickSize) * tickSize;
     }
 
-    // Round to nearest tick size, then fix floating point precision issues
-    const rounded = Math.round(price / tickSize) * tickSize;
-    return parseFloat(rounded.toFixed(precision));
+    // Cap at exchange's min/max price limits
+    if (finalPrice < minPrice) {
+      console.warn(`⚠️  Price ${finalPrice} below min ${minPrice} for ${symbol}, capping to min`);
+      finalPrice = minPrice;
+    }
+    if (finalPrice > maxPrice) {
+      console.warn(`⚠️  Price ${finalPrice} exceeds max ${maxPrice} for ${symbol}, capping to max`);
+      finalPrice = maxPrice;
+    }
+
+    return parseFloat(finalPrice.toFixed(precision));
   }
 
   /**
@@ -102,6 +132,13 @@ export class OrderExecutor {
    */
   getMinQuantity(symbol: string): number {
     return this.minQuantityCache[symbol] ?? 0;
+  }
+
+  /**
+   * Get maximum order quantity for a symbol
+   */
+  getMaxQuantity(symbol: string): number {
+    return this.maxQuantityCache[symbol] ?? Infinity;
   }
 
   /**
@@ -201,8 +238,18 @@ export class OrderExecutor {
 
         // Get strategy config to calculate correct TP/SL percentages (CRITICAL: Use this engine's credential ID)
         const strategyConfig = await storage.getAssetStrategyConfig(signal.symbol, this.credentialId!);
-        const tpPercent = strategyConfig ? parseFloat(strategyConfig.takeProfitPercent) : 1.0;
-        const slPercent = strategyConfig ? parseFloat(strategyConfig.stopLossPercent) : 1.0;
+
+        if (!strategyConfig) {
+          const error = `No strategy config found for ${signal.symbol} - cannot calculate TP/SL. Please configure this symbol first.`;
+          console.error(`❌ ${error}`);
+          errorLogger.logError("TP_SL_CONFIG", error, undefined, signal.symbol, undefined, this.credentialId);
+          throw new Error(error);
+        }
+
+        const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+        const slPercent = parseFloat(strategyConfig.stopLossPercent);
+
+        console.log(`📊 Using TP/SL settings for ${signal.symbol} from credential ${this.credentialId}: TP=${tpPercent}%, SL=${slPercent}%`);
 
         let actualTpPrice: number;
         let actualSlPrice: number;
@@ -645,9 +692,57 @@ export class OrderExecutor {
     takeProfitOrderId: string;
     stopLossOrderId: string;
   }> {
-    // Round quantity to correct precision
+    // Try up to 3 times with progressively smaller max quantities if we hit limits
+    for (let splitAttempt = 0; splitAttempt < 3; splitAttempt++) {
+      try {
+        return await this.placeTpSlOrdersInternalWithSplit(
+          symbol,
+          positionSide,
+          closeSide,
+          quantity,
+          takeProfitPrice,
+          stopLossPrice
+        );
+      } catch (error: any) {
+        const errorMsg = error.message?.toLowerCase() || '';
+        const isMaxQtyError = errorMsg.includes('quantity greater than max') ||
+                              errorMsg.includes('exceeds max quantity');
+
+        if (isMaxQtyError && splitAttempt < 2) {
+          // Halve the max quantity and try again
+          const currentMax = this.getMaxQuantity(symbol);
+          const newMax = currentMax === Infinity ? quantity / 2 : currentMax / 2;
+          console.warn(`   ⚠️  Max quantity error on attempt ${splitAttempt + 1}, halving to ${newMax.toFixed(this.getSymbolPrecision(symbol))}`);
+          this.maxQuantityCache[symbol] = newMax;
+          continue; // Retry with new max
+        }
+
+        throw error; // Re-throw if not max qty error or out of retries
+      }
+    }
+
+    throw new Error('Failed to place TP/SL orders after multiple split attempts');
+  }
+
+  private async placeTpSlOrdersInternalWithSplit(
+    symbol: string,
+    positionSide: "LONG" | "SHORT",
+    closeSide: "BUY" | "SELL",
+    quantity: number,
+    takeProfitPrice: number,
+    stopLossPrice: number
+  ): Promise<{
+    takeProfitOrderId: string;
+    stopLossOrderId: string;
+  }> {
+    // Get max quantity limit from exchange
+    let maxQty = this.getMaxQuantity(symbol);
     const qtyPrecision = this.getSymbolPrecision(symbol);
-    const quantityStr = quantity.toFixed(qtyPrecision);
+
+    // Calculate how many orders we need to cover the full position
+    // If maxQty is not set (Infinity), default to single order (will auto-split if rejected)
+    const numOrders = maxQty === Infinity ? 1 : Math.ceil(quantity / maxQty);
+    let remainingQty = quantity;
 
     // Round prices to valid tick size
     const tpPrice = this.roundPriceToTickSize(symbol, takeProfitPrice);
@@ -659,102 +754,208 @@ export class OrderExecutor {
     const tradingConfig = await storage.getTradingConfig(this.credentialId!);
     const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
-    console.log(`   📝 TP/SL details: ${symbol} ${positionSide}`);
-    console.log(`   Quantity: ${quantityStr}, TP: ${tpPriceStr}, SL: ${slPriceStr}`);
-
-    // Build base TP order params
-    const tpOrderParams: any = {
-      symbol,
-      side: closeSide,
-      type: "LIMIT",
-      quantity: quantityStr,
-      price: tpPriceStr,
-      timeInForce: "GTC",
-    };
-
-    // In hedge mode, TP/SL orders must match the position side (LONG or SHORT)
-    // positionSide implies reduceOnly behavior, so don't send reduceOnly parameter
-    if (hedgeModeEnabled) {
-      tpOrderParams.positionSide = positionSide;
+    if (numOrders > 1) {
+      console.log(`   📝 Position size ${quantity.toFixed(qtyPrecision)} exceeds max order quantity ${maxQty === Infinity ? 'unknown' : maxQty}`);
+      console.log(`   📦 Placing ${numOrders} TP/SL orders at the same price to cover full position`);
+      console.log(`   Prices: TP=${tpPriceStr}, SL=${slPriceStr}`);
     } else {
-      // In one-way mode, explicitly set reduceOnly
-      tpOrderParams.reduceOnly = true;
+      console.log(`   📝 TP/SL details: ${symbol} ${positionSide}`);
+      console.log(`   Quantity: ${quantity.toFixed(qtyPrecision)}, TP: ${tpPriceStr}, SL: ${slPriceStr}`);
     }
 
-    // Place Take Profit order with retry logic
-    let tpOrder;
-    for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
-      try {
-        tpOrder = await this.asterClient!.placeOrder(tpOrderParams);
-        console.log(`   ✅ TP order placed: ${tpOrder.orderId}`);
-        break;
-      } catch (error: any) {
-        console.error(`   ❌ Failed to place TP order (attempt ${attempt}/${this.retryAttempts}):`, error.message);
-        if (attempt === this.retryAttempts) {
-          throw new Error(`Failed to place TP order after ${this.retryAttempts} attempts: ${error.message}`);
-        }
-        await new Promise(resolve => setTimeout(resolve, this.retryDelayMs * attempt));
+    // Place multiple TP orders to cover full position
+    const tpOrderIds: string[] = [];
+    remainingQty = quantity;
+
+    for (let i = 0; i < numOrders; i++) {
+      // Cap each order at maxQty (or use remaining if maxQty is Infinity)
+      const orderQty = maxQty === Infinity ? remainingQty : Math.min(remainingQty, maxQty);
+      const quantityStr = orderQty.toFixed(qtyPrecision);
+
+      if (numOrders > 1) {
+        console.log(`   📦 TP order ${i + 1}/${numOrders}: qty=${orderQty.toFixed(qtyPrecision)} (max=${maxQty === Infinity ? 'unlimited' : maxQty})`);
       }
-    }
 
-    // Build base SL order params
-    const slOrderParams: any = {
-      symbol,
-      side: closeSide,
-      type: "STOP_MARKET",
-      quantity: quantityStr,
-      stopPrice: slPriceStr,
-      timeInForce: "GTC",
-    };
+      // Build TP order params
+      const tpOrderParams: any = {
+        symbol,
+        side: closeSide,
+        type: "LIMIT",
+        quantity: quantityStr,
+        price: tpPriceStr,
+        timeInForce: "GTC",
+      };
 
-    // In hedge mode, TP/SL orders must match the position side (LONG or SHORT)
-    // positionSide implies reduceOnly behavior, so don't send reduceOnly parameter
-    if (hedgeModeEnabled) {
-      slOrderParams.positionSide = positionSide;
-    } else {
-      // In one-way mode, explicitly set reduceOnly
-      slOrderParams.reduceOnly = true;
-    }
+      // In hedge mode, TP/SL orders must also match the position side (LONG or SHORT)
+      if (hedgeModeEnabled) {
+        tpOrderParams.positionSide = positionSide;
+      }
 
-    // Place Stop Loss order with retry logic
-    let slOrder;
-    for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
-      try {
-        slOrder = await this.asterClient!.placeOrder(slOrderParams);
-        console.log(`   ✅ SL order placed: ${slOrder.orderId}`);
-        break;
-      } catch (error: any) {
-        console.error(`   ❌ Failed to place SL order (attempt ${attempt}/${this.retryAttempts}):`, error.message);
-        if (attempt === this.retryAttempts) {
-          // If SL fails after retries, cancel the TP order we just placed
-          if (tpOrder) {
-            console.log(`   🔄 Canceling orphaned TP order ${tpOrder.orderId}...`);
-            try {
-              await this.asterClient!.cancelOrder({ symbol, orderId: tpOrder.orderId });
-            } catch (cancelError: any) {
-              console.error(`   ❌ Failed to cancel orphaned TP order:`, cancelError.message);
-            }
+      // Place TP order with retry logic
+      let tpOrder;
+      for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
+        try {
+          tpOrder = await this.asterClient!.placeOrder(tpOrderParams);
+          tpOrderIds.push(tpOrder.orderId.toString());
+          if (numOrders > 1) {
+            console.log(`   ✅ TP order ${i + 1}/${numOrders} placed: ${tpOrder.orderId} (qty: ${quantityStr})`);
+          } else {
+            console.log(`   ✅ TP order placed: ${tpOrder.orderId}`);
           }
-          throw new Error(`Failed to place SL order after ${this.retryAttempts} attempts: ${error.message}`);
+          break;
+        } catch (error: any) {
+          // Check for specific error conditions that shouldn't retry
+          const errorMsg = error.message?.toLowerCase() || '';
+          const isPositionGone = errorMsg.includes('reduceonly order is rejected') ||
+                                 errorMsg.includes('position does not exist') ||
+                                 errorMsg.includes('no position');
+
+          if (isPositionGone) {
+            console.log(`   ℹ️  Position no longer exists on exchange, cannot place TP/SL orders`);
+            // Cancel all previously placed TP orders
+            for (const orderId of tpOrderIds) {
+              try {
+                await this.asterClient!.cancelOrder({ symbol, orderId: parseInt(orderId) });
+              } catch (cancelError: any) {
+                console.error(`   ❌ Failed to cancel TP order ${orderId}:`, cancelError.message);
+              }
+            }
+            throw new Error('Position no longer exists on exchange');
+          }
+
+          console.error(`   ❌ Failed to place TP order ${i + 1}/${numOrders} (attempt ${attempt}/${this.retryAttempts}):`, error.message);
+          if (attempt === this.retryAttempts) {
+            // Cancel all previously placed TP orders
+            for (const orderId of tpOrderIds) {
+              try {
+                await this.asterClient!.cancelOrder({ symbol, orderId: parseInt(orderId) });
+              } catch (cancelError: any) {
+                console.error(`   ❌ Failed to cancel TP order ${orderId}:`, cancelError.message);
+              }
+            }
+            throw new Error(`Failed to place TP order ${i + 1}/${numOrders} after ${this.retryAttempts} attempts: ${error.message}`);
+          }
+          await new Promise(resolve => setTimeout(resolve, this.retryDelayMs * attempt));
         }
-        await new Promise(resolve => setTimeout(resolve, this.retryDelayMs * attempt));
       }
+
+      remainingQty -= orderQty;
     }
 
-    if (!tpOrder || !slOrder) {
+    // Place multiple SL orders to cover full position
+    const slOrderIds: string[] = [];
+    remainingQty = quantity;
+
+    for (let i = 0; i < numOrders; i++) {
+      // Cap each order at maxQty (or use remaining if maxQty is Infinity)
+      const orderQty = maxQty === Infinity ? remainingQty : Math.min(remainingQty, maxQty);
+      const quantityStr = orderQty.toFixed(qtyPrecision);
+
+      if (numOrders > 1) {
+        console.log(`   📦 SL order ${i + 1}/${numOrders}: qty=${orderQty.toFixed(qtyPrecision)} (max=${maxQty === Infinity ? 'unlimited' : maxQty})`);
+      }
+
+      // Build SL order params
+      const slOrderParams: any = {
+        symbol,
+        side: closeSide,
+        type: "STOP_MARKET",
+        quantity: quantityStr,
+        stopPrice: slPriceStr,
+        timeInForce: "GTC",
+      };
+
+      // In hedge mode, TP/SL orders must also match the position side (LONG or SHORT)
+      if (hedgeModeEnabled) {
+        slOrderParams.positionSide = positionSide;
+      }
+
+      // Place SL order with retry logic
+      let slOrder;
+      for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
+        try {
+          slOrder = await this.asterClient!.placeOrder(slOrderParams);
+          slOrderIds.push(slOrder.orderId.toString());
+          if (numOrders > 1) {
+            console.log(`   ✅ SL order ${i + 1}/${numOrders} placed: ${slOrder.orderId} (qty: ${quantityStr})`);
+          } else {
+            console.log(`   ✅ SL order placed: ${slOrder.orderId}`);
+          }
+          break;
+        } catch (error: any) {
+          // Check for specific error conditions that shouldn't retry
+          const errorMsg = error.message?.toLowerCase() || '';
+          const isPositionGone = errorMsg.includes('reduceonly order is rejected') ||
+                                 errorMsg.includes('position does not exist') ||
+                                 errorMsg.includes('no position');
+
+          if (isPositionGone) {
+            console.log(`   ℹ️  Position no longer exists on exchange, cannot place TP/SL orders`);
+            // Cancel all previously placed SL orders
+            for (const orderId of slOrderIds) {
+              try {
+                await this.asterClient!.cancelOrder({ symbol, orderId: parseInt(orderId) });
+              } catch (cancelError: any) {
+                console.error(`   ❌ Failed to cancel SL order ${orderId}:`, cancelError.message);
+              }
+            }
+            // Cancel all TP orders as well
+            for (const orderId of tpOrderIds) {
+              try {
+                await this.asterClient!.cancelOrder({ symbol, orderId: parseInt(orderId) });
+              } catch (cancelError: any) {
+                console.error(`   ❌ Failed to cancel TP order ${orderId}:`, cancelError.message);
+              }
+            }
+            throw new Error('Position no longer exists on exchange');
+          }
+
+          console.error(`   ❌ Failed to place SL order ${i + 1}/${numOrders} (attempt ${attempt}/${this.retryAttempts}):`, error.message);
+          if (attempt === this.retryAttempts) {
+            // Cancel all previously placed SL orders
+            for (const orderId of slOrderIds) {
+              try {
+                await this.asterClient!.cancelOrder({ symbol, orderId: parseInt(orderId) });
+              } catch (cancelError: any) {
+                console.error(`   ❌ Failed to cancel SL order ${orderId}:`, cancelError.message);
+              }
+            }
+            // Cancel all TP orders as well
+            for (const orderId of tpOrderIds) {
+              try {
+                await this.asterClient!.cancelOrder({ symbol, orderId: parseInt(orderId) });
+              } catch (cancelError: any) {
+                console.error(`   ❌ Failed to cancel TP order ${orderId}:`, cancelError.message);
+              }
+            }
+            throw new Error(`Failed to place SL order ${i + 1}/${numOrders} after ${this.retryAttempts} attempts: ${error.message}`);
+          }
+          await new Promise(resolve => setTimeout(resolve, this.retryDelayMs * attempt));
+        }
+      }
+
+      remainingQty -= orderQty;
+    }
+
+    if (tpOrderIds.length === 0 || slOrderIds.length === 0) {
       throw new Error("Failed to place TP/SL orders");
     }
 
-    console.log(`   ✅ Both TP/SL orders placed successfully`);
+    if (numOrders > 1) {
+      console.log(`   ✅ All ${numOrders} TP/SL orders placed successfully (100% position coverage)`);
+    } else {
+      console.log(`   ✅ Both TP/SL orders placed successfully`);
+    }
 
+    // Return comma-separated order IDs (for multiple orders)
     return {
-      takeProfitOrderId: tpOrder.orderId.toString(),
-      stopLossOrderId: slOrder.orderId.toString(),
+      takeProfitOrderId: tpOrderIds.join(','),
+      stopLossOrderId: slOrderIds.join(','),
     };
   }
 
   /**
-   * Cancel TP/SL orders
+   * Cancel TP/SL orders (supports comma-separated order IDs for multiple orders)
    */
   async cancelTpSlOrders(
     symbol: string,
@@ -767,24 +968,32 @@ export class OrderExecutor {
 
     const promises: Promise<any>[] = [];
 
+    // Handle comma-separated TP order IDs (for positions with multiple TP orders)
     if (tpOrderId) {
-      promises.push(
-        this.asterClient
-          .cancelOrder({ symbol, orderId: parseInt(tpOrderId) })
-          .catch((error) => {
-            console.warn(`Failed to cancel TP order ${tpOrderId}:`, error.message);
-          })
-      );
+      const tpOrderIds = tpOrderId.split(',');
+      for (const orderId of tpOrderIds) {
+        promises.push(
+          this.asterClient
+            .cancelOrder({ symbol, orderId: parseInt(orderId.trim()) })
+            .catch((error) => {
+              console.warn(`Failed to cancel TP order ${orderId}:`, error.message);
+            })
+        );
+      }
     }
 
+    // Handle comma-separated SL order IDs (for positions with multiple SL orders)
     if (slOrderId) {
-      promises.push(
-        this.asterClient
-          .cancelOrder({ symbol, orderId: parseInt(slOrderId) })
-          .catch((error) => {
-            console.warn(`Failed to cancel SL order ${slOrderId}:`, error.message);
-          })
-      );
+      const slOrderIds = slOrderId.split(',');
+      for (const orderId of slOrderIds) {
+        promises.push(
+          this.asterClient
+            .cancelOrder({ symbol, orderId: parseInt(orderId.trim()) })
+            .catch((error) => {
+              console.warn(`Failed to cancel SL order ${orderId}:`, error.message);
+            })
+        );
+      }
     }
 
     await Promise.all(promises);
@@ -792,7 +1001,8 @@ export class OrderExecutor {
 
   /**
    * Cleanup ALL TP/SL orders for a symbol and place new ones
-   * This ensures there's always exactly 1 TP and 1 SL order
+   * Places multiple orders at the same price if position exceeds max order quantity
+   * This ensures 100% position coverage with TP/SL protection
    */
   async cleanupAndPlaceTpSlOrders(
     symbol: string,
@@ -808,7 +1018,53 @@ export class OrderExecutor {
       throw new Error("Aster client not initialized");
     }
 
-    console.log(`🧹 Cleaning up TP/SL orders for ${symbol} ${positionSide}...`);
+    // Prevent concurrent updates for the same position
+    const lockKey = `${symbol}-${positionSide}`;
+    const existingLock = this.tpSlUpdateLocks.get(lockKey);
+
+    if (existingLock) {
+      console.log(`⏸️  TP/SL update already in progress for ${symbol} ${positionSide}, waiting...`);
+      try {
+        return await existingLock;
+      } catch (error) {
+        // If the locked operation failed, continue with this one
+        console.log(`   Previous update failed, retrying now`);
+      }
+    }
+
+    // Create a new lock for this operation
+    const operationPromise = this.cleanupAndPlaceTpSlOrdersInternal(
+      symbol,
+      positionSide,
+      quantity,
+      takeProfitPrice,
+      stopLossPrice
+    );
+
+    this.tpSlUpdateLocks.set(lockKey, operationPromise);
+
+    try {
+      const result = await operationPromise;
+      return result;
+    } finally {
+      // Release lock after operation completes (success or failure)
+      this.tpSlUpdateLocks.delete(lockKey);
+    }
+  }
+
+  private async cleanupAndPlaceTpSlOrdersInternal(
+    symbol: string,
+    positionSide: "LONG" | "SHORT",
+    quantity: number,
+    takeProfitPrice: number,
+    stopLossPrice: number
+  ): Promise<{
+    takeProfitOrderId: string;
+    stopLossOrderId: string;
+  }> {
+    const timestamp = new Date().toISOString();
+    console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+    console.log(`🧹 [${timestamp}] Cleaning up TP/SL orders for ${symbol} ${positionSide}...`);
 
     try {
       // 1. Fetch ALL open orders for this symbol from exchange
@@ -839,20 +1095,22 @@ export class OrderExecutor {
       });
 
       if (tpSlOrders.length > 0) {
-        console.log(`   Found ${tpSlOrders.length} existing TP/SL order(s) to cancel`);
+        console.log(`   🔍 Found ${tpSlOrders.length} existing TP/SL order(s) to cancel:`);
+        tpSlOrders.forEach(o => console.log(`      - Order ${o.orderId}: ${o.type} @ ${o.price || (o as any).stopPrice || 'market'}`));
 
         // 3. Cancel ALL TP/SL orders
         const cancelPromises = tpSlOrders.map(order =>
           this.asterClient!.cancelOrder({ symbol, orderId: order.orderId })
+            .then(() => console.log(`      ✅ Canceled ${order.orderId}`))
             .catch(error => {
-              console.warn(`   ⚠️  Failed to cancel order ${order.orderId} (${order.type}):`, error.message);
+              console.warn(`      ⚠️  Failed to cancel order ${order.orderId} (${order.type}):`, error.message);
             })
         );
 
         await Promise.all(cancelPromises);
-        console.log(`   ✅ Canceled ${tpSlOrders.length} TP/SL order(s)`);
+        console.log(`   ✅ All existing orders canceled`);
       } else {
-        console.log(`   No existing TP/SL orders found`);
+        console.log(`   ℹ️  No existing TP/SL orders found (fresh placement)`);
       }
     } catch (error: any) {
       console.warn(`   ⚠️  Error fetching/canceling orders:`, error.message);
@@ -860,7 +1118,8 @@ export class OrderExecutor {
     }
 
     // 4. Place new TP/SL orders
-    console.log(`   Placing new TP/SL orders...`);
+    console.log(`\n   📦 Placing new TP/SL orders...`);
+    console.log(`   Quantity: ${quantity}, TP: ${takeProfitPrice}, SL: ${stopLossPrice}`);
     try {
       const result = await this.placeTpSlOrders(
         symbol,
@@ -870,7 +1129,10 @@ export class OrderExecutor {
         stopLossPrice
       );
 
-      console.log(`   ✅ Cleanup complete: exactly 1 TP and 1 SL order now exist`);
+      console.log(`\n   ✅ Cleanup and placement complete for ${symbol} ${positionSide}`);
+      console.log(`   TP Order ID(s): ${result.takeProfitOrderId}`);
+      console.log(`   SL Order ID(s): ${result.stopLossOrderId}`);
+      console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`);
 
       return result;
     } catch (error: any) {

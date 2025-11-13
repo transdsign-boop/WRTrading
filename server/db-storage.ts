@@ -85,7 +85,7 @@ export class DbStorage implements IStorage {
   }
 
   async createLiquidationEvent(event: InsertLiquidationEvent): Promise<LiquidationEvent> {
-    const result = await db.insert(liquidationEvents).values(event).returning();
+    const result = await db.insert(liquidationEvents).values(event).onConflictDoNothing().returning();
     return result[0];
   }
 

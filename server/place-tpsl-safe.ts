@@ -133,8 +133,6 @@ async function placeTpSlSafe() {
 
         if (hedgeModeEnabled) {
           tpOrderParams.positionSide = pos.side;
-        } else {
-          tpOrderParams.reduceOnly = true;
         }
 
         try {
@@ -160,8 +158,6 @@ async function placeTpSlSafe() {
 
         if (hedgeModeEnabled) {
           slOrderParams.positionSide = pos.side;
-        } else {
-          slOrderParams.reduceOnly = true;
         }
 
         try {

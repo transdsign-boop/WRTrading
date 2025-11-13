@@ -428,7 +428,7 @@ export class TradingEngine {
       // 4. Run risk checks with GLOBAL LOCK for new positions to prevent race conditions
       // Pass isDca=true if we're adding to an existing position to skip max positions check
       // CRITICAL: Pass credentialId to ensure position limits are checked per investor
-      const isDca = existingPosition !== null;
+      const isDca = existingPosition != null; // Checks for both null and undefined
 
       // CRITICAL: For NEW positions, use global lock to serialize max position checks
       // This prevents multiple signals from all passing the check before any position is created

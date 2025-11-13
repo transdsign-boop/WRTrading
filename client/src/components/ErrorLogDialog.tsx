@@ -24,8 +24,22 @@ interface ErrorLog {
   positionId?: string;
 }
 
+interface GroupedErrorLog {
+  level: string;
+  category: string;
+  message: string;
+  count: number;
+  firstOccurrence: Date;
+  lastOccurrence: Date;
+  symbol?: string;
+  details?: string;
+  positionId?: string;
+  logs: ErrorLog[];
+}
+
 interface ErrorLogResponse {
   logs: ErrorLog[];
+  groupedLogs: GroupedErrorLog[];
   counts: {
     errors: number;
     warnings: number;
@@ -41,6 +55,7 @@ interface ErrorLogDialogProps {
 
 export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
   const [selectedLevel, setSelectedLevel] = useState<"all" | "ERROR" | "WARNING" | "INFO">("all");
+  const [viewMode, setViewMode] = useState<"grouped" | "individual">("grouped");
   const queryClient = useQueryClient();
 
   // Fetch error logs
@@ -67,6 +82,10 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
   const filteredLogs = selectedLevel === "all"
     ? data?.logs || []
     : data?.logs.filter(log => log.level === selectedLevel) || [];
+
+  const filteredGroupedLogs = selectedLevel === "all"
+    ? data?.groupedLogs || []
+    : data?.groupedLogs.filter(log => log.level === selectedLevel) || [];
 
   const getLevelIcon = (level: string) => {
     switch (level) {
@@ -141,6 +160,22 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
 
             <div className="flex gap-2">
               <Button
+                variant={viewMode === "grouped" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setViewMode("grouped")}
+                className="flex-1 sm:flex-none text-xs"
+              >
+                Grouped
+              </Button>
+              <Button
+                variant={viewMode === "individual" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setViewMode("individual")}
+                className="flex-1 sm:flex-none text-xs"
+              >
+                Individual
+              </Button>
+              <Button
                 variant="outline"
                 size="sm"
                 onClick={() => refetch()}
@@ -167,52 +202,105 @@ export function ErrorLogDialog({ open, onOpenChange }: ErrorLogDialogProps) {
           <TabsContent value={selectedLevel} className="m-0">
             <ScrollArea className="h-[300px] sm:h-[400px] rounded-md border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-950">
               <div className="p-2 sm:p-4 space-y-2">
-                {filteredLogs.length === 0 ? (
-                  <div className="text-center text-zinc-600 dark:text-zinc-500 py-8 text-xs sm:text-sm">
-                    No logs found
-                  </div>
-                ) : (
-                  filteredLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 transition-colors"
-                    >
-                      <div className="flex items-start gap-2 sm:gap-3">
-                        <div className="flex-shrink-0">{getLevelIcon(log.level)}</div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-1 sm:gap-2 mb-1">
-                            <Badge variant="outline" className={`${getLevelColor(log.level)} text-[10px] sm:text-xs`}>
-                              {log.level}
-                            </Badge>
-                            <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-category-badge">
-                              {log.category}
-                            </Badge>
-                            {log.symbol && (
-                              <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-symbol-badge">
-                                {log.symbol}
+                {viewMode === "grouped" ? (
+                  // Grouped View
+                  filteredGroupedLogs.length === 0 ? (
+                    <div className="text-center text-zinc-600 dark:text-zinc-500 py-8 text-xs sm:text-sm">
+                      No logs found
+                    </div>
+                  ) : (
+                    filteredGroupedLogs.map((group, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 transition-colors"
+                      >
+                        <div className="flex items-start gap-2 sm:gap-3">
+                          <div className="flex-shrink-0">{getLevelIcon(group.level)}</div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1 sm:gap-2 mb-1">
+                              <Badge variant="outline" className={`${getLevelColor(group.level)} text-[10px] sm:text-xs`}>
+                                {group.level}
                               </Badge>
-                            )}
-                            <span className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500 ml-auto whitespace-nowrap">
-                              {formatTimestamp(log.timestamp)}
-                            </span>
-                          </div>
-                          <div className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-200 mb-1 break-words">
-                            {log.message}
-                          </div>
-                          {log.details && (
-                            <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-400 font-mono bg-white dark:bg-zinc-950 rounded p-2 mt-2 overflow-x-auto border border-zinc-300 dark:border-zinc-800 break-all">
-                              {log.details}
+                              <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-category-badge">
+                                {group.category}
+                              </Badge>
+                              <Badge variant="outline" className="bg-purple-50 dark:bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-300 dark:border-purple-500/20 text-[10px] sm:text-xs font-bold">
+                                {group.count}x
+                              </Badge>
+                              {group.symbol && (
+                                <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-symbol-badge">
+                                  {group.symbol}
+                                </Badge>
+                              )}
+                              <span className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500 ml-auto whitespace-nowrap">
+                                {formatTimestamp(group.lastOccurrence)}
+                              </span>
                             </div>
-                          )}
-                          {log.positionId && (
+                            <div className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-200 mb-1 break-words">
+                              {group.message}
+                            </div>
                             <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500 mt-1">
-                              Position: {log.positionId}
+                              First: {formatTimestamp(group.firstOccurrence)} • Last: {formatTimestamp(group.lastOccurrence)}
                             </div>
-                          )}
+                            {group.details && (
+                              <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-400 font-mono bg-white dark:bg-zinc-950 rounded p-2 mt-2 overflow-x-auto border border-zinc-300 dark:border-zinc-800 break-all">
+                                {group.details}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
+                    ))
+                  )
+                ) : (
+                  // Individual View
+                  filteredLogs.length === 0 ? (
+                    <div className="text-center text-zinc-600 dark:text-zinc-500 py-8 text-xs sm:text-sm">
+                      No logs found
                     </div>
-                  ))
+                  ) : (
+                    filteredLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-2 sm:p-3 border border-zinc-300 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 transition-colors"
+                      >
+                        <div className="flex items-start gap-2 sm:gap-3">
+                          <div className="flex-shrink-0">{getLevelIcon(log.level)}</div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1 sm:gap-2 mb-1">
+                              <Badge variant="outline" className={`${getLevelColor(log.level)} text-[10px] sm:text-xs`}>
+                                {log.level}
+                              </Badge>
+                              <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-category-badge">
+                                {log.category}
+                              </Badge>
+                              {log.symbol && (
+                                <Badge variant="outline" className="text-zinc-600 dark:text-zinc-400 text-[10px] sm:text-xs log-symbol-badge">
+                                  {log.symbol}
+                                </Badge>
+                              )}
+                              <span className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500 ml-auto whitespace-nowrap">
+                                {formatTimestamp(log.timestamp)}
+                              </span>
+                            </div>
+                            <div className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-200 mb-1 break-words">
+                              {log.message}
+                            </div>
+                            {log.details && (
+                              <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-400 font-mono bg-white dark:bg-zinc-950 rounded p-2 mt-2 overflow-x-auto border border-zinc-300 dark:border-zinc-800 break-all">
+                                {log.details}
+                              </div>
+                            )}
+                            {log.positionId && (
+                              <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500 mt-1">
+                                Position: {log.positionId}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )
                 )}
               </div>
             </ScrollArea>

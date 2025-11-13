@@ -371,18 +371,8 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     placeholderData: keepPreviousData, // Keep showing previous data while loading
   });
 
-  // Deduplicate historical liquidations
-  const historical = rawHistorical.reduce((acc: any[], liq: any) => {
-    const uniqueKey = `${liq.pair}-${liq.side}-${liq.amount}-${liq.price}-${new Date(liq.timestamp).getTime()}`;
-    const exists = acc.some(existing => {
-      const existingKey = `${existing.pair}-${existing.side}-${existing.amount}-${existing.price}-${new Date(existing.timestamp).getTime()}`;
-      return existingKey === uniqueKey;
-    });
-    if (!exists) {
-      acc.push(liq);
-    }
-    return acc;
-  }, []);
+  // Use all historical liquidations without deduplication
+  const historical = rawHistorical;
 
   const { data: trades = [], isLoading: isLoadingTrades, error: tradesError } = useQuery<Trade[]>({
     queryKey: ["historical-trades", selectedCredentialId],

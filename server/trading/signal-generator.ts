@@ -8,11 +8,16 @@ export class SignalGenerator {
 
   /**
    * Analyze liquidation event and generate trading signal
+   *
+   * IMPORTANT: Position sizing is based on TOTAL BALANCE, not available balance.
+   * This ensures consistent position sizes across all accounts regardless of how many
+   * positions are currently open. All credentials use the same calculation.
    */
   async generateSignal(
     liquidation: LiquidationEvent,
     strategyConfig: AssetStrategyConfig,
     availableBalance: number,
+    totalBalance: number,
     percentileData?: { p50: number }
   ): Promise<TradingSignal | null> {
     const symbol = liquidation.pair;
@@ -26,11 +31,11 @@ export class SignalGenerator {
     // Calculate percentile
     const percentile = await this.calculatePercentile(liquidationSizeUsd, percentileData);
 
-    // Calculate position size using DCA strategy with available balance
+    // Calculate position size using DCA strategy with total balance
     const positionSizeUsd = this.calculatePositionSize(
       liquidationSizeUsd,
       percentile,
-      availableBalance,
+      totalBalance,
       strategyConfig
     );
 
@@ -82,12 +87,12 @@ export class SignalGenerator {
   /**
    * Calculate position size using DCA strategy
    * Larger liquidations = larger position sizes
-   * Position sizes are now based on % of available balance
+   * Position sizes are based on % of total balance (not available balance)
    */
   private calculatePositionSize(
     liquidationSizeUsd: number,
     percentile: number,
-    availableBalance: number,
+    totalBalance: number,
     config: AssetStrategyConfig
   ): number {
     const basePercent = parseFloat(config.basePositionSizePercent);
@@ -98,11 +103,11 @@ export class SignalGenerator {
     // Percentile 50 = 1x, Percentile 90 = 1.8x, Percentile 99 = 2x
     const percentileMultiplier = Math.max(0.5, Math.min(2, percentile / 50));
 
-    // Calculate position size as % of available balance AFTER LEVERAGE
+    // Calculate position size as % of total balance AFTER LEVERAGE
     // If balance = $100, leverage = 10x, basePercent = 5%:
     // baseSize = $100 * 10 * 5% = $50 notional (uses $5 margin)
-    const baseSize = (availableBalance * leverage * basePercent) / 100;
-    const maxSize = (availableBalance * leverage * maxPercent) / 100;
+    const baseSize = (totalBalance * leverage * basePercent) / 100;
+    const maxSize = (totalBalance * leverage * maxPercent) / 100;
 
     // Apply percentile multiplier only (DCA multiplier applied separately in calculateDcaSize)
     let positionSize = baseSize * percentileMultiplier;
@@ -223,8 +228,8 @@ export class SignalGenerator {
       return 0; // Already at max
     }
 
-    // Calculate new position size
-    const baseSize = this.calculatePositionSize(liquidationSizeUsd, percentile, availableBalance, config);
+    // Calculate new position size using total balance for consistent sizing
+    const baseSize = this.calculatePositionSize(liquidationSizeUsd, percentile, totalBalance, config);
 
     // Apply DCA multiplier for averaging down
     const dcaMultiplier = parseFloat(config.dcaMultiplier);

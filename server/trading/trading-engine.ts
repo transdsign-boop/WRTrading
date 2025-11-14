@@ -315,11 +315,12 @@ export class TradingEngine {
         return;
       }
 
-      // 3. Generate trading signal with available balance
+      // 3. Generate trading signal with total balance for consistent position sizing
       const signal = await signalGenerator.generateSignal(
         liquidation,
         strategyConfig,
-        availableBalance
+        availableBalance,
+        totalBalance
       );
 
       if (!signal) {

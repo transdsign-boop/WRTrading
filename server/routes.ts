@@ -762,6 +762,162 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // POST /api/trading/config/apply-global-tpsl - Apply global TP/SL to all strategies
+  app.post("/api/trading/config/apply-global-tpsl", async (req, res) => {
+    try {
+      const { credentialId, globalTakeProfitPercent, globalStopLossPercent, applyToAllAccounts } = req.body;
+
+      // Validate input
+      if (!globalTakeProfitPercent && !globalStopLossPercent) {
+        return res.status(400).json({ message: "At least one of globalTakeProfitPercent or globalStopLossPercent must be provided" });
+      }
+
+      const updatedStrategies: any[] = [];
+      const changedSymbols = new Set<string>();
+
+      if (applyToAllAccounts) {
+        // Apply to all accounts (all credentials)
+        const credentials = await storage.getApiCredentials();
+
+        for (const credential of credentials) {
+          // Update trading config for this credential
+          const updateData: any = {};
+          if (globalTakeProfitPercent !== undefined) {
+            updateData.globalTakeProfitPercent = globalTakeProfitPercent.toString();
+          }
+          if (globalStopLossPercent !== undefined) {
+            updateData.globalStopLossPercent = globalStopLossPercent.toString();
+          }
+          await storage.upsertTradingConfig(updateData, credential.id);
+
+          // Get all strategies for this credential
+          const strategies = await storage.getAssetStrategyConfigs(credential.id);
+
+          // Update each strategy
+          for (const strategy of strategies) {
+            const oldTP = strategy.takeProfitPercent;
+            const oldSL = strategy.stopLossPercent;
+
+            const updateStrategyData: any = {
+              symbol: strategy.symbol,
+              enabled: strategy.enabled,
+              takeProfitPercent: globalTakeProfitPercent !== undefined
+                ? globalTakeProfitPercent.toString()
+                : strategy.takeProfitPercent,
+              stopLossPercent: globalStopLossPercent !== undefined
+                ? globalStopLossPercent.toString()
+                : strategy.stopLossPercent,
+              leverage: strategy.leverage,
+              marginType: strategy.marginType,
+              minLiquidationPercentile: strategy.minLiquidationPercentile,
+              basePositionSizePercent: strategy.basePositionSizePercent,
+              dcaMultiplier: strategy.dcaMultiplier,
+              maxPositionSizePercent: strategy.maxPositionSizePercent,
+              cooldownSeconds: strategy.cooldownSeconds,
+            };
+
+            const updated = await storage.upsertAssetStrategyConfig(updateStrategyData, credential.id);
+            updatedStrategies.push(updated);
+
+            // Track if TP or SL changed for this symbol
+            const tpChanged = globalTakeProfitPercent !== undefined && oldTP !== globalTakeProfitPercent.toString();
+            const slChanged = globalStopLossPercent !== undefined && oldSL !== globalStopLossPercent.toString();
+
+            if ((tpChanged || slChanged) && strategy.enabled) {
+              changedSymbols.add(strategy.symbol);
+            }
+          }
+        }
+      } else {
+        // Apply to single account (specific credential)
+        if (!credentialId) {
+          return res.status(400).json({ message: "credentialId is required when not applying to all accounts" });
+        }
+
+        // Update trading config
+        const updateData: any = {};
+        if (globalTakeProfitPercent !== undefined) {
+          updateData.globalTakeProfitPercent = globalTakeProfitPercent.toString();
+        }
+        if (globalStopLossPercent !== undefined) {
+          updateData.globalStopLossPercent = globalStopLossPercent.toString();
+        }
+        await storage.upsertTradingConfig(updateData, credentialId);
+
+        // Get all strategies for this credential
+        const strategies = await storage.getAssetStrategyConfigs(credentialId);
+
+        // Update each strategy
+        for (const strategy of strategies) {
+          const oldTP = strategy.takeProfitPercent;
+          const oldSL = strategy.stopLossPercent;
+
+          const updateStrategyData: any = {
+            symbol: strategy.symbol,
+            enabled: strategy.enabled,
+            takeProfitPercent: globalTakeProfitPercent !== undefined
+              ? globalTakeProfitPercent.toString()
+              : strategy.takeProfitPercent,
+            stopLossPercent: globalStopLossPercent !== undefined
+              ? globalStopLossPercent.toString()
+              : strategy.stopLossPercent,
+            leverage: strategy.leverage,
+            marginType: strategy.marginType,
+            minLiquidationPercentile: strategy.minLiquidationPercentile,
+            basePositionSizePercent: strategy.basePositionSizePercent,
+            dcaMultiplier: strategy.dcaMultiplier,
+            maxPositionSizePercent: strategy.maxPositionSizePercent,
+            cooldownSeconds: strategy.cooldownSeconds,
+          };
+
+          const updated = await storage.upsertAssetStrategyConfig(updateStrategyData, credentialId);
+          updatedStrategies.push(updated);
+
+          // Track if TP or SL changed for this symbol
+          const tpChanged = globalTakeProfitPercent !== undefined && oldTP !== globalTakeProfitPercent.toString();
+          const slChanged = globalStopLossPercent !== undefined && oldSL !== globalStopLossPercent.toString();
+
+          if ((tpChanged || slChanged) && strategy.enabled) {
+            changedSymbols.add(strategy.symbol);
+          }
+        }
+      }
+
+      // Update existing positions with new TP/SL if they changed
+      if (changedSymbols.size > 0) {
+        // Get all credentials to update
+        const credentialsToUpdate = applyToAllAccounts
+          ? await storage.getApiCredentials()
+          : credentialId
+          ? [{ id: credentialId }]
+          : [];
+
+        for (const cred of credentialsToUpdate) {
+          const engine = tradingEngineManager.getEngine(cred.id);
+          if (engine) {
+            for (const symbol of changedSymbols) {
+              try {
+                await engine.positionMonitor.updateTpSlForSymbol(symbol);
+                console.log(`✅ Updated TP/SL for existing ${symbol} positions in account ${cred.id}`);
+              } catch (error: any) {
+                console.warn(`⚠️  Failed to update TP/SL for ${symbol}:`, error.message);
+              }
+            }
+          }
+        }
+      }
+
+      res.json({
+        message: `Successfully updated ${updatedStrategies.length} strategies`,
+        updatedCount: updatedStrategies.length,
+        changedSymbols: Array.from(changedSymbols),
+      });
+    } catch (error: any) {
+      console.error("Error applying global TP/SL:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/trading/strategies - Get all asset strategy configurations
   app.get("/api/trading/strategies", async (req, res) => {
     try {

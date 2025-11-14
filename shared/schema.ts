@@ -41,6 +41,8 @@ export const tradingConfig = pgTable("trading_config", {
   hedgeModeEnabled: boolean("hedge_mode_enabled").notNull().default(false),
   maxConcurrentPositions: integer("max_concurrent_positions").notNull().default(5),
   maxCapitalPerAssetPercent: decimal("max_capital_per_asset_percent", { precision: 5, scale: 2 }).notNull().default("25"), // 25% of available balance per asset
+  globalTakeProfitPercent: decimal("global_take_profit_percent", { precision: 5, scale: 2 }),
+  globalStopLossPercent: decimal("global_stop_loss_percent", { precision: 5, scale: 2 }),
   initialBalance: decimal("initial_balance", { precision: 20, scale: 2 }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),

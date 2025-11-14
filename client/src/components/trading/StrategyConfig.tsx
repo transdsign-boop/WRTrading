@@ -27,6 +27,8 @@ interface TradingConfig {
   hedgeModeEnabled: boolean;
   maxConcurrentPositions: number;
   maxCapitalPerAssetPercent: string;
+  globalTakeProfitPercent?: string;
+  globalStopLossPercent?: string;
 }
 
 interface AssetStrategy {
@@ -163,6 +165,60 @@ export function StrategyConfig() {
     },
   });
 
+  const applyGlobalTpSlMutation = useMutation({
+    mutationFn: async ({ globalTakeProfitPercent, globalStopLossPercent, applyToAllAccounts }: {
+      globalTakeProfitPercent?: number;
+      globalStopLossPercent?: number;
+      applyToAllAccounts: boolean;
+    }) => {
+      const res = await fetch("/api/trading/config/apply-global-tpsl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          credentialId: selectedCredentialId,
+          globalTakeProfitPercent,
+          globalStopLossPercent,
+          applyToAllAccounts,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.message || "Failed to apply global TP/SL");
+      }
+      return res.json();
+    },
+    onSuccess: async (data) => {
+      toast({
+        title: "Global TP/SL Applied",
+        description: `Updated ${data.updatedCount} strategies across ${data.changedSymbols.length} symbols`,
+      });
+
+      // Clear the global TP/SL input fields
+      setLocalGlobalConfig((prev) => ({
+        ...prev,
+        globalTakeProfitPercent: "",
+        globalStopLossPercent: "",
+      }));
+
+      // Invalidate and refetch all strategy queries
+      await queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
+      await queryClient.invalidateQueries({ queryKey: ["trading-config"] });
+
+      // Force refetch the current credential's strategies
+      await queryClient.refetchQueries({
+        queryKey: ["trading-strategies", selectedCredentialId],
+        type: 'active'
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to apply global TP/SL",
+        variant: "destructive",
+      });
+    },
+  });
+
   // Get or create default strategy for selected symbol
   const selectedStrategy = strategies.find((s) => s.symbol === selectedSymbol);
 
@@ -194,7 +250,7 @@ export function StrategyConfig() {
     if (displayStrategy) {
       setLocalStrategy(displayStrategy);
     }
-  }, [displayStrategy?.id, selectedSymbol]);
+  }, [displayStrategy?.id, selectedSymbol, displayStrategy?.takeProfitPercent, displayStrategy?.stopLossPercent]);
 
   // Helper to update global config field
   const updateGlobalField = (field: string, value: any) => {
@@ -410,6 +466,78 @@ export function StrategyConfig() {
                 onBlur={(e) => saveGlobalField("maxConcurrentPositions", parseInt(e.target.value))}
               />
             </div>
+          </div>
+
+          <Separator className="my-6" />
+
+          <div className="space-y-4">
+            <div>
+              <h4 className="text-sm font-semibold mb-3">Global Take Profit & Stop Loss</h4>
+              <p className="text-xs text-muted-foreground mb-4">
+                Update TP/SL across ALL accounts and active strategies simultaneously. Changes apply to all existing positions immediately.
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="global-tp">Global Take Profit (%)</Label>
+                <Input
+                  id="global-tp"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  placeholder="e.g., 2.5"
+                  value={localGlobalConfig?.globalTakeProfitPercent ?? ""}
+                  onChange={(e) => updateGlobalField("globalTakeProfitPercent", e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="global-sl">Global Stop Loss (%)</Label>
+                <Input
+                  id="global-sl"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  placeholder="e.g., 1.5"
+                  value={localGlobalConfig?.globalStopLossPercent ?? ""}
+                  onChange={(e) => updateGlobalField("globalStopLossPercent", e.target.value)}
+                />
+              </div>
+            </div>
+
+            <Button
+              onClick={() => {
+                const tp = localGlobalConfig.globalTakeProfitPercent
+                  ? parseFloat(localGlobalConfig.globalTakeProfitPercent)
+                  : undefined;
+                const sl = localGlobalConfig.globalStopLossPercent
+                  ? parseFloat(localGlobalConfig.globalStopLossPercent)
+                  : undefined;
+
+                if (!tp && !sl) {
+                  toast({
+                    title: "Error",
+                    description: "Please enter at least one value (TP or SL)",
+                    variant: "destructive",
+                  });
+                  return;
+                }
+
+                applyGlobalTpSlMutation.mutate({
+                  globalTakeProfitPercent: tp,
+                  globalStopLossPercent: sl,
+                  applyToAllAccounts: true,
+                });
+              }}
+              disabled={applyGlobalTpSlMutation.isPending}
+              className="w-full sm:w-auto"
+            >
+              {applyGlobalTpSlMutation.isPending && (
+                <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+              )}
+              Apply to ALL Accounts
+            </Button>
           </div>
         </CardContent>
       </Card>

@@ -66,7 +66,10 @@
       "Bash(timeout 30 npx tsc:*)",
       "Bash(mv:*)",
       "Bash(then tail -200 /tmp/server.log)",
-      "Bash(timeout 10 tail:*)"
+      "Bash(timeout 10 tail:*)",
+      "Bash(node /tmp/check-symbols.js:*)",
+      "Bash(node /tmp/check-fart.js:*)",
+      "Bash(node /tmp/check-recent.js:*)"
     ],
     "deny": [],
     "ask": []

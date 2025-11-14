@@ -3,6 +3,7 @@ import { AsterClient } from "../aster-client";
 import { TradingEngine } from "./trading-engine";
 import { storage } from "../storage";
 import { errorLogger } from "../error-logger";
+import { healthMonitor } from "../health-monitor";
 import type { LiquidationEvent } from "@shared/schema";
 
 interface EngineInstance {
@@ -62,6 +63,7 @@ export class TradingEngineManager {
       if (this.engines.size > 0) {
         this.initializeSharedLiquidationStream();
         this.startGlobalReconciliation();
+        this.startHealthMonitoring();
       }
     } catch (error: any) {
       console.error("Failed to initialize Trading Engine Manager:", error);
@@ -97,6 +99,10 @@ export class TradingEngineManager {
           "Shared liquidation stream error",
           error
         );
+      },
+      () => {
+        // onReconnect callback
+        console.log("🔄 Liquidation stream reconnected - resuming trading");
       }
     );
 
@@ -396,6 +402,64 @@ export class TradingEngineManager {
    */
   removeWebSocketClient(client: WebSocket): void {
     this.connectedClients.delete(client);
+  }
+
+  /**
+   * Start health monitoring for WebSocket and engines
+   */
+  private startHealthMonitoring(): void {
+    console.log("🏥 Starting health monitoring...");
+
+    // Monitor WebSocket connection
+    healthMonitor.register(
+      "liquidation-websocket",
+      async () => {
+        if (!this.sharedLiquidationWs) return false;
+        return this.sharedLiquidationWs.readyState === WebSocket.OPEN;
+      },
+      {
+        interval: 30000, // Check every 30 seconds
+        maxFailures: 2,
+        onFailure: () => {
+          console.error("❌ WebSocket health check failed - attempting to reconnect...");
+          errorLogger.logError(
+            "WEBSOCKET_HEALTH",
+            "WebSocket connection lost",
+            "Attempting to reinitialize connection"
+          );
+          // Reinitialize the WebSocket
+          if (this.sharedLiquidationWs) {
+            this.sharedLiquidationWs.terminate();
+          }
+          this.initializeSharedLiquidationStream();
+        },
+      }
+    );
+
+    // Monitor engine health
+    healthMonitor.register(
+      "trading-engines",
+      async () => {
+        const runningEngines = Array.from(this.engines.values()).filter(
+          (e) => e.isRunning
+        ).length;
+        return runningEngines > 0;
+      },
+      {
+        interval: 60000, // Check every minute
+        maxFailures: 5,
+        onFailure: () => {
+          console.error("❌ No trading engines running");
+          errorLogger.logError(
+            "ENGINE_HEALTH",
+            "No trading engines running",
+            "All engines may have stopped"
+          );
+        },
+      }
+    );
+
+    healthMonitor.start();
   }
 
   /**

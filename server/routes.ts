@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngineManager } from "./trading/trading-engine-manager";
 import { BalanceSnapshotService } from "./services/balance-snapshot-service";
 import { errorLogger } from "./error-logger";
+import { healthMonitor } from "./health-monitor";
 import { db } from "./db";
 import { eq } from "drizzle-orm";
 
@@ -46,6 +47,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       errorLogger.logError("WEBSOCKET", "WebSocket client error", error);
       tradingEngineManager.removeWebSocketClient(ws);
     });
+  });
+
+  // Health check endpoint
+  app.get("/api/health", async (req, res) => {
+    try {
+      const health = {
+        status: "ok",
+        timestamp: new Date().toISOString(),
+        uptime: process.uptime(),
+        healthChecks: healthMonitor.getStatus(),
+      };
+      res.json(health);
+    } catch (error: any) {
+      res.status(500).json({
+        status: "error",
+        message: "Health check failed",
+        error: error.message,
+      });
+    }
   });
 
   // POST /api/credentials - Save API credentials

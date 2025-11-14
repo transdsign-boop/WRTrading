@@ -476,75 +476,134 @@ export class AsterClient {
 
   createLiquidationStream(
     onLiquidation: (liquidation: AsterLiquidation) => void,
-    onError?: (error: Error) => void
+    onError?: (error: Error) => void,
+    onReconnect?: () => void
   ): WebSocket {
-    const ws = new WebSocket(`${this.wsUrl}/stream?streams=!forceOrder@arr`);
+    let ws: WebSocket;
+    let pingInterval: NodeJS.Timeout | null = null;
+    let reconnectTimeout: NodeJS.Timeout | null = null;
+    let reconnectAttempts = 0;
+    let isIntentionallyClosed = false;
+    const MAX_RECONNECT_DELAY = 60000; // Max 60 seconds
+    const INITIAL_RECONNECT_DELAY = 1000; // Start with 1 second
 
-    ws.on("open", () => {
-      console.log("Connected to Aster DEX liquidation stream");
-    });
+    const connect = () => {
+      ws = new WebSocket(`${this.wsUrl}/stream?streams=!forceOrder@arr`);
 
-    ws.on("message", (data: Buffer) => {
-      try {
-        const message = JSON.parse(data.toString());
-        console.log("📨 Raw message:", JSON.stringify(message, null, 2));
+      ws.on("open", () => {
+        console.log("✅ Connected to Aster DEX liquidation stream");
+        reconnectAttempts = 0; // Reset reconnect attempts on successful connection
 
-        if (message.stream === "!forceOrder@arr") {
-          // Validate message structure
-          if (!message.data?.o) {
-            console.error("Invalid liquidation message structure - missing data.o:", JSON.stringify(message));
-            return;
-          }
-
-          const rawLiquidation = message.data.o;
-          console.log("🔍 Parsed liquidation:", JSON.stringify(rawLiquidation, null, 2));
-
-          // Validate all required fields are present
-          if (!rawLiquidation.s || !rawLiquidation.S || !rawLiquidation.q || !rawLiquidation.p || !rawLiquidation.T) {
-            console.error("Invalid liquidation data - missing required fields:", JSON.stringify(rawLiquidation));
-            return;
-          }
-
-          // Map abbreviated field names to full names
-          const liquidation: AsterLiquidation = {
-            symbol: rawLiquidation.s,
-            side: rawLiquidation.S,
-            orderType: rawLiquidation.o,
-            timeInForce: rawLiquidation.f,
-            originalQuantity: rawLiquidation.q,
-            price: rawLiquidation.p,
-            averagePrice: rawLiquidation.ap,
-            orderStatus: rawLiquidation.X,
-            lastFilledQuantity: rawLiquidation.l,
-            accumulatedFillQuantity: rawLiquidation.z,
-            orderTradeTime: rawLiquidation.T,
-          };
-
-          onLiquidation(liquidation);
+        // Clear any pending reconnection
+        if (reconnectTimeout) {
+          clearTimeout(reconnectTimeout);
+          reconnectTimeout = null;
         }
-      } catch (error) {
-        console.error("Error parsing liquidation message:", error);
-        onError?.(error as Error);
-      }
-    });
 
-    ws.on("error", (error) => {
-      console.error("WebSocket error:", error);
-      onError?.(error);
-    });
+        // Setup ping/pong keepalive
+        if (pingInterval) clearInterval(pingInterval);
+        pingInterval = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.ping();
+          }
+        }, 180000); // Ping every 3 minutes
+      });
 
-    ws.on("close", () => {
-      console.log("Disconnected from Aster DEX liquidation stream");
-    });
+      ws.on("ping", () => {
+        ws.pong();
+      });
 
-    // Keep connection alive with ping/pong
-    const pingInterval = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.ping();
-      } else {
-        clearInterval(pingInterval);
-      }
-    }, 180000); // 3 minutes (server pings every 5 mins, we respond)
+      ws.on("pong", () => {
+        // Connection is alive
+      });
+
+      ws.on("message", (data: Buffer) => {
+        try {
+          const message = JSON.parse(data.toString());
+          console.log("📨 Raw message:", JSON.stringify(message, null, 2));
+
+          if (message.stream === "!forceOrder@arr") {
+            // Validate message structure
+            if (!message.data?.o) {
+              console.error("Invalid liquidation message structure - missing data.o:", JSON.stringify(message));
+              return;
+            }
+
+            const rawLiquidation = message.data.o;
+            console.log("🔍 Parsed liquidation:", JSON.stringify(rawLiquidation, null, 2));
+
+            // Validate all required fields are present
+            if (!rawLiquidation.s || !rawLiquidation.S || !rawLiquidation.q || !rawLiquidation.p || !rawLiquidation.T) {
+              console.error("Invalid liquidation data - missing required fields:", JSON.stringify(rawLiquidation));
+              return;
+            }
+
+            // Map abbreviated field names to full names
+            const liquidation: AsterLiquidation = {
+              symbol: rawLiquidation.s,
+              side: rawLiquidation.S,
+              orderType: rawLiquidation.o,
+              timeInForce: rawLiquidation.f,
+              originalQuantity: rawLiquidation.q,
+              price: rawLiquidation.p,
+              averagePrice: rawLiquidation.ap,
+              orderStatus: rawLiquidation.X,
+              lastFilledQuantity: rawLiquidation.l,
+              accumulatedFillQuantity: rawLiquidation.z,
+              orderTradeTime: rawLiquidation.T,
+            };
+
+            onLiquidation(liquidation);
+          }
+        } catch (error) {
+          console.error("Error parsing liquidation message:", error);
+          onError?.(error as Error);
+        }
+      });
+
+      ws.on("error", (error) => {
+        console.error("❌ WebSocket error:", error.message);
+        onError?.(error);
+      });
+
+      ws.on("close", (code, reason) => {
+        console.log(`🔌 Disconnected from Aster DEX liquidation stream (code: ${code}, reason: ${reason || 'none'})`);
+
+        // Clear ping interval
+        if (pingInterval) {
+          clearInterval(pingInterval);
+          pingInterval = null;
+        }
+
+        // Only reconnect if not intentionally closed
+        if (!isIntentionallyClosed) {
+          const delay = Math.min(
+            INITIAL_RECONNECT_DELAY * Math.pow(2, reconnectAttempts),
+            MAX_RECONNECT_DELAY
+          );
+          reconnectAttempts++;
+
+          console.log(`🔄 Reconnecting to liquidation stream in ${delay}ms (attempt ${reconnectAttempts})...`);
+
+          reconnectTimeout = setTimeout(() => {
+            console.log(`🔄 Attempting to reconnect to liquidation stream...`);
+            onReconnect?.();
+            connect();
+          }, delay);
+        }
+      });
+    };
+
+    // Initial connection
+    connect();
+
+    // Add a method to properly close the WebSocket
+    (ws as any).closeGracefully = () => {
+      isIntentionallyClosed = true;
+      if (pingInterval) clearInterval(pingInterval);
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      ws.close();
+    };
 
     return ws;
   }

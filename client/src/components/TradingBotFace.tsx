@@ -8,12 +8,17 @@ interface TradingBotFaceProps {
     symbol: string;
     side: string;
   } | null;
+  isBlocked?: boolean;
+  blockReason?: string | null;
 }
 
-export function TradingBotFace({ closedPositionsCount, lastClosedPosition }: TradingBotFaceProps) {
-  const [expression, setExpression] = useState<"neutral" | "happy" | "sad" | "thinking">("neutral");
+export function TradingBotFace({ closedPositionsCount, lastClosedPosition, isBlocked, blockReason }: TradingBotFaceProps) {
+  const [expression, setExpression] = useState<"neutral" | "happy" | "sad" | "thinking" | "sleeping">("neutral");
   const [blink, setBlink] = useState(false);
   const prevCountRef = useRef(closedPositionsCount);
+
+  // Override expression to sleeping when trading is blocked
+  const displayExpression = isBlocked ? "sleeping" : expression;
 
   // React to new trades
   useEffect(() => {
@@ -55,11 +60,13 @@ export function TradingBotFace({ closedPositionsCount, lastClosedPosition }: Tra
   }, [expression]);
 
   const getStrokeColor = () => {
-    switch (expression) {
+    switch (displayExpression) {
       case "happy":
         return "stroke-lime-400";
       case "sad":
         return "stroke-red-500";
+      case "sleeping":
+        return "stroke-zinc-600 dark:stroke-zinc-600 light:stroke-zinc-400";
       default:
         return "stroke-zinc-400 dark:stroke-zinc-400 light:stroke-zinc-600";
     }
@@ -85,40 +92,46 @@ export function TradingBotFace({ closedPositionsCount, lastClosedPosition }: Tra
         <circle cx="40" cy="3" r="2" className="animate-pulse" fill="currentColor" />
 
         {/* Left Eye */}
-        {blink ? (
+        {displayExpression === "sleeping" ? (
+          <line x1="25" y1="32" x2="32" y2="32" className="transition-all duration-300" />
+        ) : blink ? (
           <line x1="25" y1="32" x2="32" y2="32" className="transition-all duration-150" />
-        ) : expression === "happy" ? (
+        ) : displayExpression === "happy" ? (
           <path d="M 25 32 Q 28.5 28 32 32" className="transition-all duration-300" />
-        ) : expression === "sad" ? (
+        ) : displayExpression === "sad" ? (
           <path d="M 25 35 Q 28.5 32 32 35" className="transition-all duration-300" />
         ) : (
           <circle cx="28.5" cy="32" r="3.5" className="transition-all duration-300" />
         )}
 
         {/* Right Eye */}
-        {blink ? (
+        {displayExpression === "sleeping" ? (
+          <line x1="48" y1="32" x2="55" y2="32" className="transition-all duration-300" />
+        ) : blink ? (
           <line x1="48" y1="32" x2="55" y2="32" className="transition-all duration-150" />
-        ) : expression === "happy" ? (
+        ) : displayExpression === "happy" ? (
           <path d="M 48 32 Q 51.5 28 55 32" className="transition-all duration-300" />
-        ) : expression === "sad" ? (
+        ) : displayExpression === "sad" ? (
           <path d="M 48 35 Q 51.5 32 55 35" className="transition-all duration-300" />
         ) : (
           <circle cx="51.5" cy="32" r="3.5" className="transition-all duration-300" />
         )}
 
         {/* Mouth */}
-        {expression === "happy" ? (
+        {displayExpression === "sleeping" ? (
+          <ellipse cx="40" cy="52" rx="3" ry="1.5" className="transition-all duration-300" />
+        ) : displayExpression === "happy" ? (
           <path d="M 28 50 Q 40 58 52 50" className="transition-all duration-300" />
-        ) : expression === "sad" ? (
+        ) : displayExpression === "sad" ? (
           <path d="M 28 55 Q 40 48 52 55" className="transition-all duration-300" />
-        ) : expression === "thinking" ? (
+        ) : displayExpression === "thinking" ? (
           <ellipse cx="40" cy="52" rx="4" ry="2" className="transition-all duration-300" />
         ) : (
           <line x1="30" y1="52" x2="50" y2="52" className="transition-all duration-300" />
         )}
 
         {/* Glow effect for happy */}
-        {expression === "happy" && (
+        {displayExpression === "happy" && (
           <rect
             x="10"
             y="15"
@@ -129,19 +142,30 @@ export function TradingBotFace({ closedPositionsCount, lastClosedPosition }: Tra
             strokeWidth="3"
           />
         )}
+
+        {/* Z's for sleeping */}
+        {displayExpression === "sleeping" && (
+          <g className="animate-pulse">
+            <text x="62" y="28" className="text-[10px] fill-current opacity-60">Z</text>
+            <text x="68" y="22" className="text-[8px] fill-current opacity-40">Z</text>
+            <text x="72" y="18" className="text-[6px] fill-current opacity-20">Z</text>
+          </g>
+        )}
       </svg>
 
       {/* Status indicator */}
       <div className={cn(
-        "text-[8px] mt-1 font-light tracking-wider uppercase transition-all duration-300",
-        expression === "happy" ? "text-lime-400" :
-        expression === "sad" ? "text-red-500" :
+        "text-[8px] mt-1 font-light tracking-wider uppercase transition-all duration-300 text-center max-w-[120px]",
+        displayExpression === "happy" ? "text-lime-400" :
+        displayExpression === "sad" ? "text-red-500" :
+        displayExpression === "sleeping" ? "text-zinc-600" :
         "text-zinc-500"
       )}>
-        {expression === "happy" && "Win!"}
-        {expression === "sad" && "Loss"}
-        {expression === "thinking" && "Processing..."}
-        {expression === "neutral" && "Monitoring"}
+        {displayExpression === "sleeping" && (blockReason || "Trades Blocked")}
+        {displayExpression === "happy" && !isBlocked && "Win!"}
+        {displayExpression === "sad" && !isBlocked && "Loss"}
+        {displayExpression === "thinking" && !isBlocked && "Processing..."}
+        {displayExpression === "neutral" && !isBlocked && "Monitoring"}
       </div>
     </div>
   );

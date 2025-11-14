@@ -46,6 +46,19 @@ interface StrategyConfig {
   stopLossPercent: string;
 }
 
+interface TradingConfig {
+  enabled: boolean;
+  hedgeModeEnabled: boolean;
+  maxConcurrentPositions: number;
+  maxCapitalPerAssetPercent: string;
+}
+
+interface AccountInfo {
+  totalBalance: string;
+  availableBalance: string;
+  totalPnl: string;
+}
+
 export default function Home() {
   const { selectedCredentialId } = useCredentialContext();
   const { data: account } = useAccount(selectedCredentialId);
@@ -118,6 +131,34 @@ export default function Home() {
     placeholderData: keepPreviousData, // Keep showing previous credential's data while loading
   });
 
+  const { data: tradingConfig } = useQuery<TradingConfig>({
+    queryKey: ["trading-config", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/trading/config?credentialId=${selectedCredentialId}`
+        : "/api/trading/config";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch trading config");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 15000,
+  });
+
+  const { data: accountInfo } = useQuery<AccountInfo>({
+    queryKey: ["account-info", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/account?credentialId=${selectedCredentialId}`
+        : "/api/account";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch account info");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 15000,
+  });
+
   const closePositionMutation = useMutation({
     mutationFn: async (positionId: string) => {
       const res = await fetch(`/api/trading/positions/${positionId}/close`, {
@@ -147,6 +188,44 @@ export default function Home() {
       closePositionMutation.mutate(positionId);
     }
   };
+
+  // Determine if trading is blocked
+  const getTradingStatus = (): { isBlocked: boolean; reason: string | null } => {
+    // Check if trading is disabled
+    if (!tradingConfig?.enabled) {
+      return {
+        isBlocked: true,
+        reason: "Trading Disabled"
+      };
+    }
+
+    // Check if account has very low balance
+    const availableBalance = accountInfo ? parseFloat(accountInfo.availableBalance) : 0;
+    if (availableBalance < 10) {
+      return {
+        isBlocked: true,
+        reason: "Low Balance"
+      };
+    }
+
+    // Check if max positions reached
+    const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
+    const currentPositions = positions.length;
+    if (currentPositions >= maxPositions) {
+      return {
+        isBlocked: true,
+        reason: "Max Positions"
+      };
+    }
+
+    // All good - trades allowed
+    return {
+      isBlocked: false,
+      reason: null
+    };
+  };
+
+  const tradingStatus = getTradingStatus();
 
   // Drag-to-scroll handlers
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -250,6 +329,8 @@ export default function Home() {
             <TradingBotFace
               closedPositionsCount={closedPositions.length}
               lastClosedPosition={closedPositions[0] || null}
+              isBlocked={tradingStatus.isBlocked}
+              blockReason={tradingStatus.reason}
             />
 
             {/* PnL */}

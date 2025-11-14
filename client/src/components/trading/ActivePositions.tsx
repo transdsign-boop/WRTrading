@@ -63,6 +63,19 @@ interface PositionStats {
   losingPositions: number;
 }
 
+interface TradingConfig {
+  enabled: boolean;
+  hedgeModeEnabled: boolean;
+  maxConcurrentPositions: number;
+  maxCapitalPerAssetPercent: string;
+}
+
+interface AccountInfo {
+  totalBalance: string;
+  availableBalance: string;
+  totalPnl: string;
+}
+
 export function ActivePositions() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -108,6 +121,34 @@ export function ActivePositions() {
     },
     enabled: !!selectedCredentialId,
     refetchInterval: 20000,
+  });
+
+  const { data: tradingConfig } = useQuery<TradingConfig>({
+    queryKey: ["trading-config", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/trading/config?credentialId=${selectedCredentialId}`
+        : "/api/trading/config";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch trading config");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 15000,
+  });
+
+  const { data: accountInfo } = useQuery<AccountInfo>({
+    queryKey: ["account-info", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/account?credentialId=${selectedCredentialId}`
+        : "/api/account";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch account info");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 15000,
   });
 
   const closePositionMutation = useMutation({
@@ -175,6 +216,47 @@ export function ActivePositions() {
     return num.toFixed(6);
   };
 
+  const getTradingStatus = (): { emoji: string; status: string; reason: string | null } => {
+    // Check if trading is disabled
+    if (!tradingConfig?.enabled) {
+      return {
+        emoji: "😴",
+        status: "TRADES BLOCKED",
+        reason: "Trading is disabled in account settings"
+      };
+    }
+
+    // Check if account has very low balance
+    const availableBalance = accountInfo ? parseFloat(accountInfo.availableBalance) : 0;
+    if (availableBalance < 10) {
+      return {
+        emoji: "💸",
+        status: "TRADES BLOCKED",
+        reason: `Insufficient balance ($${availableBalance.toFixed(2)} available)`
+      };
+    }
+
+    // Check if max positions reached
+    const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
+    const currentPositions = stats?.totalOpenPositions ?? 0;
+    if (currentPositions >= maxPositions) {
+      return {
+        emoji: "🔒",
+        status: "TRADES BLOCKED",
+        reason: `Max positions reached (${currentPositions}/${maxPositions})`
+      };
+    }
+
+    // All good - trades allowed
+    return {
+      emoji: "🤖",
+      status: "TRADES ALLOWED",
+      reason: null
+    };
+  };
+
+  const tradingStatus = getTradingStatus();
+
   if (isLoading) {
     return (
       <Card>
@@ -238,11 +320,28 @@ export function ActivePositions() {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>Active Positions</CardTitle>
-              <CardDescription>
-                Real-time view of all open positions from exchange
-              </CardDescription>
+            <div className="flex items-center gap-3">
+              <div>
+                <CardTitle>Active Positions</CardTitle>
+                <CardDescription>
+                  Real-time view of all open positions from exchange
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-2 ml-4">
+                <div className="text-2xl">
+                  {tradingConfig?.enabled ? "🤖" : "😴"}
+                </div>
+                <div className="flex flex-col">
+                  <Badge variant={tradingConfig?.enabled ? "default" : "secondary"} className="font-mono">
+                    {tradingConfig?.enabled ? "TRADES ALLOWED" : "TRADES BLOCKED"}
+                  </Badge>
+                  {!tradingConfig?.enabled && (
+                    <span className="text-xs text-muted-foreground mt-1">
+                      Trading is disabled in account settings
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
             {positions.length > 0 && (
               <AlertDialog>

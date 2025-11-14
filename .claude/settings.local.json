@@ -70,7 +70,8 @@
       "Bash(node /tmp/check-symbols.js:*)",
       "Bash(node /tmp/check-fart.js:*)",
       "Bash(node /tmp/check-recent.js:*)",
-      "Bash(node /tmp/check-trades.js:*)"
+      "Bash(node /tmp/check-trades.js:*)",
+      "Bash(git log:*)"
     ],
     "deny": [],
     "ask": []

@@ -71,7 +71,9 @@
       "Bash(node /tmp/check-fart.js:*)",
       "Bash(node /tmp/check-recent.js:*)",
       "Bash(node /tmp/check-trades.js:*)",
-      "Bash(git log:*)"
+      "Bash(git log:*)",
+      "Bash(node debug-signal-calculation.ts:*)",
+      "Bash(node debug-signal-calculation.js:*)"
     ],
     "deny": [],
     "ask": []

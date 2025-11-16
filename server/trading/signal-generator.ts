@@ -9,9 +9,9 @@ export class SignalGenerator {
   /**
    * Analyze liquidation event and generate trading signal
    *
-   * IMPORTANT: Position sizing is based on TOTAL BALANCE, not available balance.
-   * This ensures consistent position sizes across all accounts regardless of how many
-   * positions are currently open. All credentials use the same calculation.
+   * IMPORTANT: Position sizing is based on TOTAL WALLET BALANCE (without unrealized PnL), not available balance.
+   * This ensures consistent position sizes based on actual account size regardless of how many
+   * positions are currently open or current PnL. All credentials use the same calculation.
    */
   async generateSignal(
     liquidation: LiquidationEvent,
@@ -87,7 +87,7 @@ export class SignalGenerator {
   /**
    * Calculate position size using DCA strategy
    * Larger liquidations = larger position sizes
-   * Position sizes are based on % of total balance (not available balance)
+   * Position sizes are based on % of total wallet balance (not available balance, not including PnL)
    */
   private calculatePositionSize(
     liquidationSizeUsd: number,
@@ -103,8 +103,8 @@ export class SignalGenerator {
     // Percentile 50 = 1x, Percentile 90 = 1.8x, Percentile 99 = 2x
     const percentileMultiplier = Math.max(0.5, Math.min(2, percentile / 50));
 
-    // Calculate position size as % of total balance AFTER LEVERAGE
-    // If balance = $100, leverage = 10x, basePercent = 5%:
+    // Calculate position size as % of total wallet balance AFTER LEVERAGE
+    // If wallet balance = $100, leverage = 10x, basePercent = 5%:
     // baseSize = $100 * 10 * 5% = $50 notional (uses $5 margin)
     const baseSize = (totalBalance * leverage * basePercent) / 100;
     const maxSize = (totalBalance * leverage * maxPercent) / 100;
@@ -215,9 +215,9 @@ export class SignalGenerator {
       return 0;
     }
 
-    // FIXED: Use totalBalance instead of availableBalance for max size calculation
+    // FIXED: Use totalBalance (wallet balance without PnL) instead of availableBalance for max size calculation
     // This prevents positions from being blocked as available balance shrinks
-    // If total balance = $100, leverage = 10x, maxPercent = 20%:
+    // If total wallet balance = $100, leverage = 10x, maxPercent = 20%:
     // maxSize = $100 * 10 * 20% = $200 notional (uses $20 margin)
     const maxSize = (totalBalance * leverage * maxPercent) / 100;
 

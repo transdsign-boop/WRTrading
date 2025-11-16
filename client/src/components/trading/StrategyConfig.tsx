@@ -602,8 +602,8 @@ export function StrategyConfig() {
                           </div>
                           <div className="text-sm text-muted-foreground space-y-1">
                             <div>TP: {strategy.takeProfitPercent}% / SL: {strategy.stopLossPercent}%</div>
-                            <div>Base: {strategy.basePositionSizePercent}% of balance</div>
-                            <div>Max: {strategy.maxPositionSizePercent}% of balance</div>
+                            <div>Base: {strategy.basePositionSizePercent}% of wallet balance</div>
+                            <div>Max: {strategy.maxPositionSizePercent}% of wallet balance</div>
                           </div>
                         </CardContent>
                       </CollapsibleTrigger>
@@ -749,7 +749,7 @@ export function StrategyConfig() {
 
                             <div className="space-y-2">
                               <div className="flex items-center justify-between">
-                                <Label className="text-xs">Base Position Size (% of Balance)</Label>
+                                <Label className="text-xs">Base Position Size (% of Wallet Balance)</Label>
                                 <ApplyFieldButton
                                   field="basePositionSizePercent"
                                   value={strategy.basePositionSizePercent}
@@ -792,7 +792,7 @@ export function StrategyConfig() {
 
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between">
-                                  <Label className="text-xs">Max Position Size (%)</Label>
+                                  <Label className="text-xs">Max Position Size (% of Wallet Balance)</Label>
                                   <ApplyFieldButton
                                     field="maxPositionSizePercent"
                                     value={strategy.maxPositionSizePercent}

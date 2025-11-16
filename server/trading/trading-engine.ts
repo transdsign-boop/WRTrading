@@ -308,7 +308,7 @@ export class TradingEngine {
 
       const accountInfo = await this.asterClient.getAccountInfo();
       const availableBalance = parseFloat(accountInfo.availableBalance);
-      const totalBalance = parseFloat(accountInfo.totalMarginBalance); // totalMarginBalance = wallet balance + unrealized PnL
+      const totalBalance = parseFloat(accountInfo.totalWalletBalance); // Use wallet balance without PnL for consistent position sizing
 
       if (availableBalance <= 0) {
         console.log(`❌ No available balance for trading`);

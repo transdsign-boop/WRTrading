@@ -10,9 +10,11 @@ interface TradingBotFaceProps {
   } | null;
   isBlocked?: boolean;
   blockReason?: string | null;
+  liquidationRegime?: 'high-risk' | 'low-risk' | 'mixed' | null;
+  currentHour?: string | null;
 }
 
-export function TradingBotFace({ closedPositionsCount, lastClosedPosition, isBlocked, blockReason }: TradingBotFaceProps) {
+export function TradingBotFace({ closedPositionsCount, lastClosedPosition, isBlocked, blockReason, liquidationRegime, currentHour }: TradingBotFaceProps) {
   const [expression, setExpression] = useState<"neutral" | "happy" | "sad" | "thinking" | "sleeping">("neutral");
   const [blink, setBlink] = useState(false);
   const prevCountRef = useRef(closedPositionsCount);
@@ -155,17 +157,34 @@ export function TradingBotFace({ closedPositionsCount, lastClosedPosition, isBlo
 
       {/* Status indicator */}
       <div className={cn(
-        "text-[8px] mt-1 font-light tracking-wider uppercase transition-all duration-300 text-center max-w-[120px]",
+        "text-[8px] mt-1 font-light tracking-wider uppercase transition-all duration-300 text-center max-w-[160px]",
         displayExpression === "happy" ? "text-lime-400" :
         displayExpression === "sad" ? "text-red-500" :
         displayExpression === "sleeping" ? "text-zinc-600" :
+        liquidationRegime === 'high-risk' ? "text-purple-400" :
+        liquidationRegime === 'low-risk' ? "text-cyan-400" :
         "text-zinc-500"
       )}>
         {displayExpression === "sleeping" && (blockReason || "Trades Blocked")}
         {displayExpression === "happy" && !isBlocked && "Win!"}
         {displayExpression === "sad" && !isBlocked && "Loss"}
         {displayExpression === "thinking" && !isBlocked && "Processing..."}
-        {displayExpression === "neutral" && !isBlocked && "Monitoring"}
+        {displayExpression === "neutral" && !isBlocked && liquidationRegime && (
+          <div className="flex flex-col gap-0.5">
+            <div>{currentHour || 'Now'}</div>
+            <div className={cn(
+              "font-medium",
+              liquidationRegime === 'high-risk' && "text-purple-400",
+              liquidationRegime === 'low-risk' && "text-cyan-400",
+              liquidationRegime === 'mixed' && "text-zinc-400"
+            )}>
+              {liquidationRegime === 'high-risk' && '🎯 Size Up'}
+              {liquidationRegime === 'low-risk' && '📊 DCA Mode'}
+              {liquidationRegime === 'mixed' && '➖ Mixed'}
+            </div>
+          </div>
+        )}
+        {displayExpression === "neutral" && !isBlocked && !liquidationRegime && "Monitoring"}
       </div>
     </div>
   );

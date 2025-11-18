@@ -4,6 +4,7 @@ import { useCredentialContext } from "@/lib/credential-context";
 import { ArrowUpRight, ArrowDownRight, Circle, X } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 import { TradingBotFace } from "@/components/TradingBotFace";
+import { useLiquidationTimeDistribution } from "@/hooks/use-liquidation-time-distribution";
 
 interface Position {
   id: string;
@@ -70,6 +71,79 @@ export default function Home() {
   const [isDragging, setIsDragging] = useState(false);
   const [startY, setStartY] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  // Update current time every minute
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 60000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Fetch liquidation time distribution for all assets
+  const { data: timeDistribution } = useLiquidationTimeDistribution([]);
+
+  // Calculate current liquidation regime
+  const getCurrentRegime = (): { regime: 'high-risk' | 'low-risk' | 'mixed' | null; hour: string } => {
+    if (!timeDistribution || !timeDistribution.distribution.length) {
+      return { regime: null, hour: '' };
+    }
+
+    // Get current LA hour
+    const month = currentTime.getMonth();
+    const isDST = month >= 2 && month < 10;
+    const offset = isDST ? -7 : -8;
+    let laHour = currentTime.getUTCHours() + offset;
+    if (laHour < 0) laHour += 24;
+    if (laHour >= 24) laHour -= 24;
+
+    // Format hour
+    const formatHour12 = (hour: number): string => {
+      if (hour === 0) return '12 AM';
+      if (hour < 12) return `${hour} AM`;
+      if (hour === 12) return '12 PM';
+      return `${hour - 12} PM`;
+    };
+
+    const formattedHour = formatHour12(laHour);
+
+    // Find matching hour data
+    const convertUTCtoLA = (utcHour: number): number => {
+      let hour = utcHour + offset;
+      if (hour < 0) hour += 24;
+      if (hour >= 24) hour -= 24;
+      return hour;
+    };
+
+    const hourData = timeDistribution.distribution.find(h => convertUTCtoLA(h.hour) === laHour);
+    if (!hourData) {
+      return { regime: null, hour: formattedHour };
+    }
+
+    // Calculate liquidation bias
+    const largeLiqs = (hourData['70-80'] + hourData['80-90'] + hourData['90-100']) as number;
+    const smallLiqs = (hourData['0-10'] + hourData['10-20'] + hourData['20-30'] + hourData['30-40'] + hourData['40-50']) as number;
+    const totalLiqs = largeLiqs + smallLiqs;
+
+    if (totalLiqs === 0) {
+      return { regime: 'mixed', hour: formattedHour };
+    }
+
+    const largeBias = largeLiqs / totalLiqs;
+    const smallBias = smallLiqs / totalLiqs;
+
+    let regime: 'high-risk' | 'low-risk' | 'mixed' = 'mixed';
+    if (largeBias > 0.4 && largeLiqs > 10) {
+      regime = 'high-risk';
+    } else if (smallBias > 0.65 && smallLiqs > 10) {
+      regime = 'low-risk';
+    }
+
+    return { regime, hour: formattedHour };
+  };
+
+  const { regime: liquidationRegime, hour: currentHour } = getCurrentRegime();
 
   const { data: positions = [] } = useQuery<Position[]>({
     queryKey: ["trading-positions", selectedCredentialId],
@@ -331,6 +405,8 @@ export default function Home() {
               lastClosedPosition={closedPositions[0] || null}
               isBlocked={tradingStatus.isBlocked}
               blockReason={tradingStatus.reason}
+              liquidationRegime={liquidationRegime}
+              currentHour={currentHour}
             />
 
             {/* PnL */}

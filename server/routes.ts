@@ -489,6 +489,114 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/liquidations/time-distribution - Get liquidation distribution by hour and percentile
+  app.get("/api/liquidations/time-distribution", async (req, res) => {
+    try {
+      // Fetch ALL liquidations from database (no limit)
+      const allLiquidations = await storage.getLiquidationEvents();
+
+      if (allLiquidations.length === 0) {
+        return res.json({ distribution: [], percentiles: {}, count: 0, assets: [] });
+      }
+
+      // Get asset filter from query parameter (comma-separated)
+      const assetFilter = req.query.assets ? (req.query.assets as string).split(',').map(a => a.trim()) : [];
+
+      // Filter by assets if specified
+      const recentLiquidations = assetFilter.length > 0
+        ? allLiquidations.filter(liq => assetFilter.includes(liq.pair))
+        : allLiquidations;
+
+      if (recentLiquidations.length === 0) {
+        return res.json({ distribution: [], percentiles: {}, count: 0, assets: assetFilter });
+      }
+
+      // First, calculate percentile thresholds for the selected assets
+      const values = recentLiquidations.map((liq) => {
+        const amount = parseFloat(liq.amount);
+        const price = parseFloat(liq.price);
+        return amount * price;
+      }).filter(v => !isNaN(v) && v > 0).sort((a, b) => a - b);
+
+      const getPercentile = (p: number) => {
+        const index = Math.ceil((p / 100) * values.length) - 1;
+        return values[Math.max(0, index)];
+      };
+
+      const percentileThresholds = {
+        p10: getPercentile(10),
+        p20: getPercentile(20),
+        p30: getPercentile(30),
+        p40: getPercentile(40),
+        p50: getPercentile(50),
+        p60: getPercentile(60),
+        p70: getPercentile(70),
+        p80: getPercentile(80),
+        p90: getPercentile(90),
+        p100: values[values.length - 1],
+      };
+
+      // Initialize distribution matrix: [hour][percentile_bucket]
+      const distribution: { [hour: number]: { [bucket: string]: number } } = {};
+      for (let h = 0; h < 24; h++) {
+        distribution[h] = {
+          '0-10': 0,
+          '10-20': 0,
+          '20-30': 0,
+          '30-40': 0,
+          '40-50': 0,
+          '50-60': 0,
+          '60-70': 0,
+          '70-80': 0,
+          '80-90': 0,
+          '90-100': 0,
+        };
+      }
+
+      // Process each liquidation
+      for (const liq of recentLiquidations) {
+        const amount = parseFloat(liq.amount);
+        const price = parseFloat(liq.price);
+        const sizeUsd = amount * price;
+
+        if (isNaN(sizeUsd) || sizeUsd <= 0) continue;
+
+        // Get hour from timestamp (UTC)
+        const hour = new Date(liq.timestamp).getUTCHours();
+
+        // Determine percentile bucket
+        let bucket = '90-100';
+        if (sizeUsd <= percentileThresholds.p10) bucket = '0-10';
+        else if (sizeUsd <= percentileThresholds.p20) bucket = '10-20';
+        else if (sizeUsd <= percentileThresholds.p30) bucket = '20-30';
+        else if (sizeUsd <= percentileThresholds.p40) bucket = '30-40';
+        else if (sizeUsd <= percentileThresholds.p50) bucket = '40-50';
+        else if (sizeUsd <= percentileThresholds.p60) bucket = '50-60';
+        else if (sizeUsd <= percentileThresholds.p70) bucket = '60-70';
+        else if (sizeUsd <= percentileThresholds.p80) bucket = '70-80';
+        else if (sizeUsd <= percentileThresholds.p90) bucket = '80-90';
+
+        distribution[hour][bucket]++;
+      }
+
+      // Convert to array format for easier frontend consumption
+      const distributionArray = Object.keys(distribution).map(hour => ({
+        hour: parseInt(hour),
+        ...distribution[parseInt(hour)]
+      }));
+
+      res.json({
+        distribution: distributionArray,
+        percentileThresholds,
+        count: recentLiquidations.length,
+        assets: assetFilter.length > 0 ? assetFilter : ['ALL'],
+      });
+    } catch (error: any) {
+      console.error("Error calculating time distribution:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/liquidations/test-api - Test Aster DEX API directly
   app.get("/api/liquidations/test-api", async (req, res) => {
     try {

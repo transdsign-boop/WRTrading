@@ -2,12 +2,13 @@ import { useAccount, useCredentials } from "@/hooks/use-account";
 import { usePerformance } from "@/hooks/use-performance";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { TrendingUp, TrendingDown, Edit2, Check, X, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useCredentialContext } from "@/lib/credential-context";
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, BarChart, Bar, Cell } from "recharts";
 import { useTheme } from "@/lib/theme-provider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useLiquidationTimeDistribution } from "@/hooks/use-liquidation-time-distribution";
 
 interface PositionStats {
   totalOpenPositions: number;
@@ -38,6 +39,9 @@ export default function Stats() {
   const [editedInitialBalance, setEditedInitialBalance] = useState("");
   const [dateRange, setDateRange] = useState<string>("all");
   const [lowWaterMarkResetKey, setLowWaterMarkResetKey] = useState(0);
+  const [selectedAssets, setSelectedAssets] = useState<string[]>([]);
+  const [showAllAssets, setShowAllAssets] = useState(false);
+  const [currentTime, setCurrentTime] = useState(new Date());
 
   // Chart colors based on theme
   const lineColor = theme === "light" ? "#000000" : "#ffffff";
@@ -89,6 +93,71 @@ export default function Stats() {
     refetchInterval: 30000,
     placeholderData: keepPreviousData,
   });
+
+  // Fetch available assets for liquidation filtering
+  const { data: assetCounts } = useQuery<Record<string, number>>({
+    queryKey: ["liquidation-assets"],
+    queryFn: async () => {
+      const res = await fetch("/api/liquidations/counts-by-asset");
+      if (!res.ok) throw new Error("Failed to fetch asset counts");
+      return res.json();
+    },
+    refetchInterval: 60000, // Refresh every minute
+  });
+
+  // Fetch liquidation time distribution
+  const { data: timeDistribution, isLoading: isLoadingTimeDistribution } = useLiquidationTimeDistribution(selectedAssets);
+
+  // Update current time every minute
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 60000); // Update every minute
+
+    return () => clearInterval(interval);
+  }, []);
+
+  // Helper function to convert UTC hour to LA time (Pacific Time)
+  const convertUTCtoLA = (utcHour: number): number => {
+    // Determine if we're in PDT (March-November) or PST (November-March)
+    // This is a simplified check - in reality DST transitions are more complex
+    const now = new Date();
+    const month = now.getMonth(); // 0-11
+
+    // PDT is roughly March (2) through November (10), UTC-7
+    // PST is November through March, UTC-8
+    const isDST = month >= 2 && month < 10;
+    const offset = isDST ? -7 : -8;
+
+    let laHour = utcHour + offset;
+    if (laHour < 0) laHour += 24;
+    if (laHour >= 24) laHour -= 24;
+
+    return laHour;
+  };
+
+  // Helper function to format hour in 12-hour format
+  const formatHour12 = (hour: number): string => {
+    if (hour === 0) return '12 AM';
+    if (hour < 12) return `${hour} AM`;
+    if (hour === 12) return '12 PM';
+    return `${hour - 12} PM`;
+  };
+
+  // Get current LA hour
+  const getCurrentLAHour = (): number => {
+    const month = currentTime.getMonth();
+    const isDST = month >= 2 && month < 10;
+    const offset = isDST ? -7 : -8;
+
+    let laHour = currentTime.getUTCHours() + offset;
+    if (laHour < 0) laHour += 24;
+    if (laHour >= 24) laHour -= 24;
+
+    return laHour;
+  };
+
+  const currentLAHour = getCurrentLAHour();
 
   // Filter PnL history by date range
   const filteredPnlHistory = pnlHistory.filter((item) => {
@@ -663,6 +732,298 @@ export default function Stats() {
           </div>
         </div>
       </section>
+
+      {/* Liquidation Time Distribution */}
+      {(timeDistribution && timeDistribution.distribution.length > 0) || assetCounts ? (
+        <section className="space-y-6">
+          <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
+            Liquidation Size Distribution by Time of Day (LA Time)
+          </h2>
+
+          {/* Asset Selector */}
+          {assetCounts && Object.keys(assetCounts).length > 0 && (() => {
+            const sortedAssets = Object.entries(assetCounts).sort((a, b) => b[1] - a[1]);
+            const topAssets = sortedAssets.slice(0, 10);
+            const remainingAssets = sortedAssets.slice(10);
+
+            return (
+              <div className="flex flex-col items-center gap-3">
+                <div className="text-xs text-zinc-500">Filter by Asset</div>
+                <div className="flex flex-wrap justify-center gap-2 px-4">
+                  <button
+                    onClick={() => setSelectedAssets([])}
+                    className={`px-3 py-1.5 text-xs rounded transition-all ${
+                      selectedAssets.length === 0
+                        ? 'bg-lime-400 text-zinc-900 font-medium'
+                        : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+                    }`}
+                  >
+                    All Assets
+                  </button>
+                  {topAssets.map(([asset, count]) => (
+                    <button
+                      key={asset}
+                      onClick={() => {
+                        if (selectedAssets.includes(asset)) {
+                          setSelectedAssets(selectedAssets.filter(a => a !== asset));
+                        } else {
+                          setSelectedAssets([...selectedAssets, asset]);
+                        }
+                      }}
+                      className={`px-3 py-1.5 text-xs rounded transition-all ${
+                        selectedAssets.includes(asset)
+                          ? 'bg-lime-400 text-zinc-900 font-medium'
+                          : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+                      }`}
+                    >
+                      {asset} ({count})
+                    </button>
+                  ))}
+                  {remainingAssets.length > 0 && (
+                    <div className="relative">
+                      <button
+                        onClick={() => setShowAllAssets(!showAllAssets)}
+                        className="px-3 py-1.5 text-xs rounded transition-all bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
+                      >
+                        {showAllAssets ? 'Show Less' : `+${remainingAssets.length} More`}
+                      </button>
+                      {showAllAssets && (
+                        <div className="absolute top-full left-0 mt-2 bg-zinc-900 border border-zinc-800 rounded-lg shadow-xl z-50 max-h-96 overflow-y-auto p-2 min-w-[200px]">
+                          <div className="flex flex-wrap gap-2">
+                            {remainingAssets.map(([asset, count]) => (
+                              <button
+                                key={asset}
+                                onClick={() => {
+                                  if (selectedAssets.includes(asset)) {
+                                    setSelectedAssets(selectedAssets.filter(a => a !== asset));
+                                  } else {
+                                    setSelectedAssets([...selectedAssets, asset]);
+                                  }
+                                }}
+                                className={`px-3 py-1.5 text-xs rounded transition-all ${
+                                  selectedAssets.includes(asset)
+                                    ? 'bg-lime-400 text-zinc-900 font-medium'
+                                    : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+                                }`}
+                              >
+                                {asset} ({count})
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {timeDistribution && timeDistribution.distribution.length > 0 && (
+            <>
+              <div className="text-xs text-center text-zinc-600 mb-4">
+                {timeDistribution.count.toLocaleString()} liquidations analyzed
+                {selectedAssets.length > 0 && ` • ${selectedAssets.join(', ')}`}
+              </div>
+
+              {/* Risk regime legend */}
+              <div className="flex items-center justify-center gap-6 text-xs text-zinc-500 mb-4 p-3 bg-zinc-900/30 rounded-lg flex-wrap">
+                <div className="flex items-center gap-2">
+                  <div className="w-4 h-4 rounded border-2 border-purple-500"></div>
+                  <span>High Risk Hours (Large Liquidations - Size Up)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-4 h-4 rounded border-2 border-cyan-500"></div>
+                  <span>Low Risk Hours (Small Liquidations - DCA)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-4 h-4 rounded" style={{ boxShadow: '0 0 0 2px rgba(163, 230, 53, 0.8)' }}></div>
+                  <span className="font-medium text-lime-400">Current Hour: {formatHour12(currentLAHour)} LA</span>
+                </div>
+              </div>
+
+              {/* Risk Regime Indicator Row */}
+              <div className="mb-6">
+                <div className="flex items-center gap-4">
+                  <div className="text-xs text-zinc-500 w-20 text-right font-mono">
+                    Strategy
+                  </div>
+                  <div className="flex-1">
+                    <div className="flex gap-0.5">
+                      {timeDistribution.distribution.map((hourData) => {
+                        // Calculate large liquidation activity (top 30% percentiles: 70-100)
+                        const largeLiqs = (hourData['70-80'] + hourData['80-90'] + hourData['90-100']) as number;
+
+                        // Calculate small liquidation activity (bottom 50% percentiles: 0-50)
+                        const smallLiqs = (hourData['0-10'] + hourData['10-20'] + hourData['20-30'] + hourData['30-40'] + hourData['40-50']) as number;
+
+                        const totalLiqs = largeLiqs + smallLiqs;
+
+                        // Calculate bias: positive = large bias, negative = small bias
+                        const largeBias = totalLiqs > 0 ? (largeLiqs / totalLiqs) : 0;
+                        const smallBias = totalLiqs > 0 ? (smallLiqs / totalLiqs) : 0;
+
+                        // Determine regime (needs significant bias to qualify)
+                        let borderColor = 'transparent';
+                        let bgColor = 'rgba(39, 39, 42, 0.3)';
+
+                        if (largeBias > 0.4 && largeLiqs > 10) {
+                          // High risk regime - purple
+                          const intensity = Math.min(largeBias * 1.5, 1);
+                          borderColor = `rgba(168, 85, 247, ${intensity})`;
+                          bgColor = `rgba(168, 85, 247, ${intensity * 0.3})`;
+                        } else if (smallBias > 0.65 && smallLiqs > 10) {
+                          // Low risk regime - cyan
+                          const intensity = Math.min(smallBias * 1.2, 1);
+                          borderColor = `rgba(6, 182, 212, ${intensity})`;
+                          bgColor = `rgba(6, 182, 212, ${intensity * 0.3})`;
+                        }
+
+                        const laHour = convertUTCtoLA(hourData.hour);
+                        const formattedTime = formatHour12(laHour);
+                        const isCurrentHour = laHour === currentLAHour;
+
+                        return (
+                          <div
+                            key={hourData.hour}
+                            className="flex-1 h-8 rounded-sm transition-all duration-300 relative group cursor-pointer"
+                            style={{
+                              backgroundColor: bgColor,
+                              border: `2px solid ${borderColor}`,
+                              boxShadow: isCurrentHour ? '0 0 0 3px rgba(163, 230, 53, 0.6), inset 0 0 0 2px rgba(163, 230, 53, 0.4)' : 'none'
+                            }}
+                            title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''}: ${largeBias > 0.4 ? 'High Risk (Size Up)' : smallBias > 0.65 ? 'Low Risk (DCA)' : 'Mixed'}`}
+                          >
+                            {/* Tooltip */}
+                            <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                              {formattedTime}<br />
+                              Large: {largeLiqs} ({(largeBias * 100).toFixed(0)}%)<br />
+                              Small: {smallLiqs} ({(smallBias * 100).toFixed(0)}%)<br />
+                              <strong>{largeBias > 0.4 ? '🎯 SIZE UP' : smallBias > 0.65 ? '📊 DCA MODE' : '➖ Mixed'}</strong>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+          {/* Percentile buckets as rows */}
+          <div className="space-y-4">
+            {['90-100', '80-90', '70-80', '60-70', '50-60', '40-50', '30-40', '20-30', '10-20', '0-10'].map((bucket) => {
+              // Prepare data for this percentile bucket across all hours
+              const bucketData = timeDistribution.distribution.map(hourData => ({
+                hour: hourData.hour,
+                count: hourData[bucket as keyof typeof hourData] as number,
+              }));
+
+              const maxCount = Math.max(...bucketData.map(d => d.count));
+
+              return (
+                <div key={bucket} className="space-y-2">
+                  <div className="flex items-center gap-4">
+                    <div className="text-xs text-zinc-500 w-20 text-right font-mono">
+                      {bucket}%
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex gap-0.5">
+                        {bucketData.map((data) => {
+                          const intensity = maxCount > 0 ? data.count / maxCount : 0;
+                          const bgColor = intensity > 0
+                            ? `rgba(163, 230, 53, ${0.2 + intensity * 0.8})`
+                            : 'rgba(39, 39, 42, 0.3)';
+
+                          const laHour = convertUTCtoLA(data.hour);
+                          const formattedTime = formatHour12(laHour);
+                          const isCurrentHour = laHour === currentLAHour;
+
+                          return (
+                            <div
+                              key={data.hour}
+                              className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-lime-400 cursor-pointer relative group"
+                              style={{
+                                backgroundColor: bgColor,
+                                boxShadow: isCurrentHour ? '0 0 0 2px rgba(163, 230, 53, 0.8)' : 'none'
+                              }}
+                              title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''} - ${data.count} liquidations`}
+                            >
+                              {/* Tooltip on hover */}
+                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                                {formattedTime}<br />
+                                {data.count} liquidations
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Hour labels */}
+          <div className="flex items-center gap-4 mt-2">
+            <div className="w-20"></div>
+            <div className="flex-1 flex justify-between text-xs text-zinc-600 px-0.5">
+              {[0, 3, 6, 9, 12, 15, 18, 21].map(utcHour => {
+                const laHour = convertUTCtoLA(utcHour);
+                return (
+                  <span key={utcHour} className="text-center" style={{ minWidth: '45px' }}>
+                    {formatHour12(laHour)}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Legend */}
+          <div className="flex items-center justify-center gap-4 text-xs text-zinc-600 mt-6">
+            <span>Less frequent</span>
+            <div className="flex gap-1">
+              {[0.2, 0.4, 0.6, 0.8, 1.0].map((intensity) => (
+                <div
+                  key={intensity}
+                  className="w-6 h-4 rounded"
+                  style={{ backgroundColor: `rgba(163, 230, 53, ${intensity})` }}
+                />
+              ))}
+            </div>
+            <span>More frequent</span>
+          </div>
+
+          {/* Percentile thresholds reference */}
+          <div className="mt-6 p-4 bg-zinc-900/30 rounded-lg">
+            <div className="text-xs text-zinc-500 mb-2 text-center">Size Thresholds (USD)</div>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs font-mono">
+              <div className="text-center">
+                <div className="text-zinc-600">10th</div>
+                <div className="text-zinc-400">${timeDistribution.percentileThresholds.p10.toFixed(0)}</div>
+              </div>
+              <div className="text-center">
+                <div className="text-zinc-600">30th</div>
+                <div className="text-zinc-400">${timeDistribution.percentileThresholds.p30.toFixed(0)}</div>
+              </div>
+              <div className="text-center">
+                <div className="text-zinc-600">50th</div>
+                <div className="text-zinc-400">${timeDistribution.percentileThresholds.p50.toFixed(0)}</div>
+              </div>
+              <div className="text-center">
+                <div className="text-zinc-600">70th</div>
+                <div className="text-zinc-400">${timeDistribution.percentileThresholds.p70.toFixed(0)}</div>
+              </div>
+              <div className="text-center">
+                <div className="text-zinc-600">90th</div>
+                <div className="text-zinc-400">${timeDistribution.percentileThresholds.p90.toFixed(0)}</div>
+              </div>
+            </div>
+          </div>
+            </>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

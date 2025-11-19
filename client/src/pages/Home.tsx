@@ -122,8 +122,14 @@ export default function Home() {
     }
 
     // Calculate liquidation bias
-    const largeLiqs = (hourData['70-80'] + hourData['80-90'] + hourData['90-100']) as number;
-    const smallLiqs = (hourData['0-10'] + hourData['10-20'] + hourData['20-30'] + hourData['30-40'] + hourData['40-50']) as number;
+    const largeLiqs = (hourData['70-80'].long + hourData['70-80'].short +
+      hourData['80-90'].long + hourData['80-90'].short +
+      hourData['90-100'].long + hourData['90-100'].short);
+    const smallLiqs = (hourData['0-10'].long + hourData['0-10'].short +
+      hourData['10-20'].long + hourData['10-20'].short +
+      hourData['20-30'].long + hourData['20-30'].short +
+      hourData['30-40'].long + hourData['30-40'].short +
+      hourData['40-50'].long + hourData['40-50'].short);
     const totalLiqs = largeLiqs + smallLiqs;
 
     if (totalLiqs === 0) {

@@ -536,20 +536,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         p100: values[values.length - 1],
       };
 
-      // Initialize distribution matrix: [hour][percentile_bucket]
-      const distribution: { [hour: number]: { [bucket: string]: number } } = {};
+      // Initialize distribution matrix: [hour][percentile_bucket] with long/short splits
+      const distribution: { [hour: number]: { [bucket: string]: { long: number; short: number } } } = {};
       for (let h = 0; h < 24; h++) {
         distribution[h] = {
-          '0-10': 0,
-          '10-20': 0,
-          '20-30': 0,
-          '30-40': 0,
-          '40-50': 0,
-          '50-60': 0,
-          '60-70': 0,
-          '70-80': 0,
-          '80-90': 0,
-          '90-100': 0,
+          '0-10': { long: 0, short: 0 },
+          '10-20': { long: 0, short: 0 },
+          '20-30': { long: 0, short: 0 },
+          '30-40': { long: 0, short: 0 },
+          '40-50': { long: 0, short: 0 },
+          '50-60': { long: 0, short: 0 },
+          '60-70': { long: 0, short: 0 },
+          '70-80': { long: 0, short: 0 },
+          '80-90': { long: 0, short: 0 },
+          '90-100': { long: 0, short: 0 },
         };
       }
 
@@ -576,7 +576,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         else if (sizeUsd <= percentileThresholds.p80) bucket = '70-80';
         else if (sizeUsd <= percentileThresholds.p90) bucket = '80-90';
 
-        distribution[hour][bucket]++;
+        // Increment the appropriate side (long or short)
+        if (liq.side === 'long') {
+          distribution[hour][bucket].long++;
+        } else {
+          distribution[hour][bucket].short++;
+        }
       }
 
       // Convert to array format for easier frontend consumption

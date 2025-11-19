@@ -1,17 +1,22 @@
 import { useState, useEffect } from "react";
 
+export interface SideSplit {
+  long: number;
+  short: number;
+}
+
 export interface TimeDistributionData {
   hour: number;
-  '0-10': number;
-  '10-20': number;
-  '20-30': number;
-  '30-40': number;
-  '40-50': number;
-  '50-60': number;
-  '60-70': number;
-  '70-80': number;
-  '80-90': number;
-  '90-100': number;
+  '0-10': SideSplit;
+  '10-20': SideSplit;
+  '20-30': SideSplit;
+  '30-40': SideSplit;
+  '40-50': SideSplit;
+  '50-60': SideSplit;
+  '60-70': SideSplit;
+  '70-80': SideSplit;
+  '80-90': SideSplit;
+  '90-100': SideSplit;
 }
 
 export interface PercentileThresholds {

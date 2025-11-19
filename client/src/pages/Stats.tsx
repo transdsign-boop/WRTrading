@@ -852,10 +852,16 @@ export default function Stats() {
                     <div className="flex gap-0.5">
                       {timeDistribution.distribution.map((hourData) => {
                         // Calculate large liquidation activity (top 30% percentiles: 70-100)
-                        const largeLiqs = (hourData['70-80'] + hourData['80-90'] + hourData['90-100']) as number;
+                        const largeLiqs = (hourData['70-80'].long + hourData['70-80'].short +
+                          hourData['80-90'].long + hourData['80-90'].short +
+                          hourData['90-100'].long + hourData['90-100'].short);
 
                         // Calculate small liquidation activity (bottom 50% percentiles: 0-50)
-                        const smallLiqs = (hourData['0-10'] + hourData['10-20'] + hourData['20-30'] + hourData['30-40'] + hourData['40-50']) as number;
+                        const smallLiqs = (hourData['0-10'].long + hourData['0-10'].short +
+                          hourData['10-20'].long + hourData['10-20'].short +
+                          hourData['20-30'].long + hourData['20-30'].short +
+                          hourData['30-40'].long + hourData['30-40'].short +
+                          hourData['40-50'].long + hourData['40-50'].short);
 
                         const totalLiqs = largeLiqs + smallLiqs;
 
@@ -909,16 +915,141 @@ export default function Stats() {
                 </div>
               </div>
 
-          {/* Percentile buckets as rows */}
+              {/* Long/Short Ratio Line */}
+              <div className="mb-8 mt-6">
+                <div className="flex items-center gap-4">
+                  <div className="text-xs text-zinc-500 w-20 text-right font-mono">
+                    L/S Ratio
+                  </div>
+                  <div className="flex-1 relative h-16">
+                    {/* Background grid */}
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full h-px bg-zinc-800" />
+                    </div>
+
+                    {/* Ratio line with SVG */}
+                    <svg className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
+                      <defs>
+                        <linearGradient id="ratioGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                          {timeDistribution.distribution.map((hourData, idx) => {
+                            // Calculate total longs and shorts for this hour across all buckets
+                            let totalLongs = 0;
+                            let totalShorts = 0;
+
+                            (['0-10', '10-20', '20-30', '30-40', '40-50', '50-60', '60-70', '70-80', '80-90', '90-100'] as const).forEach(bucket => {
+                              const data = hourData[bucket];
+                              totalLongs += data.long;
+                              totalShorts += data.short;
+                            });
+
+                            const total = totalLongs + totalShorts;
+                            const longRatio = total > 0 ? totalLongs / total : 0.5;
+
+                            // Red if more longs, blue if more shorts
+                            const color = longRatio > 0.5
+                              ? `rgb(239, 68, 68)`
+                              : `rgb(59, 130, 246)`;
+
+                            const position = (idx / (timeDistribution.distribution.length - 1)) * 100;
+
+                            return (
+                              <stop key={idx} offset={`${position}%`} stopColor={color} />
+                            );
+                          })}
+                        </linearGradient>
+                      </defs>
+
+                      <polyline
+                        points={timeDistribution.distribution.map((hourData, idx) => {
+                          // Calculate total longs and shorts for this hour across all buckets
+                          let totalLongs = 0;
+                          let totalShorts = 0;
+
+                          (['0-10', '10-20', '20-30', '30-40', '40-50', '50-60', '60-70', '70-80', '80-90', '90-100'] as const).forEach(bucket => {
+                            const data = hourData[bucket];
+                            totalLongs += data.long;
+                            totalShorts += data.short;
+                          });
+
+                          const total = totalLongs + totalShorts;
+                          const longRatio = total > 0 ? totalLongs / total : 0.5;
+
+                          // Map ratio to y position: 50% ratio = middle, 100% = top, 0% = bottom
+                          const yPercent = (1 - longRatio) * 100;
+                          const xPercent = (idx / (timeDistribution.distribution.length - 1)) * 100;
+
+                          return `${xPercent},${yPercent}`;
+                        }).join(' ')}
+                        fill="none"
+                        stroke="url(#ratioGradient)"
+                        strokeWidth="2"
+                        vectorEffect="non-scaling-stroke"
+                      />
+
+                      {/* Data points */}
+                      {timeDistribution.distribution.map((hourData, idx) => {
+                        let totalLongs = 0;
+                        let totalShorts = 0;
+
+                        (['0-10', '10-20', '20-30', '30-40', '40-50', '50-60', '60-70', '70-80', '80-90', '90-100'] as const).forEach(bucket => {
+                          const data = hourData[bucket];
+                          totalLongs += data.long;
+                          totalShorts += data.short;
+                        });
+
+                        const total = totalLongs + totalShorts;
+                        const longRatio = total > 0 ? totalLongs / total : 0.5;
+                        const yPercent = (1 - longRatio) * 100;
+                        const xPercent = (idx / (timeDistribution.distribution.length - 1)) * 100;
+
+                        const laHour = convertUTCtoLA(hourData.hour);
+                        const isCurrentHour = laHour === currentLAHour;
+
+                        const color = longRatio > 0.5 ? 'rgb(239, 68, 68)' : 'rgb(59, 130, 246)';
+
+                        return (
+                          <circle
+                            key={idx}
+                            cx={`${xPercent}%`}
+                            cy={`${yPercent}%`}
+                            r={isCurrentHour ? "4" : "2"}
+                            fill={color}
+                            stroke={isCurrentHour ? "rgba(163, 230, 53, 0.8)" : "none"}
+                            strokeWidth={isCurrentHour ? "2" : "0"}
+                            className="transition-all duration-300"
+                          >
+                            <title>
+                              {formatHour12(laHour)}: {(longRatio * 100).toFixed(1)}% Long / {((1 - longRatio) * 100).toFixed(1)}% Short
+                              {'\n'}Long: {totalLongs} | Short: {totalShorts}
+                            </title>
+                          </circle>
+                        );
+                      })}
+                    </svg>
+
+                    {/* Labels */}
+                    <div className="absolute left-0 top-0 text-[10px] text-red-400 -translate-y-full">100% Long</div>
+                    <div className="absolute left-0 bottom-0 text-[10px] text-blue-400 translate-y-full">100% Short</div>
+                    <div className="absolute left-0 top-1/2 text-[10px] text-zinc-600 -translate-y-1/2">50/50</div>
+                  </div>
+                </div>
+              </div>
+
+          {/* Percentile buckets as rows with long/short split */}
           <div className="space-y-4">
             {['90-100', '80-90', '70-80', '60-70', '50-60', '40-50', '30-40', '20-30', '10-20', '0-10'].map((bucket) => {
               // Prepare data for this percentile bucket across all hours
-              const bucketData = timeDistribution.distribution.map(hourData => ({
-                hour: hourData.hour,
-                count: hourData[bucket as keyof typeof hourData] as number,
-              }));
+              const bucketData = timeDistribution.distribution.map(hourData => {
+                const data = hourData[bucket as keyof typeof hourData] as { long: number; short: number };
+                return {
+                  hour: hourData.hour,
+                  long: data.long,
+                  short: data.short,
+                  total: data.long + data.short,
+                };
+              });
 
-              const maxCount = Math.max(...bucketData.map(d => d.count));
+              const maxCount = Math.max(...bucketData.map(d => d.total));
 
               return (
                 <div key={bucket} className="space-y-2">
@@ -929,29 +1060,49 @@ export default function Stats() {
                     <div className="flex-1">
                       <div className="flex gap-0.5">
                         {bucketData.map((data) => {
-                          const intensity = maxCount > 0 ? data.count / maxCount : 0;
-                          const bgColor = intensity > 0
-                            ? `rgba(163, 230, 53, ${0.2 + intensity * 0.8})`
-                            : 'rgba(39, 39, 42, 0.3)';
-
                           const laHour = convertUTCtoLA(data.hour);
                           const formattedTime = formatHour12(laHour);
                           const isCurrentHour = laHour === currentLAHour;
+
+                          // Calculate the percentage of each side
+                          const longPercent = data.total > 0 ? (data.long / data.total) * 100 : 50;
+                          const shortPercent = 100 - longPercent;
+
+                          // Calculate intensity for overall brightness
+                          const intensity = maxCount > 0 ? data.total / maxCount : 0;
+
+                          // Line color based on which side dominates
+                          const lineColor = longPercent > 50 ? 'rgb(239, 68, 68)' : 'rgb(59, 130, 246)';
 
                           return (
                             <div
                               key={data.hour}
                               className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-lime-400 cursor-pointer relative group"
                               style={{
-                                backgroundColor: bgColor,
+                                backgroundColor: intensity > 0
+                                  ? `rgba(163, 230, 53, ${0.2 + intensity * 0.8})`
+                                  : 'rgba(39, 39, 42, 0.3)',
                                 boxShadow: isCurrentHour ? '0 0 0 2px rgba(163, 230, 53, 0.8)' : 'none'
                               }}
-                              title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''} - ${data.count} liquidations`}
+                              title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''}\nLong: ${data.long} | Short: ${data.short}`}
                             >
+                              {/* Vertical divider line showing long/short ratio */}
+                              {data.total > 0 && (
+                                <div
+                                  className="absolute top-0 bottom-0 w-0.5 transition-all duration-300"
+                                  style={{
+                                    left: `${shortPercent}%`,
+                                    backgroundColor: lineColor,
+                                    opacity: 0.9
+                                  }}
+                                />
+                              )}
+
                               {/* Tooltip on hover */}
                               <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
                                 {formattedTime}<br />
-                                {data.count} liquidations
+                                <span className="text-red-400">Long: {data.long}</span> | <span className="text-blue-400">Short: {data.short}</span><br />
+                                Total: {data.total}
                               </div>
                             </div>
                           );
@@ -980,18 +1131,34 @@ export default function Stats() {
           </div>
 
           {/* Legend */}
-          <div className="flex items-center justify-center gap-4 text-xs text-zinc-600 mt-6">
-            <span>Less frequent</span>
-            <div className="flex gap-1">
-              {[0.2, 0.4, 0.6, 0.8, 1.0].map((intensity) => (
-                <div
-                  key={intensity}
-                  className="w-6 h-4 rounded"
-                  style={{ backgroundColor: `rgba(163, 230, 53, ${intensity})` }}
-                />
-              ))}
+          <div className="space-y-3 mt-6">
+            <div className="flex items-center justify-center gap-6 text-xs text-zinc-600">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-4 rounded relative" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}>
+                  <div className="absolute top-0 bottom-0 w-0.5 bg-red-500" style={{ left: '70%' }}></div>
+                </div>
+                <span>Red line = More longs liquidated</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-4 rounded relative" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}>
+                  <div className="absolute top-0 bottom-0 w-0.5 bg-blue-500" style={{ left: '30%' }}></div>
+                </div>
+                <span>Blue line = More shorts liquidated</span>
+              </div>
             </div>
-            <span>More frequent</span>
+            <div className="flex items-center justify-center gap-4 text-xs text-zinc-600">
+              <span>Less frequent</span>
+              <div className="flex gap-1">
+                {[0.2, 0.4, 0.6, 0.8, 1.0].map((intensity) => (
+                  <div
+                    key={intensity}
+                    className="w-6 h-4 rounded"
+                    style={{ backgroundColor: `rgba(163, 230, 53, ${intensity})` }}
+                  />
+                ))}
+              </div>
+              <span>More frequent</span>
+            </div>
           </div>
 
           {/* Percentile thresholds reference */}

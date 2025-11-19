@@ -186,9 +186,12 @@ export class TradingEngineManager {
 
     try {
       // Store to database ONCE
+      // Convert BUY/SELL to long/short for consistency with imported data
+      // SELL = longs got liquidated, BUY = shorts got liquidated
+      const normalizedSide = liquidation.side === 'SELL' ? 'long' : 'short';
       const storedEvent = await storage.createLiquidationEvent({
         pair: liquidation.symbol,
-        side: liquidation.side,
+        side: normalizedSide,
         amount: liquidation.originalQuantity,
         price: liquidation.price,
         exchange: "aster",
@@ -196,7 +199,7 @@ export class TradingEngineManager {
       });
 
       console.log(
-        `📊 Liquidation stored: ${liquidation.symbol} ${liquidation.side} ${liquidation.originalQuantity} @ ${liquidation.price}`
+        `📊 Liquidation stored: ${liquidation.symbol} ${normalizedSide} ${liquidation.originalQuantity} @ ${liquidation.price}`
       );
 
       return storedEvent;

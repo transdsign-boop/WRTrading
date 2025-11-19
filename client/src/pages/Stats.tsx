@@ -108,6 +108,31 @@ export default function Stats() {
   // Fetch liquidation time distribution
   const { data: timeDistribution, isLoading: isLoadingTimeDistribution } = useLiquidationTimeDistribution(selectedAssets);
 
+  // Fetch performance by hour (win rates for longs vs shorts)
+  const { data: performanceByHour } = useQuery<{
+    distribution: Array<{
+      hour: number;
+      long: { wins: number; losses: number; totalPnl: number; total: number; winRate: number };
+      short: { wins: number; losses: number; totalPnl: number; total: number; winRate: number };
+    }>;
+    totalPositions: number;
+    totalLongs: number;
+    totalShorts: number;
+  }>({
+    queryKey: ["performance-by-hour", selectedCredentialId],
+    queryFn: async () => {
+      const url = selectedCredentialId
+        ? `/api/trading/performance/by-hour?credentialId=${selectedCredentialId}`
+        : "/api/trading/performance/by-hour";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch performance by hour");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 60000,
+    placeholderData: keepPreviousData,
+  });
+
   // Update current time every minute
   useEffect(() => {
     const interval = setInterval(() => {
@@ -841,6 +866,103 @@ export default function Stats() {
                   <span className="font-medium text-lime-400">Current Hour: {formatHour12(currentLAHour)} LA</span>
                 </div>
               </div>
+
+              {/* Win Rate by Hour - Long vs Short */}
+              {performanceByHour && performanceByHour.distribution && (
+                <div className="mb-6">
+                  <div className="flex items-center gap-4">
+                    <div className="text-xs text-zinc-500 w-20 text-right font-mono">
+                      Win Rate
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex gap-0.5">
+                        {performanceByHour.distribution.map((hourData) => {
+                          const laHour = convertUTCtoLA(hourData.hour);
+                          const formattedTime = formatHour12(laHour);
+                          const isCurrentHour = laHour === currentLAHour;
+
+                          const longWinRate = hourData.long.winRate;
+                          const shortWinRate = hourData.short.winRate;
+                          const longTotal = hourData.long.total;
+                          const shortTotal = hourData.short.total;
+
+                          // Determine which side wins more at this hour
+                          let bgColor = 'rgba(39, 39, 42, 0.3)';
+                          let borderColor = 'transparent';
+                          let winnerText = 'No data';
+
+                          if (longTotal > 0 || shortTotal > 0) {
+                            if (longTotal >= 3 && shortTotal >= 3) {
+                              // Both have enough data to compare
+                              if (longWinRate > shortWinRate + 10) {
+                                // Long clearly wins
+                                const intensity = Math.min((longWinRate - shortWinRate) / 50, 1);
+                                bgColor = `rgba(239, 68, 68, ${intensity * 0.4})`;
+                                borderColor = `rgba(239, 68, 68, ${intensity})`;
+                                winnerText = `Long: ${longWinRate.toFixed(0)}%`;
+                              } else if (shortWinRate > longWinRate + 10) {
+                                // Short clearly wins
+                                const intensity = Math.min((shortWinRate - longWinRate) / 50, 1);
+                                bgColor = `rgba(59, 130, 246, ${intensity * 0.4})`;
+                                borderColor = `rgba(59, 130, 246, ${intensity})`;
+                                winnerText = `Short: ${shortWinRate.toFixed(0)}%`;
+                              } else {
+                                // Similar win rates
+                                winnerText = 'Mixed';
+                              }
+                            } else if (longTotal >= 3) {
+                              const intensity = Math.min(longWinRate / 100, 1);
+                              bgColor = `rgba(239, 68, 68, ${intensity * 0.3})`;
+                              winnerText = `Long only: ${longWinRate.toFixed(0)}%`;
+                            } else if (shortTotal >= 3) {
+                              const intensity = Math.min(shortWinRate / 100, 1);
+                              bgColor = `rgba(59, 130, 246, ${intensity * 0.3})`;
+                              winnerText = `Short only: ${shortWinRate.toFixed(0)}%`;
+                            } else {
+                              winnerText = 'Low data';
+                            }
+                          }
+
+                          return (
+                            <div
+                              key={hourData.hour}
+                              className="flex-1 h-8 rounded-sm transition-all duration-300 relative group cursor-pointer"
+                              style={{
+                                backgroundColor: bgColor,
+                                border: `2px solid ${borderColor}`,
+                                boxShadow: isCurrentHour ? '0 0 0 3px rgba(163, 230, 53, 0.6), inset 0 0 0 2px rgba(163, 230, 53, 0.4)' : 'none'
+                              }}
+                              title={`${formattedTime}: ${winnerText}`}
+                            >
+                              {/* Tooltip */}
+                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                                {formattedTime}<br />
+                                <span className="text-red-400">Long: {longWinRate.toFixed(0)}% ({hourData.long.wins}W/{hourData.long.losses}L)</span><br />
+                                <span className="text-blue-400">Short: {shortWinRate.toFixed(0)}% ({hourData.short.wins}W/{hourData.short.losses}L)</span><br />
+                                <strong>{winnerText}</strong>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                  {/* Legend for win rate */}
+                  <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 rounded bg-red-500/40 border border-red-500"></div>
+                      <span>Long wins more</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 rounded bg-blue-500/40 border border-blue-500"></div>
+                      <span>Short wins more</span>
+                    </div>
+                    <span className="text-zinc-500">
+                      ({performanceByHour.totalPositions} positions: {performanceByHour.totalLongs}L / {performanceByHour.totalShorts}S)
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Risk Regime Indicator Row */}
               <div className="mb-6">

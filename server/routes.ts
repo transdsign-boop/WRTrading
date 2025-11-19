@@ -1954,6 +1954,83 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/trading/performance/by-hour - Get win rates by hour and side
+  app.get("/api/trading/performance/by-hour", async (req, res) => {
+    try {
+      const { credentialId } = req.query;
+      const closedPositions = await storage.getClosedPositions(credentialId as string);
+
+      // Initialize hourly stats for both longs and shorts
+      const hourlyStats: {
+        [hour: number]: {
+          long: { wins: number; losses: number; totalPnl: number };
+          short: { wins: number; losses: number; totalPnl: number };
+        };
+      } = {};
+
+      for (let h = 0; h < 24; h++) {
+        hourlyStats[h] = {
+          long: { wins: 0, losses: 0, totalPnl: 0 },
+          short: { wins: 0, losses: 0, totalPnl: 0 },
+        };
+      }
+
+      // Process each closed position
+      for (const position of closedPositions) {
+        if (!position.closedAt) continue;
+
+        const realizedPnl = parseFloat(position.realizedPnl || "0");
+        if (realizedPnl === 0) continue;
+
+        // Get hour in LA time (like the liquidation heatmap)
+        const closedDate = new Date(position.closedAt);
+        const laTime = new Date(closedDate.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));
+        const hour = laTime.getHours();
+
+        const side = position.side.toLowerCase() as "long" | "short";
+        if (side !== "long" && side !== "short") continue;
+
+        hourlyStats[hour][side].totalPnl += realizedPnl;
+        if (realizedPnl > 0) {
+          hourlyStats[hour][side].wins++;
+        } else {
+          hourlyStats[hour][side].losses++;
+        }
+      }
+
+      // Convert to array format with win rates
+      const distribution = Object.keys(hourlyStats).map((hour) => {
+        const h = parseInt(hour);
+        const longTotal = hourlyStats[h].long.wins + hourlyStats[h].long.losses;
+        const shortTotal = hourlyStats[h].short.wins + hourlyStats[h].short.losses;
+
+        return {
+          hour: h,
+          long: {
+            ...hourlyStats[h].long,
+            total: longTotal,
+            winRate: longTotal > 0 ? (hourlyStats[h].long.wins / longTotal) * 100 : 0,
+          },
+          short: {
+            ...hourlyStats[h].short,
+            total: shortTotal,
+            winRate: shortTotal > 0 ? (hourlyStats[h].short.wins / shortTotal) * 100 : 0,
+          },
+        };
+      });
+
+      // Calculate totals
+      const totalPositions = closedPositions.filter(p => p.closedAt && parseFloat(p.realizedPnl || "0") !== 0).length;
+      const totalLongs = closedPositions.filter(p => p.closedAt && p.side.toLowerCase() === 'long' && parseFloat(p.realizedPnl || "0") !== 0).length;
+      const totalShorts = closedPositions.filter(p => p.closedAt && p.side.toLowerCase() === 'short' && parseFloat(p.realizedPnl || "0") !== 0).length;
+
+      res.json({ distribution, totalPositions, totalLongs, totalShorts });
+    } catch (error: any) {
+      console.error("Error fetching performance by hour:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/trading/status - Get all trading engine statuses
   app.get("/api/trading/status", async (req, res) => {
     try {

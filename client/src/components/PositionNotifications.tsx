@@ -91,33 +91,24 @@ export function PositionNotifications() {
     });
 
     if (recentEvents.length > 0) {
-      setVisibleEvents((prev) => [...recentEvents, ...prev].slice(0, 3));
+      setVisibleEvents((prev) => [...recentEvents, ...prev]);
     }
 
     setLastCheckTime(now);
   }, [positions]);
 
-  // Auto-remove after 8 seconds with fade out
-  useEffect(() => {
-    if (visibleEvents.length > 0) {
-      const timer = setTimeout(() => {
-        const oldestId = visibleEvents[visibleEvents.length - 1]?.id;
-        if (oldestId) {
-          setFadingOut((prev) => new Set(prev).add(oldestId));
-
-          setTimeout(() => {
-            setVisibleEvents((prev) => prev.slice(0, -1));
-            setFadingOut((prev) => {
-              const newSet = new Set(prev);
-              newSet.delete(oldestId);
-              return newSet;
-            });
-          }, 500);
-        }
-      }, 8000);
-      return () => clearTimeout(timer);
-    }
-  }, [visibleEvents]);
+  // Manual dismiss function
+  const dismissEvent = (eventId: string) => {
+    setFadingOut((prev) => new Set(prev).add(eventId));
+    setTimeout(() => {
+      setVisibleEvents((prev) => prev.filter((e) => e.id !== eventId));
+      setFadingOut((prev) => {
+        const newSet = new Set(prev);
+        newSet.delete(eventId);
+        return newSet;
+      });
+    }, 500);
+  };
 
   return (
     <>
@@ -197,6 +188,17 @@ export function PositionNotifications() {
                 }`}>
                   {isOpen ? "OPEN" : "CLOSED"}
                 </div>
+
+                {/* Close Button */}
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissEvent(event.id);
+                  }}
+                  className="ml-2 text-zinc-500 hover:text-white transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
           );

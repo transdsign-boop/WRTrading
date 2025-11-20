@@ -186,9 +186,15 @@ export class TradingEngineManager {
 
     try {
       // Store to database ONCE
+      // =========================================================================
+      // CRITICAL: DO NOT CHANGE THIS LOGIC WITHOUT EXPLICIT CONFIRMATION
+      // =========================================================================
       // Convert BUY/SELL to long/short for consistency with imported data
-      // SELL = longs got liquidated, BUY = shorts got liquidated
-      const normalizedSide = liquidation.side === 'SELL' ? 'long' : 'short';
+      // - SELL liquidation = LONG positions got liquidated (they had to sell)
+      // - BUY liquidation = SHORT positions got liquidated (they had to buy back)
+      // This determines what we store in the database and affects signal generation
+      // =========================================================================
+      const normalizedSide = liquidation.side.toUpperCase() === 'SELL' ? 'long' : 'short';
       const storedEvent = await storage.createLiquidationEvent({
         pair: liquidation.symbol,
         side: normalizedSide,

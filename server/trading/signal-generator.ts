@@ -69,15 +69,22 @@ export class SignalGenerator {
   }
 
   /**
+   * =========================================================================
+   * CRITICAL: DO NOT CHANGE THIS LOGIC WITHOUT EXPLICIT CONFIRMATION
+   * =========================================================================
    * Determine trading side based on liquidation
-   * Liquidation side = the POSITION TYPE that was liquidated
-   * "short" = SHORT position was liquidated → we go SHORT
-   * "long" = LONG position was liquidated → we go LONG
+   *
+   * The liquidation side stored in DB represents the POSITION TYPE that was liquidated:
+   * - "long" = LONG position was liquidated (from SELL order) → we go LONG
+   * - "short" = SHORT position was liquidated (from BUY order) → we go SHORT
+   *
+   * This means: we trade IN THE SAME DIRECTION as the position that got liquidated
+   * =========================================================================
    */
   private determineTradingSide(liquidationSide: string): "LONG" | "SHORT" {
     const normalizedSide = liquidationSide.toUpperCase();
 
-    // Match the liquidated position type
+    // Match the liquidated position type - we go the same direction
     if (normalizedSide === "SHORT") {
       return "SHORT"; // Short position was liquidated, we go short
     } else {

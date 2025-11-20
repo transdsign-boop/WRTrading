@@ -262,7 +262,8 @@ function TradeHistoryModal({ position, onClose }: { position: Position; onClose:
   const exitTrades = trades.filter(t => t.tradeType === "EXIT" || t.tradeType === "TP" || t.tradeType === "SL");
   const totalCost = entryTrades.reduce((sum, t) => sum + parseFloat(t.costUsd || "0"), 0);
   const totalRevenue = exitTrades.reduce((sum, t) => sum + parseFloat(t.costUsd || "0"), 0);
-  const totalPnl = position.status === "CLOSED" ? totalRevenue - totalCost : parseFloat(position.unrealizedPnl || "0");
+  // Use the position's unrealizedPnl for actual PnL (properly calculated with leverage)
+  const totalPnl = parseFloat(position.unrealizedPnl || "0");
   const isProfit = totalPnl >= 0;
 
   return (

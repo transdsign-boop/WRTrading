@@ -197,7 +197,6 @@ export class TradingEngine {
             // Record closing trade for history
             const closeSide = dbPos.side === "LONG" ? "SELL" : "BUY";
             const positionSize = parseFloat(dbPos.currentSize);
-            const totalValue = positionSize * currentPrice;
 
             await storage.createTrade({
               positionId: dbPos.id,
@@ -206,7 +205,7 @@ export class TradingEngine {
               symbol: dbPos.symbol,
               price: currentPrice.toString(),
               size: positionSize.toString(),
-              costUsd: totalValue.toString(),
+              costUsd: pnlData.unrealizedPnl.toString(), // Store actual PnL for closing trades
               leverage: null,
               asterOrderId: null,
               status: "executed" as const,

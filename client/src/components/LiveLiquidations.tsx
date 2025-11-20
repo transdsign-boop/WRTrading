@@ -138,10 +138,10 @@ export function LiveLiquidations() {
                 <div className="text-center">
                   <span className={`text-[10px] sm:text-xs font-light tracking-wide uppercase ${
                     liq.side.toUpperCase() === "LONG"
-                      ? "text-red-600 dark:text-red-400"
-                      : "text-lime-600 dark:text-lime-400"
+                      ? "text-lime-600 dark:text-lime-400"
+                      : "text-red-600 dark:text-red-400"
                   }`}>
-                    {liq.side.toUpperCase() === "LONG" ? "Long" : "Short"} Liquidated
+                    {liq.side.toUpperCase() === "LONG" ? "Short" : "Long"} Liquidated
                   </span>
                 </div>
 
@@ -516,10 +516,10 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                         </div>
                         <div className={`text-[9px] sm:text-[10px] font-light tracking-wide uppercase ${
                           liq.side.toUpperCase() === "LONG"
-                            ? "text-red-600 dark:text-red-400"
-                            : "text-lime-600 dark:text-lime-400"
+                            ? "text-lime-600 dark:text-lime-400"
+                            : "text-red-600 dark:text-red-400"
                         }`}>
-                          {liq.side.toUpperCase() === "LONG" ? "Long" : "Short"} Liquidated
+                          {liq.side.toUpperCase() === "LONG" ? "Short" : "Long"} Liquidated
                         </div>
                       </div>
 
@@ -562,7 +562,10 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
 
               {!isLoadingTrades && !tradesError && trades.map((trade) => {
                 const isEntry = trade.tradeType === "ENTRY" || trade.tradeType === "DCA";
+                const isClosing = trade.tradeType === "TAKE_PROFIT" || trade.tradeType === "STOP_LOSS" || trade.tradeType === "MANUAL" || trade.tradeType === "EMERGENCY";
                 const credentialName = getCredentialName(trade.credentialId);
+                const costValue = parseFloat(trade.costUsd);
+                const isProfit = costValue >= 0;
                 return (
                   <div
                     key={trade.id}
@@ -602,7 +605,9 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
 
                     <div className="flex items-center gap-2 sm:gap-6 text-[10px] sm:text-xs text-zinc-950 dark:text-zinc-500 flex-shrink-0">
                       <span className="w-12 sm:w-24 text-right">${parseFloat(trade.price) >= 1 ? parseFloat(trade.price).toFixed(2) : parseFloat(trade.price).toFixed(6)}</span>
-                      <span className="w-12 sm:w-24 text-right hidden sm:block">${parseFloat(trade.costUsd).toFixed(2)}</span>
+                      <span className={`w-12 sm:w-24 text-right hidden sm:block ${isClosing ? (isProfit ? "text-lime-400" : "text-red-500") : ""}`}>
+                        {isClosing ? (isProfit ? "+" : "") : "$"}{costValue.toFixed(2)}
+                      </span>
                       <span className="w-10 sm:w-20 text-right hidden sm:block">{new Date(trade.executedAt).toLocaleTimeString()}</span>
                       <span className="w-10 text-right sm:hidden">{new Date(trade.executedAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
                     </div>

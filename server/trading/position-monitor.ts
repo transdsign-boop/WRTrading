@@ -928,7 +928,6 @@ export class PositionMonitor {
             // Determine close side (opposite of position side)
             const closeSide = dbPos.side === "LONG" ? "SELL" : "BUY";
             const positionSize = parseFloat(dbPos.currentSize);
-            const totalValue = positionSize * currentPrice;
 
             // Record closing trade for trade history
             const tradeData = {
@@ -938,7 +937,7 @@ export class PositionMonitor {
               symbol: dbPos.symbol,
               price: currentPrice.toString(),
               size: positionSize.toString(),
-              costUsd: totalValue.toString(),
+              costUsd: pnlData.unrealizedPnl.toString(), // Store actual PnL for closing trades
               leverage: null,
               asterOrderId: null,
               status: "executed" as const,

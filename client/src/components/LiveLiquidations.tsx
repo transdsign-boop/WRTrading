@@ -138,10 +138,10 @@ export function LiveLiquidations() {
                 <div className="text-center">
                   <span className={`text-[10px] sm:text-xs font-light tracking-wide uppercase ${
                     liq.side.toUpperCase() === "LONG"
-                      ? "text-lime-600 dark:text-lime-400"
-                      : "text-red-600 dark:text-red-400"
+                      ? "text-red-600 dark:text-red-400"
+                      : "text-lime-600 dark:text-lime-400"
                   }`}>
-                    {liq.side.toUpperCase() === "LONG" ? "Short" : "Long"} Liquidated
+                    {liq.side.toUpperCase() === "LONG" ? "Long" : "Short"} Liquidated
                   </span>
                 </div>
 
@@ -516,10 +516,10 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
                         </div>
                         <div className={`text-[9px] sm:text-[10px] font-light tracking-wide uppercase ${
                           liq.side.toUpperCase() === "LONG"
-                            ? "text-lime-600 dark:text-lime-400"
-                            : "text-red-600 dark:text-red-400"
+                            ? "text-red-600 dark:text-red-400"
+                            : "text-lime-600 dark:text-lime-400"
                         }`}>
-                          {liq.side.toUpperCase() === "LONG" ? "Short" : "Long"} Liquidated
+                          {liq.side.toUpperCase() === "LONG" ? "Long" : "Short"} Liquidated
                         </div>
                       </div>
 

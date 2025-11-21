@@ -1902,11 +1902,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } else {
         // Use snapshots from database (already includes unrealized P&L)
         // Snapshots are returned in DESC order, so reverse them
+        // Filter to daily intervals to reduce data points
+        const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+        let lastTimestamp = 0;
+
         for (const snapshot of snapshots.reverse()) {
-          balanceHistory.push({
-            timestamp: snapshot.timestamp.toISOString(),
-            pnl: parseFloat(snapshot.balance)
-          });
+          const snapshotTime = snapshot.timestamp.getTime();
+
+          // Keep first snapshot and then only those 24+ hours apart
+          if (lastTimestamp === 0 || snapshotTime - lastTimestamp >= ONE_DAY_MS) {
+            balanceHistory.push({
+              timestamp: snapshot.timestamp.toISOString(),
+              pnl: parseFloat(snapshot.balance)
+            });
+            lastTimestamp = snapshotTime;
+          }
         }
 
         // Add current balance as the latest point

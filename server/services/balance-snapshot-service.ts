@@ -4,7 +4,7 @@ import { DbStorage } from "../db-storage";
 export class BalanceSnapshotService {
   private storage: DbStorage;
   private intervalId: NodeJS.Timeout | null = null;
-  private snapshotInterval = 60 * 60 * 1000; // 1 hour in milliseconds
+  private snapshotInterval = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
 
   constructor(storage: DbStorage) {
     this.storage = storage;
@@ -14,7 +14,7 @@ export class BalanceSnapshotService {
    * Start taking periodic balance snapshots for all active credentials
    */
   async start() {
-    console.log("📸 Starting balance snapshot service (interval: 1 hour)");
+    console.log("📸 Starting balance snapshot service (interval: 24 hours)");
 
     // Take initial snapshot
     await this.takeSnapshots();

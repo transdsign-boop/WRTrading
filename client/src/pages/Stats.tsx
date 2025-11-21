@@ -5,7 +5,7 @@ import { TrendingUp, TrendingDown, Edit2, Check, X, RotateCcw } from "lucide-rea
 import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useCredentialContext } from "@/lib/credential-context";
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, BarChart, Bar, Cell } from "recharts";
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, BarChart, Bar, Cell, ReferenceLine } from "recharts";
 import { useTheme } from "@/lib/theme-provider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useLiquidationTimeDistribution } from "@/hooks/use-liquidation-time-distribution";
@@ -455,7 +455,7 @@ export default function Stats() {
         <section className="space-y-6 md:space-y-8">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase">
-              Account Balance
+              PNL Curve
             </h2>
             <Select value={dateRange} onValueChange={setDateRange}>
               <SelectTrigger className="w-32">
@@ -481,7 +481,10 @@ export default function Stats() {
               <LineChart data={filteredPnlHistory} margin={{ top: 5, right: 5, bottom: 5, left: 5 }}>
                 <XAxis
                   dataKey="timestamp"
-                  hide
+                  tickFormatter={(value) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                  tick={{ fontSize: 10, fill: theme === "light" ? "#71717a" : "#a1a1aa" }}
+                  axisLine={false}
+                  tickLine={false}
                 />
                 <YAxis
                   hide
@@ -505,6 +508,13 @@ export default function Stats() {
                   dot={false}
                   animationDuration={1000}
                 />
+                {initialBalance > 0 && (
+                  <ReferenceLine
+                    y={initialBalance}
+                    stroke={theme === "light" ? "#a1a1aa" : "#52525b"}
+                    strokeDasharray="3 3"
+                  />
+                )}
               </LineChart>
             </ResponsiveContainer>
           </div>

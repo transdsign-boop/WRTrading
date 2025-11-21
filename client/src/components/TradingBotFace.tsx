@@ -178,8 +178,8 @@ export function TradingBotFace({ closedPositionsCount, lastClosedPosition, isBlo
               liquidationRegime === 'low-risk' && "text-cyan-400",
               liquidationRegime === 'mixed' && "text-zinc-400"
             )}>
-              {liquidationRegime === 'high-risk' && '🎯 Size Up'}
-              {liquidationRegime === 'low-risk' && '📊 DCA Mode'}
+              {liquidationRegime === 'high-risk' && '🎯 Risk On'}
+              {liquidationRegime === 'low-risk' && '📊 Risk Off'}
               {liquidationRegime === 'mixed' && '➖ Mixed'}
             </div>
           </div>

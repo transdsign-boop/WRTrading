@@ -680,11 +680,12 @@ export function StrategyConfig({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             Active Strategies
-            {loadedConfigName && (
-              <Badge variant={loadedConfigName === "unsaved" ? "destructive" : "secondary"} className="text-xs">
-                {loadedConfigName}
-              </Badge>
-            )}
+            <Badge
+              variant={loadedConfigName && loadedConfigName !== "unsaved" ? "secondary" : "destructive"}
+              className="text-xs"
+            >
+              {loadedConfigName && loadedConfigName !== "unsaved" ? loadedConfigName : "unsaved"}
+            </Badge>
           </CardTitle>
           <CardDescription>
             {strategies.filter((s) => s.enabled).length} active strateg{strategies.filter((s) => s.enabled).length === 1 ? 'y' : 'ies'}. Click to expand and modify settings.

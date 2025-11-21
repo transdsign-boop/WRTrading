@@ -855,17 +855,42 @@ export default function Stats() {
               <div className="flex items-center justify-center gap-6 text-xs text-zinc-500 mb-4 p-3 bg-zinc-900/30 rounded-lg flex-wrap">
                 <div className="flex items-center gap-2">
                   <div className="w-4 h-4 rounded border-2 border-purple-500"></div>
-                  <span>High Risk Hours (Large Liquidations - Size Up)</span>
+                  <span>Risk Off Hours (Large Liquidations)</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="w-4 h-4 rounded border-2 border-cyan-500"></div>
-                  <span>Low Risk Hours (Small Liquidations - DCA)</span>
+                  <span>Risk On Hours (Small Liquidations)</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="w-4 h-4 rounded" style={{ boxShadow: '0 0 0 2px rgba(163, 230, 53, 0.8)' }}></div>
                   <span className="font-medium text-lime-400">Current Hour: {formatHour12(currentLAHour)} LA</span>
                 </div>
               </div>
+
+              {/* All hourly data rows with column highlight */}
+              <div className="relative">
+                {/* Current hour column highlight spanning all rows */}
+                {timeDistribution && (() => {
+                  const currentHourIndex = timeDistribution.distribution.findIndex(
+                    hourData => convertUTCtoLA(hourData.hour) === currentLAHour
+                  );
+                  if (currentHourIndex === -1) return null;
+                  // Calculate position: label (80px) + gap (16px) + position within flex container
+                  // Flex container has 24 items with gap-0.5 (2px), so total gap = 23 * 2px = 46px
+                  // Each column width = (containerWidth - 46px) / 24
+                  const leftPercent = (currentHourIndex / 24) * 100;
+                  return (
+                    <div
+                      className="absolute top-0 bottom-0 pointer-events-none z-10"
+                      style={{
+                        left: `calc(96px + (100% - 96px) * ${currentHourIndex} / 24)`,
+                        width: `calc((100% - 96px - 46px) / 24)`,
+                        border: '2px solid rgba(161, 161, 170, 0.6)',
+                        borderRadius: '4px',
+                      }}
+                    />
+                  );
+                })()}
 
               {/* Win Rate by Hour - Long vs Short */}
               {performanceByHour && performanceByHour.distribution && (
@@ -929,8 +954,7 @@ export default function Stats() {
                               className="flex-1 h-8 rounded-sm transition-all duration-300 relative group cursor-pointer"
                               style={{
                                 backgroundColor: bgColor,
-                                border: `2px solid ${borderColor}`,
-                                boxShadow: isCurrentHour ? '0 0 0 3px rgba(163, 230, 53, 0.6), inset 0 0 0 2px rgba(163, 230, 53, 0.4)' : 'none'
+                                border: `2px solid ${borderColor}`
                               }}
                               title={`${formattedTime}: ${winnerText}`}
                             >
@@ -1017,17 +1041,16 @@ export default function Stats() {
                             className="flex-1 h-8 rounded-sm transition-all duration-300 relative group cursor-pointer"
                             style={{
                               backgroundColor: bgColor,
-                              border: `2px solid ${borderColor}`,
-                              boxShadow: isCurrentHour ? '0 0 0 3px rgba(163, 230, 53, 0.6), inset 0 0 0 2px rgba(163, 230, 53, 0.4)' : 'none'
+                              border: `2px solid ${borderColor}`
                             }}
-                            title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''}: ${largeBias > 0.4 ? 'High Risk (Size Up)' : smallBias > 0.65 ? 'Low Risk (DCA)' : 'Mixed'}`}
+                            title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''}: ${largeBias > 0.4 ? 'Risk Off' : smallBias > 0.65 ? 'Risk On' : 'Mixed'}`}
                           >
                             {/* Tooltip */}
                             <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
                               {formattedTime}<br />
                               Large: {largeLiqs} ({(largeBias * 100).toFixed(0)}%)<br />
                               Small: {smallLiqs} ({(smallBias * 100).toFixed(0)}%)<br />
-                              <strong>{largeBias > 0.4 ? '🎯 SIZE UP' : smallBias > 0.65 ? '📊 DCA MODE' : '➖ Mixed'}</strong>
+                              <strong>{largeBias > 0.4 ? '🛑 RISK OFF' : smallBias > 0.65 ? '✅ RISK ON' : '➖ Mixed'}</strong>
                             </div>
                           </div>
                         );
@@ -1037,11 +1060,11 @@ export default function Stats() {
                 </div>
               </div>
 
-              {/* Long/Short Ratio Line */}
+              {/* Long/Short Liquidation Ratio Line */}
               <div className="mb-8 mt-6">
                 <div className="flex items-center gap-4">
                   <div className="text-xs text-zinc-500 w-20 text-right font-mono">
-                    L/S Ratio
+                    Liq Ratio
                   </div>
                   <div className="flex-1 relative h-16">
                     {/* Background grid */}
@@ -1072,7 +1095,8 @@ export default function Stats() {
                               ? `rgb(239, 68, 68)`
                               : `rgb(59, 130, 246)`;
 
-                            const position = (idx / (timeDistribution.distribution.length - 1)) * 100;
+                            // Center each stop in its column
+                            const position = ((idx + 0.5) / timeDistribution.distribution.length) * 100;
 
                             return (
                               <stop key={idx} offset={`${position}%`} stopColor={color} />
@@ -1098,7 +1122,8 @@ export default function Stats() {
 
                           // Map ratio to y position: 50% ratio = middle, 100% = top, 0% = bottom
                           const yPercent = (1 - longRatio) * 100;
-                          const xPercent = (idx / (timeDistribution.distribution.length - 1)) * 100;
+                          // Center each point in its column
+                          const xPercent = ((idx + 0.5) / timeDistribution.distribution.length) * 100;
 
                           return `${xPercent},${yPercent}`;
                         }).join(' ')}
@@ -1122,7 +1147,8 @@ export default function Stats() {
                         const total = totalLongs + totalShorts;
                         const longRatio = total > 0 ? totalLongs / total : 0.5;
                         const yPercent = (1 - longRatio) * 100;
-                        const xPercent = (idx / (timeDistribution.distribution.length - 1)) * 100;
+                        // Center each point in its column
+                        const xPercent = ((idx + 0.5) / timeDistribution.distribution.length) * 100;
 
                         const laHour = convertUTCtoLA(hourData.hour);
                         const isCurrentHour = laHour === currentLAHour;
@@ -1134,10 +1160,10 @@ export default function Stats() {
                             key={idx}
                             cx={`${xPercent}%`}
                             cy={`${yPercent}%`}
-                            r={isCurrentHour ? "4" : "2"}
+                            r="2"
                             fill={color}
-                            stroke={isCurrentHour ? "rgba(163, 230, 53, 0.8)" : "none"}
-                            strokeWidth={isCurrentHour ? "2" : "0"}
+                            stroke="none"
+                            strokeWidth="0"
                             className="transition-all duration-300"
                           >
                             <title>
@@ -1203,8 +1229,7 @@ export default function Stats() {
                               style={{
                                 backgroundColor: intensity > 0
                                   ? `rgba(163, 230, 53, ${0.2 + intensity * 0.8})`
-                                  : 'rgba(39, 39, 42, 0.3)',
-                                boxShadow: isCurrentHour ? '0 0 0 2px rgba(163, 230, 53, 0.8)' : 'none'
+                                  : 'rgba(39, 39, 42, 0.3)'
                               }}
                               title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''}\nLong: ${data.long} | Short: ${data.short}`}
                             >
@@ -1240,17 +1265,20 @@ export default function Stats() {
           {/* Hour labels */}
           <div className="flex items-center gap-4 mt-2">
             <div className="w-20"></div>
-            <div className="flex-1 flex justify-between text-xs text-zinc-600 px-0.5">
-              {[0, 3, 6, 9, 12, 15, 18, 21].map(utcHour => {
-                const laHour = convertUTCtoLA(utcHour);
+            <div className="flex-1 flex gap-0.5 text-[10px] text-zinc-600">
+              {timeDistribution.distribution.map((hourData, idx) => {
+                const laHour = convertUTCtoLA(hourData.hour);
+                // Only show label every 3 hours to avoid crowding
+                const showLabel = idx % 3 === 0;
                 return (
-                  <span key={utcHour} className="text-center" style={{ minWidth: '45px' }}>
-                    {formatHour12(laHour)}
-                  </span>
+                  <div key={hourData.hour} className="flex-1 text-center">
+                    {showLabel ? formatHour12(laHour) : ''}
+                  </div>
                 );
               })}
             </div>
           </div>
+          </div> {/* Close relative wrapper for column highlight */}
 
           {/* Legend */}
           <div className="space-y-3 mt-6">

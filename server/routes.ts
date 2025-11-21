@@ -1172,6 +1172,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // PUT /api/saved-configurations/:id - Update a saved configuration
+  app.put("/api/saved-configurations/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { globalConfig, strategies } = req.body;
+
+      if (!globalConfig || !strategies) {
+        return res.status(400).json({ message: "globalConfig and strategies are required" });
+      }
+
+      const result = await storage.updateSavedConfiguration(id, {
+        globalConfig,
+        strategies,
+      });
+
+      if (!result) {
+        return res.status(404).json({ message: "Saved configuration not found" });
+      }
+
+      res.json({ message: "Configuration updated successfully" });
+    } catch (error: any) {
+      console.error("Error updating configuration:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/trading/leverage-brackets - Get available leverage for all symbols
   app.get("/api/trading/leverage-brackets", async (req, res) => {
     try {

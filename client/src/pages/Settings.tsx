@@ -52,25 +52,34 @@ export default function Settings() {
   const [selectedConfig, setSelectedConfig] = useState<SavedConfig | null>(null);
   const [editedGlobalConfig, setEditedGlobalConfig] = useState<any>(null);
   const [editedStrategies, setEditedStrategies] = useState<any[]>([]);
-  const [loadedConfigName, setLoadedConfigName] = useState<string | null>(() => {
-    // Load from localStorage on initial render
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('loadedConfigName');
-    }
-    return null;
-  });
-
-  // Persist loadedConfigName to localStorage
-  useEffect(() => {
-    if (loadedConfigName) {
-      localStorage.setItem('loadedConfigName', loadedConfigName);
-    } else {
-      localStorage.removeItem('loadedConfigName');
-    }
-  }, [loadedConfigName]);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { selectedCredentialId } = useCredentialContext();
+
+  // Load config name from localStorage based on selected credential
+  const [loadedConfigName, setLoadedConfigNameState] = useState<string | null>(null);
+
+  // Update loadedConfigName when credential changes
+  useEffect(() => {
+    if (selectedCredentialId) {
+      const stored = localStorage.getItem(`loadedConfigName_${selectedCredentialId}`);
+      setLoadedConfigNameState(stored);
+    } else {
+      setLoadedConfigNameState(null);
+    }
+  }, [selectedCredentialId]);
+
+  // Wrapper to persist to localStorage when setting
+  const setLoadedConfigName = (name: string | null) => {
+    setLoadedConfigNameState(name);
+    if (selectedCredentialId) {
+      if (name) {
+        localStorage.setItem(`loadedConfigName_${selectedCredentialId}`, name);
+      } else {
+        localStorage.removeItem(`loadedConfigName_${selectedCredentialId}`);
+      }
+    }
+  };
 
   const sections = [
     { id: "strategy" as const, label: "Strategy Config" },

@@ -895,16 +895,16 @@ export default function Stats() {
                             if (longTotal >= 3 && shortTotal >= 3) {
                               // Both have enough data to compare
                               if (longWinRate > shortWinRate + 10) {
-                                // Long clearly wins
+                                // Long clearly wins - green
                                 const intensity = Math.min((longWinRate - shortWinRate) / 50, 1);
-                                bgColor = `rgba(239, 68, 68, ${intensity * 0.4})`;
-                                borderColor = `rgba(239, 68, 68, ${intensity})`;
+                                bgColor = `rgba(163, 230, 53, ${intensity * 0.4})`;
+                                borderColor = `rgba(163, 230, 53, ${intensity})`;
                                 winnerText = `Long: ${longWinRate.toFixed(0)}%`;
                               } else if (shortWinRate > longWinRate + 10) {
-                                // Short clearly wins
+                                // Short clearly wins - red
                                 const intensity = Math.min((shortWinRate - longWinRate) / 50, 1);
-                                bgColor = `rgba(59, 130, 246, ${intensity * 0.4})`;
-                                borderColor = `rgba(59, 130, 246, ${intensity})`;
+                                bgColor = `rgba(239, 68, 68, ${intensity * 0.4})`;
+                                borderColor = `rgba(239, 68, 68, ${intensity})`;
                                 winnerText = `Short: ${shortWinRate.toFixed(0)}%`;
                               } else {
                                 // Similar win rates
@@ -912,11 +912,11 @@ export default function Stats() {
                               }
                             } else if (longTotal >= 3) {
                               const intensity = Math.min(longWinRate / 100, 1);
-                              bgColor = `rgba(239, 68, 68, ${intensity * 0.3})`;
+                              bgColor = `rgba(163, 230, 53, ${intensity * 0.3})`;
                               winnerText = `Long only: ${longWinRate.toFixed(0)}%`;
                             } else if (shortTotal >= 3) {
                               const intensity = Math.min(shortWinRate / 100, 1);
-                              bgColor = `rgba(59, 130, 246, ${intensity * 0.3})`;
+                              bgColor = `rgba(239, 68, 68, ${intensity * 0.3})`;
                               winnerText = `Short only: ${shortWinRate.toFixed(0)}%`;
                             } else {
                               winnerText = 'Low data';
@@ -937,8 +937,8 @@ export default function Stats() {
                               {/* Tooltip */}
                               <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
                                 {formattedTime}<br />
-                                <span className="text-red-400">Long: {longWinRate.toFixed(0)}% ({hourData.long.wins}W/{hourData.long.losses}L)</span><br />
-                                <span className="text-blue-400">Short: {shortWinRate.toFixed(0)}% ({hourData.short.wins}W/{hourData.short.losses}L)</span><br />
+                                <span className="text-lime-400">Long: {longWinRate.toFixed(0)}% ({hourData.long.wins}W/{hourData.long.losses}L)</span><br />
+                                <span className="text-red-400">Short: {shortWinRate.toFixed(0)}% ({hourData.short.wins}W/{hourData.short.losses}L)</span><br />
                                 <strong>{winnerText}</strong>
                               </div>
                             </div>
@@ -950,11 +950,11 @@ export default function Stats() {
                   {/* Legend for win rate */}
                   <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-2">
                     <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded bg-red-500/40 border border-red-500"></div>
+                      <div className="w-3 h-3 rounded bg-lime-500/40 border border-lime-500"></div>
                       <span>Long wins more</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded bg-blue-500/40 border border-blue-500"></div>
+                      <div className="w-3 h-3 rounded bg-red-500/40 border border-red-500"></div>
                       <span>Short wins more</span>
                     </div>
                     <span className="text-zinc-500">

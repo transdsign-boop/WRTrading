@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Settings2, Save, RefreshCw, Copy, ChevronDown, ChevronUp, Trash2 } from "lucide-react";
+import { Settings2, Save, RefreshCw, Copy, ChevronDown, ChevronUp, Trash2, Download, Eye } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -46,7 +46,32 @@ interface AssetStrategy {
   cooldownSeconds: number;
 }
 
-export function StrategyConfig() {
+interface SavedConfig {
+  id: string;
+  name: string;
+  description: string | null;
+  createdAt: string;
+}
+
+interface StrategyConfigProps {
+  loadedConfigName?: string | null;
+  onConfigModified?: () => void;
+  savedConfigs?: SavedConfig[];
+  onSaveClick?: () => void;
+  onLoadClick?: (config: SavedConfig) => void;
+  onViewClick?: (config: SavedConfig) => void;
+  onDeleteClick?: (configId: string, configName: string) => void;
+}
+
+export function StrategyConfig({
+  loadedConfigName,
+  onConfigModified,
+  savedConfigs = [],
+  onSaveClick,
+  onLoadClick,
+  onViewClick,
+  onDeleteClick
+}: StrategyConfigProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selectedSymbol, setSelectedSymbol] = useState<string>("");
@@ -138,6 +163,7 @@ export function StrategyConfig() {
     onSuccess: () => {
       toast({ title: "Strategy Updated", description: "Asset strategy saved" });
       queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
+      onConfigModified?.();
     },
   });
 
@@ -162,6 +188,7 @@ export function StrategyConfig() {
         setSelectedSymbol("");
         setExpandedSymbol(null);
       }
+      onConfigModified?.();
     },
   });
 
@@ -209,6 +236,7 @@ export function StrategyConfig() {
         queryKey: ["trading-strategies", selectedCredentialId],
         type: 'active'
       });
+      onConfigModified?.();
     },
     onError: (error: any) => {
       toast({
@@ -308,6 +336,7 @@ export function StrategyConfig() {
         description: `Strategy settings applied to ${enabledAssets.length} enabled asset(s)`,
       });
       queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
+      onConfigModified?.();
     },
     onError: (error: any) => {
       toast({
@@ -349,6 +378,7 @@ export function StrategyConfig() {
       });
       queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
       setApplyingField(null);
+      onConfigModified?.();
     },
     onError: (error: any) => {
       toast({
@@ -542,10 +572,120 @@ export function StrategyConfig() {
         </CardContent>
       </Card>
 
+      {/* Saved Configurations */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Saved Configurations</CardTitle>
+          <CardDescription>
+            Save and load trading configurations
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Button
+            onClick={onSaveClick}
+            disabled={!selectedCredentialId}
+            className="w-full"
+          >
+            <Save className="h-4 w-4 mr-2" />
+            Save Current Configuration
+          </Button>
+          {!selectedCredentialId && (
+            <p className="text-xs text-zinc-500">
+              Please select a credential from the dropdown to save its configuration
+            </p>
+          )}
+
+          {savedConfigs.length > 0 && (
+            <>
+              <Separator />
+              <div className="space-y-2">
+                {savedConfigs.map((config) => (
+                  <div
+                    key={config.id}
+                    className="flex items-center justify-between p-2 border border-zinc-300 dark:border-zinc-800 rounded-lg"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-sm text-zinc-950 dark:text-zinc-200 truncate">
+                          {config.name}
+                        </span>
+                        <span className="text-xs text-zinc-500 flex-shrink-0">
+                          {new Date(config.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                      {config.description && (
+                        <div className="text-xs text-zinc-600 dark:text-zinc-500 truncate">
+                          {config.description}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 ml-2">
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => onViewClick?.(config)}
+                              className="h-7 w-7 text-zinc-400 hover:text-zinc-200"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent><p className="text-xs">View</p></TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => onLoadClick?.(config)}
+                              disabled={!selectedCredentialId}
+                              className="h-7 w-7 text-zinc-400 hover:text-zinc-200"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent><p className="text-xs">Load</p></TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => onDeleteClick?.(config.id, config.name)}
+                              className="h-7 w-7 text-zinc-400 hover:text-red-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent><p className="text-xs">Delete</p></TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Active Strategies with Expandable Settings */}
       <Card>
         <CardHeader>
-          <CardTitle>Active Strategies</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            Active Strategies
+            {loadedConfigName && (
+              <Badge variant={loadedConfigName === "unsaved" ? "destructive" : "secondary"} className="text-xs">
+                {loadedConfigName}
+              </Badge>
+            )}
+          </CardTitle>
           <CardDescription>
             {strategies.filter((s) => s.enabled).length} active strateg{strategies.filter((s) => s.enabled).length === 1 ? 'y' : 'ies'}. Click to expand and modify settings.
           </CardDescription>

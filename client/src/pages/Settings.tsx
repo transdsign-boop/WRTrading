@@ -4,7 +4,7 @@ import { ConnectionStatus } from "@/components/ConnectionStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { InsertApiCredential } from "@shared/schema";
@@ -41,7 +41,7 @@ interface SavedConfig {
 }
 
 export default function Settings() {
-  const [activeSection, setActiveSection] = useState<"strategy" | "settings" | "saved-configs">("strategy");
+  const [activeSection, setActiveSection] = useState<"strategy" | "settings">("strategy");
   const [isLoading, setIsLoading] = useState(false);
   const [editingCredential, setEditingCredential] = useState<Credential | null>(null);
   const [editForm, setEditForm] = useState({ name: "", apiKey: "", apiSecret: "" });
@@ -50,6 +50,24 @@ export default function Settings() {
   const [showViewDialog, setShowViewDialog] = useState(false);
   const [saveForm, setSaveForm] = useState({ name: "", description: "" });
   const [selectedConfig, setSelectedConfig] = useState<SavedConfig | null>(null);
+  const [editedGlobalConfig, setEditedGlobalConfig] = useState<any>(null);
+  const [editedStrategies, setEditedStrategies] = useState<any[]>([]);
+  const [loadedConfigName, setLoadedConfigName] = useState<string | null>(() => {
+    // Load from localStorage on initial render
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('loadedConfigName');
+    }
+    return null;
+  });
+
+  // Persist loadedConfigName to localStorage
+  useEffect(() => {
+    if (loadedConfigName) {
+      localStorage.setItem('loadedConfigName', loadedConfigName);
+    } else {
+      localStorage.removeItem('loadedConfigName');
+    }
+  }, [loadedConfigName]);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { selectedCredentialId } = useCredentialContext();
@@ -57,7 +75,6 @@ export default function Settings() {
   const sections = [
     { id: "strategy" as const, label: "Strategy Config" },
     { id: "settings" as const, label: "API Settings" },
-    { id: "saved-configs" as const, label: "Saved Configs" },
   ];
 
   // Fetch existing credentials
@@ -131,7 +148,9 @@ export default function Settings() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["trading-config"] });
+      queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
       queryClient.invalidateQueries({ queryKey: ["asset-strategies"] });
+      setLoadedConfigName(selectedConfig?.name || null);
       setShowLoadDialog(false);
       setSelectedConfig(null);
       toast({
@@ -165,6 +184,41 @@ export default function Settings() {
       toast({
         title: "Success",
         description: "Configuration deleted successfully!",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Update configuration mutation (saves edited values)
+  const updateConfigMutation = useMutation({
+    mutationFn: async (configId: string) => {
+      const response = await fetch(`/api/saved-configurations/${configId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          globalConfig: JSON.stringify(editedGlobalConfig),
+          strategies: JSON.stringify(editedStrategies),
+        }),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to update configuration");
+      }
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["saved-configurations"] });
+      setShowViewDialog(false);
+      setSelectedConfig(null);
+      toast({
+        title: "Success",
+        description: "Configuration saved!",
       });
     },
     onError: (error: Error) => {
@@ -337,7 +391,33 @@ export default function Settings() {
             <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase">
               Trading Strategy & Assets
             </h2>
-            <StrategyConfig />
+            <StrategyConfig
+              loadedConfigName={loadedConfigName}
+              onConfigModified={() => setLoadedConfigName(loadedConfigName ? "unsaved" : null)}
+              savedConfigs={savedConfigs}
+              onSaveClick={() => setShowSaveDialog(true)}
+              onLoadClick={(config) => {
+                setSelectedConfig(config);
+                setShowLoadDialog(true);
+              }}
+              onViewClick={(config) => {
+                setSelectedConfig(config);
+                try {
+                  setEditedGlobalConfig(JSON.parse(config.globalConfig));
+                  const allStrategies = JSON.parse(config.strategies);
+                  setEditedStrategies(allStrategies.filter((s: any) => s.enabled));
+                } catch (e) {
+                  setEditedGlobalConfig(null);
+                  setEditedStrategies([]);
+                }
+                setShowViewDialog(true);
+              }}
+              onDeleteClick={(configId, configName) => {
+                if (confirm(`Are you sure you want to delete "${configName}"? This action cannot be undone.`)) {
+                  deleteConfigMutation.mutate(configId);
+                }
+              }}
+            />
           </div>
         )}
 
@@ -440,111 +520,6 @@ export default function Settings() {
           </div>
         )}
 
-        {activeSection === "saved-configs" && (
-          <div className="space-y-8">
-            <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase">
-              Saved Configurations
-            </h2>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Save Current Configuration</CardTitle>
-                <CardDescription>
-                  Save your current trading configuration and strategies for later use
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Button
-                  onClick={() => setShowSaveDialog(true)}
-                  disabled={!selectedCredentialId}
-                  className="w-full"
-                >
-                  <Save className="h-4 w-4 mr-2" />
-                  Save Current Configuration
-                </Button>
-                {!selectedCredentialId && (
-                  <p className="text-xs text-zinc-500 mt-2">
-                    Please select a credential from the dropdown to save its configuration
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-
-            {savedConfigs.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Saved Configurations</CardTitle>
-                  <CardDescription>
-                    Load or delete previously saved configurations
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-3">
-                    {savedConfigs.map((config) => (
-                      <div
-                        key={config.id}
-                        className="flex items-center justify-between p-4 border border-zinc-300 dark:border-zinc-800 rounded-lg"
-                      >
-                        <div className="space-y-1 flex-1">
-                          <div className="font-medium text-zinc-950 dark:text-zinc-200">
-                            {config.name}
-                          </div>
-                          {config.description && (
-                            <div className="text-sm text-zinc-600 dark:text-zinc-500">
-                              {config.description}
-                            </div>
-                          )}
-                          <div className="text-xs text-zinc-950 dark:text-zinc-600">
-                            Saved {new Date(config.createdAt).toLocaleDateString()}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setSelectedConfig(config);
-                              setShowViewDialog(true);
-                            }}
-                            className="text-zinc-400 hover:text-zinc-200"
-                          >
-                            <Eye className="h-4 w-4 mr-2" />
-                            View
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setSelectedConfig(config);
-                              setShowLoadDialog(true);
-                            }}
-                            disabled={!selectedCredentialId}
-                            className="text-zinc-400 hover:text-zinc-200"
-                          >
-                            <Download className="h-4 w-4 mr-2" />
-                            Load
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete "${config.name}"? This action cannot be undone.`)) {
-                                deleteConfigMutation.mutate(config.id);
-                              }
-                            }}
-                            className="h-8 w-8 text-zinc-400 hover:text-red-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Edit Credential Dialog */}
@@ -704,137 +679,192 @@ export default function Settings() {
         </DialogContent>
       </Dialog>
 
-      {/* View Configuration Dialog */}
+      {/* View/Edit Configuration Dialog */}
       <Dialog open={showViewDialog} onOpenChange={setShowViewDialog}>
         <DialogContent className="max-w-3xl max-h-[80vh]">
           <DialogHeader>
-            <DialogTitle>View Configuration</DialogTitle>
+            <DialogTitle>Edit Configuration</DialogTitle>
             <DialogDescription>
-              Preview the configuration settings before loading
+              Modify values and save, or load into active strategies
             </DialogDescription>
           </DialogHeader>
-          {selectedConfig && (() => {
-            try {
-              const globalConfig = JSON.parse(selectedConfig.globalConfig);
-              const strategies = JSON.parse(selectedConfig.strategies);
+          {selectedConfig && editedGlobalConfig && (
+            <ScrollArea className="max-h-[60vh] pr-4">
+              <div className="space-y-6 py-4">
+                {/* Configuration Info */}
+                <div className="space-y-2">
+                  <h3 className="font-medium text-lg text-zinc-950 dark:text-zinc-200">
+                    {selectedConfig.name}
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Saved {new Date(selectedConfig.createdAt).toLocaleString()}
+                  </p>
+                </div>
 
-              return (
-                <ScrollArea className="max-h-[60vh] pr-4">
-                  <div className="space-y-6 py-4">
-                    {/* Configuration Info */}
-                    <div className="space-y-2">
-                      <h3 className="font-medium text-lg text-zinc-950 dark:text-zinc-200">
-                        {selectedConfig.name}
-                      </h3>
-                      {selectedConfig.description && (
-                        <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                          {selectedConfig.description}
-                        </p>
-                      )}
-                      <p className="text-xs text-zinc-500">
-                        Saved {new Date(selectedConfig.createdAt).toLocaleString()}
-                      </p>
+                {/* Global Configuration */}
+                <div className="space-y-3">
+                  <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
+                    Global Settings
+                  </h4>
+                  <div className="grid grid-cols-2 gap-3 bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-300 dark:border-zinc-800">
+                    <div className="space-y-1">
+                      <Label className="text-xs">Max Concurrent Positions</Label>
+                      <Input
+                        type="number"
+                        value={editedGlobalConfig.maxConcurrentPositions || ""}
+                        onChange={(e) => setEditedGlobalConfig({...editedGlobalConfig, maxConcurrentPositions: parseInt(e.target.value)})}
+                        className="h-8"
+                      />
                     </div>
-
-                    {/* Global Configuration */}
-                    <div className="space-y-3">
-                      <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
-                        Global Settings
-                      </h4>
-                      <div className="grid grid-cols-2 gap-3 bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-300 dark:border-zinc-800">
-                        <div>
-                          <span className="text-xs text-zinc-600 dark:text-zinc-500">Max Concurrent Positions</span>
-                          <p className="font-medium text-zinc-950 dark:text-zinc-200">{globalConfig.maxConcurrentPositions}</p>
-                        </div>
-                        <div>
-                          <span className="text-xs text-zinc-600 dark:text-zinc-500">Max Capital Per Asset</span>
-                          <p className="font-medium text-zinc-950 dark:text-zinc-200">{globalConfig.maxCapitalPerAssetPercent}%</p>
-                        </div>
-                        <div>
-                          <span className="text-xs text-zinc-600 dark:text-zinc-500">Hedge Mode</span>
-                          <p className="font-medium text-zinc-950 dark:text-zinc-200">{globalConfig.hedgeModeEnabled ? "Enabled" : "Disabled"}</p>
-                        </div>
-                        <div>
-                          <span className="text-xs text-zinc-600 dark:text-zinc-500">Trading Status</span>
-                          <p className="font-medium text-zinc-950 dark:text-zinc-200">{globalConfig.enabled ? "Enabled" : "Disabled"}</p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Asset Strategies */}
-                    <div className="space-y-3">
-                      <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
-                        Asset Strategies ({strategies.length})
-                      </h4>
-                      <div className="space-y-2">
-                        {strategies.map((strategy: any, idx: number) => (
-                          <div
-                            key={idx}
-                            className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-300 dark:border-zinc-800"
-                          >
-                            <div className="flex items-center justify-between mb-3">
-                              <h5 className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.symbol}</h5>
-                              <span className={`text-xs px-2 py-1 rounded-full ${
-                                strategy.enabled
-                                  ? "bg-lime-500/10 text-black dark:text-lime-400 border border-zinc-300 dark:border-lime-500/20"
-                                  : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-300 dark:border-zinc-700"
-                              }`}>
-                                {strategy.enabled ? "Enabled" : "Disabled"}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-3 gap-3 text-sm">
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Leverage</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.leverage}x</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Margin Type</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200 capitalize">{strategy.marginType}</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Base Position</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.basePositionSizePercent}%</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Take Profit</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.takeProfitPercent}%</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Stop Loss</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.stopLossPercent}%</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">DCA Multiplier</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.dcaMultiplier}x</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Max Position</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.maxPositionSizePercent}%</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Min Percentile</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.minLiquidationPercentile}</p>
-                              </div>
-                              <div>
-                                <span className="text-xs text-zinc-600 dark:text-zinc-500">Cooldown</span>
-                                <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.cooldownSeconds}s</p>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Max Capital Per Asset (%)</Label>
+                      <Input
+                        type="number"
+                        value={editedGlobalConfig.maxCapitalPerAssetPercent || ""}
+                        onChange={(e) => setEditedGlobalConfig({...editedGlobalConfig, maxCapitalPerAssetPercent: e.target.value})}
+                        className="h-8"
+                      />
                     </div>
                   </div>
-                </ScrollArea>
-              );
-            } catch (error) {
-              return (
-                <div className="py-8 text-center text-red-500">
-                  Error parsing configuration data
                 </div>
-              );
-            }
-          })()}
+
+                {/* Asset Strategies */}
+                <div className="space-y-3">
+                  <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
+                    Asset Strategies ({editedStrategies.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {editedStrategies.map((strategy: any, idx: number) => (
+                      <div
+                        key={idx}
+                        className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-3 border border-zinc-300 dark:border-zinc-800"
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <h5 className="font-medium text-sm text-zinc-950 dark:text-zinc-200">{strategy.symbol}</h5>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-sm">
+                          <div className="space-y-1">
+                            <Label className="text-xs">Leverage</Label>
+                            <Input
+                              type="number"
+                              value={strategy.leverage || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, leverage: parseInt(e.target.value)};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Take Profit (%)</Label>
+                            <Input
+                              type="number"
+                              step="0.1"
+                              value={strategy.takeProfitPercent || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, takeProfitPercent: e.target.value};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Stop Loss (%)</Label>
+                            <Input
+                              type="number"
+                              step="0.1"
+                              value={strategy.stopLossPercent || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, stopLossPercent: e.target.value};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Base Position (%)</Label>
+                            <Input
+                              type="number"
+                              step="0.1"
+                              value={strategy.basePositionSizePercent || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, basePositionSizePercent: e.target.value};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Max Position (%)</Label>
+                            <Input
+                              type="number"
+                              step="0.1"
+                              value={strategy.maxPositionSizePercent || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, maxPositionSizePercent: e.target.value};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">DCA Multiplier</Label>
+                            <Input
+                              type="number"
+                              step="0.1"
+                              value={strategy.dcaMultiplier || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, dcaMultiplier: e.target.value};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Min Percentile</Label>
+                            <Input
+                              type="number"
+                              value={strategy.minLiquidationPercentile || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, minLiquidationPercentile: parseInt(e.target.value)};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Cooldown (s)</Label>
+                            <Input
+                              type="number"
+                              value={strategy.cooldownSeconds || ""}
+                              onChange={(e) => {
+                                const updated = [...editedStrategies];
+                                updated[idx] = {...strategy, cooldownSeconds: parseInt(e.target.value)};
+                                setEditedStrategies(updated);
+                              }}
+                              className="h-7 text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </ScrollArea>
+          )}
+          {!editedGlobalConfig && (
+            <div className="py-8 text-center text-red-500">
+              Error parsing configuration data
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"
@@ -843,7 +873,14 @@ export default function Settings() {
                 setSelectedConfig(null);
               }}
             >
-              Close
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => selectedConfig && updateConfigMutation.mutate(selectedConfig.id)}
+              disabled={updateConfigMutation.isPending}
+            >
+              {updateConfigMutation.isPending ? "Saving..." : "Save Changes"}
             </Button>
             <Button
               onClick={() => {
@@ -852,7 +889,7 @@ export default function Settings() {
               }}
               disabled={!selectedCredentialId}
             >
-              Load This Configuration
+              Load
             </Button>
           </div>
         </DialogContent>

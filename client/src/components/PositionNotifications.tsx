@@ -97,7 +97,7 @@ export function PositionNotifications() {
     setLastCheckTime(now);
   }, [positions]);
 
-  // Manual dismiss function
+  // Dismiss function
   const dismissEvent = (eventId: string) => {
     setFadingOut((prev) => new Set(prev).add(eventId));
     setTimeout(() => {
@@ -109,6 +109,20 @@ export function PositionNotifications() {
       });
     }, 500);
   };
+
+  // Auto-dismiss after 3 seconds
+  useEffect(() => {
+    const timers: NodeJS.Timeout[] = [];
+    visibleEvents.forEach((event) => {
+      if (!fadingOut.has(event.id)) {
+        const timer = setTimeout(() => {
+          dismissEvent(event.id);
+        }, 3000);
+        timers.push(timer);
+      }
+    });
+    return () => timers.forEach(timer => clearTimeout(timer));
+  }, [visibleEvents, fadingOut]);
 
   return (
     <>

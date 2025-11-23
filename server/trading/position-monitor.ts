@@ -45,15 +45,15 @@ export class PositionMonitor {
 
   /**
    * Determine close reason by checking exchange order history
-   * Returns TAKE_PROFIT, STOP_LOSS, or HUMAN_TRADE if order wasn't placed by bot
+   * Returns close reason and actual execution price from the filled order
    */
   async determineCloseReasonFromExchange(
     symbol: string,
     side: "LONG" | "SHORT",
     tpOrderId: string | null,
     slOrderId: string | null
-  ): Promise<"TAKE_PROFIT" | "STOP_LOSS" | "HUMAN_TRADE"> {
-    if (!this.asterClient) return "HUMAN_TRADE";
+  ): Promise<{ reason: "TAKE_PROFIT" | "STOP_LOSS" | "HUMAN_TRADE"; executionPrice: number | null }> {
+    if (!this.asterClient) return { reason: "HUMAN_TRADE", executionPrice: null };
 
     try {
       // Get recent orders for this symbol (last 5 minutes)
@@ -66,36 +66,38 @@ export class PositionMonitor {
 
       // Check if our TP or SL order was filled
       for (const order of allOrders) {
+        const fillPrice = parseFloat(order.avgPrice || order.price || "0");
+
         // Match by order ID if we have it (bot-placed orders will have matching IDs)
         if (tpOrderId && order.orderId?.toString() === tpOrderId && order.status === "FILLED") {
-          console.log(`✅ Confirmed: Position closed by bot's Take Profit order ${tpOrderId}`);
-          return "TAKE_PROFIT";
+          console.log(`✅ Confirmed: Position closed by bot's Take Profit order ${tpOrderId} @ ${fillPrice}`);
+          return { reason: "TAKE_PROFIT", executionPrice: fillPrice };
         }
         if (slOrderId && order.orderId?.toString() === slOrderId && order.status === "FILLED") {
-          console.log(`✅ Confirmed: Position closed by bot's Stop Loss order ${slOrderId}`);
-          return "STOP_LOSS";
+          console.log(`✅ Confirmed: Position closed by bot's Stop Loss order ${slOrderId} @ ${fillPrice}`);
+          return { reason: "STOP_LOSS", executionPrice: fillPrice };
         }
 
         // Also check by order type and side (in case order ID doesn't match but bot placed it)
         const closeSide = side === "LONG" ? "SELL" : "BUY";
         if (order.side === closeSide && order.status === "FILLED") {
           if (order.type === "TAKE_PROFIT_MARKET" || order.type === "TAKE_PROFIT") {
-            console.log(`✅ Confirmed: Position closed by Take Profit order (type: ${order.type})`);
-            return "TAKE_PROFIT";
+            console.log(`✅ Confirmed: Position closed by Take Profit order (type: ${order.type}) @ ${fillPrice}`);
+            return { reason: "TAKE_PROFIT", executionPrice: fillPrice };
           }
           if (order.type === "STOP_MARKET" || order.type === "STOP") {
-            console.log(`✅ Confirmed: Position closed by Stop Loss order (type: ${order.type})`);
-            return "STOP_LOSS";
+            console.log(`✅ Confirmed: Position closed by Stop Loss order (type: ${order.type}) @ ${fillPrice}`);
+            return { reason: "STOP_LOSS", executionPrice: fillPrice };
           }
         }
       }
 
       // No bot-placed order found - this was a human trade on the exchange
       console.log(`🧑 No bot-placed order found for ${symbol} ${side} - marking as HUMAN_TRADE`);
-      return "HUMAN_TRADE";
+      return { reason: "HUMAN_TRADE", executionPrice: null };
     } catch (error: any) {
       console.error(`Error checking order history: ${error.message}`);
-      return "HUMAN_TRADE";
+      return { reason: "HUMAN_TRADE", executionPrice: null };
     }
   }
 
@@ -566,8 +568,17 @@ export class PositionMonitor {
         return;
       }
 
-      // Calculate realized P&L
-      const realizedPnl = position.unrealizedPnl;
+      // Calculate realized P&L based on actual execution price
+      const entryPrice = parseFloat(position.entryPrice);
+      const executionPrice = closeResult.executedPrice ?? parseFloat(position.currentPrice);
+      const positionSize = parseFloat(position.currentSize);
+
+      let realizedPnl: number;
+      if (position.side === "LONG") {
+        realizedPnl = (executionPrice - entryPrice) * positionSize;
+      } else {
+        realizedPnl = (entryPrice - executionPrice) * positionSize;
+      }
 
       // Mark as closed
       await this.positionManager!.closePosition(position.id, reason, realizedPnl);
@@ -912,32 +923,44 @@ export class PositionMonitor {
             continue;
           }
 
-          // Get final P&L from position
-          const currentPrice = await this.orderExecutor!.getCurrentPrice(dbPos.symbol);
-          if (currentPrice) {
-            const pnlData = this.positionManager!.calculatePnL(dbPos, currentPrice);
+          // Determine actual close reason and execution price by checking exchange order history
+          const closeResult = await this.determineCloseReasonFromExchange(
+            dbPos.symbol,
+            dbPos.side as "LONG" | "SHORT",
+            dbPos.takeProfitOrderId,
+            dbPos.stopLossOrderId
+          );
 
-            // Determine actual close reason by checking exchange order history
-            const closeReason = await this.determineCloseReasonFromExchange(
-              dbPos.symbol,
-              dbPos.side as "LONG" | "SHORT",
-              dbPos.takeProfitOrderId,
-              dbPos.stopLossOrderId
-            );
+          // Use actual fill price from exchange, fallback to current market price
+          let executionPrice = closeResult.executionPrice;
+          if (!executionPrice) {
+            executionPrice = await this.orderExecutor!.getCurrentPrice(dbPos.symbol);
+          }
+
+          if (executionPrice) {
+            // Calculate P&L from actual execution price
+            const entryPrice = parseFloat(dbPos.entryPrice);
+            const positionSize = parseFloat(dbPos.currentSize);
+            let realizedPnl: number;
+
+            if (dbPos.side === "LONG") {
+              realizedPnl = (executionPrice - entryPrice) * positionSize;
+            } else {
+              realizedPnl = (entryPrice - executionPrice) * positionSize;
+            }
 
             // Determine close side (opposite of position side)
             const closeSide = dbPos.side === "LONG" ? "SELL" : "BUY";
-            const positionSize = parseFloat(dbPos.currentSize);
 
-            // Record closing trade for trade history
+            // Record closing trade for trade history with actual fill price
             const tradeData = {
               positionId: dbPos.id,
-              tradeType: closeReason,
+              tradeType: closeResult.reason,
               side: closeSide,
               symbol: dbPos.symbol,
-              price: currentPrice.toString(),
+              price: executionPrice.toString(),
               size: positionSize.toString(),
-              costUsd: pnlData.unrealizedPnl.toString(), // Store actual PnL for closing trades
+              costUsd: (executionPrice * positionSize).toString(),
               leverage: null,
               asterOrderId: null,
               status: "executed" as const,
@@ -945,15 +968,16 @@ export class PositionMonitor {
 
             await storage.createTrade(tradeData, this.credentialId!);
 
-            // Mark as closed
+            // Mark as closed - map HUMAN_TRADE to MANUAL
+            const closeReason = closeResult.reason === "HUMAN_TRADE" ? "MANUAL" : closeResult.reason;
             await this.positionManager!.closePosition(
               dbPos.id,
               closeReason,
-              pnlData.unrealizedPnl
+              realizedPnl
             );
 
             console.log(
-              `✅ Position ${dbPos.symbol} ${dbPos.side} synced as closed - ${closeReason} - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`
+              `✅ Position ${dbPos.symbol} ${dbPos.side} synced as closed - ${closeResult.reason} @ $${executionPrice.toFixed(4)} - P&L: $${realizedPnl.toFixed(2)}`
             );
           }
           continue;
@@ -1508,7 +1532,7 @@ export class PositionMonitor {
               console.log(`⚠️  Position ${position.symbol} ${position.side} has 0 size on exchange, verifying close reason...`);
 
               // Check exchange order history to determine actual close reason
-              const closeReason = await this.determineCloseReasonFromExchange(
+              const closeResult = await this.determineCloseReasonFromExchange(
                 position.symbol,
                 position.side as "LONG" | "SHORT",
                 position.takeProfitOrderId,
@@ -1516,8 +1540,18 @@ export class PositionMonitor {
               );
 
               // Convert position to PositionWithPnL for closing
-              const currentPrice = parseFloat(livePosition.markPrice);
-              const unrealizedPnl = parseFloat(livePosition.unRealizedProfit || '0');
+              const currentPrice = closeResult.executionPrice ?? parseFloat(livePosition.markPrice);
+              const entryPrice = liveEntryPrice;
+              const positionSize = parseFloat(position.currentSize);
+
+              // Calculate P&L from actual execution price
+              let realizedPnl: number;
+              if (position.side === "LONG") {
+                realizedPnl = (currentPrice - entryPrice) * positionSize;
+              } else {
+                realizedPnl = (entryPrice - currentPrice) * positionSize;
+              }
+
               const positionWithPnL: PositionWithPnL = {
                 id: position.id,
                 symbol: position.symbol,
@@ -1532,14 +1566,16 @@ export class PositionMonitor {
                 stopLossPrice: parseFloat(position.stopLossPrice),
                 takeProfitOrderId: position.takeProfitOrderId,
                 stopLossOrderId: position.stopLossOrderId,
-                unrealizedPnl,
+                unrealizedPnl: realizedPnl,
                 unrealizedPnlPercent: 0,
                 shouldTakeProfit: false,
                 shouldStopLoss: false,
                 status: position.status,
                 createdAt: position.createdAt
               };
-              await this.closePositionWithReason(positionWithPnL, closeReason);
+              // Map HUMAN_TRADE to MANUAL for closePositionWithReason
+              const reason = closeResult.reason === "HUMAN_TRADE" ? "MANUAL" : closeResult.reason;
+              await this.closePositionWithReason(positionWithPnL, reason);
               continue; // Skip TP/SL update for closed position
             }
 
@@ -1550,7 +1586,7 @@ export class PositionMonitor {
               console.log(`⚠️  Position ${position.symbol} ${position.side} size ${livePositionSize} below minimum ${minQty}, verifying close reason...`);
 
               // Check exchange order history to determine actual close reason
-              const closeReason = await this.determineCloseReasonFromExchange(
+              const closeResult2 = await this.determineCloseReasonFromExchange(
                 position.symbol,
                 position.side as "LONG" | "SHORT",
                 position.takeProfitOrderId,
@@ -1558,14 +1594,24 @@ export class PositionMonitor {
               );
 
               // Convert position to PositionWithPnL for closing
-              const currentPrice = parseFloat(livePosition.markPrice);
-              const unrealizedPnl = parseFloat(livePosition.unRealizedProfit || '0');
+              const currentPrice2 = closeResult2.executionPrice ?? parseFloat(livePosition.markPrice);
+              const entryPrice2 = liveEntryPrice;
+              const positionSize2 = parseFloat(position.currentSize);
+
+              // Calculate P&L from actual execution price
+              let realizedPnl2: number;
+              if (position.side === "LONG") {
+                realizedPnl2 = (currentPrice2 - entryPrice2) * positionSize2;
+              } else {
+                realizedPnl2 = (entryPrice2 - currentPrice2) * positionSize2;
+              }
+
               const positionWithPnL: PositionWithPnL = {
                 id: position.id,
                 symbol: position.symbol,
                 side: position.side as "LONG" | "SHORT",
                 entryPrice: liveEntryPrice,
-                currentPrice,
+                currentPrice: currentPrice2,
                 currentSize: livePositionSize,
                 totalCostUsd: parseFloat(position.totalCostUsd),
                 leverage: position.leverage,
@@ -1574,14 +1620,16 @@ export class PositionMonitor {
                 stopLossPrice: parseFloat(position.stopLossPrice),
                 takeProfitOrderId: position.takeProfitOrderId,
                 stopLossOrderId: position.stopLossOrderId,
-                unrealizedPnl,
+                unrealizedPnl: realizedPnl2,
                 unrealizedPnlPercent: 0,
                 shouldTakeProfit: false,
                 shouldStopLoss: false,
                 status: position.status,
                 createdAt: position.createdAt
               };
-              await this.closePositionWithReason(positionWithPnL, closeReason);
+              // Map HUMAN_TRADE to MANUAL for closePositionWithReason
+              const reason2 = closeResult2.reason === "HUMAN_TRADE" ? "MANUAL" : closeResult2.reason;
+              await this.closePositionWithReason(positionWithPnL, reason2);
               continue;
             }
 

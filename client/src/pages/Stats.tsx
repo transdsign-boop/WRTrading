@@ -9,6 +9,8 @@ import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, BarChart, 
 import { useTheme } from "@/lib/theme-provider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useLiquidationTimeDistribution } from "@/hooks/use-liquidation-time-distribution";
+import { useLiquidationDayHourDistribution } from "@/hooks/use-liquidation-day-hour-distribution";
+import { useMeanReversionAnalysis } from "@/hooks/use-mean-reversion-analysis";
 
 interface PositionStats {
   totalOpenPositions: number;
@@ -42,6 +44,8 @@ export default function Stats() {
   const [selectedAssets, setSelectedAssets] = useState<string[]>([]);
   const [showAllAssets, setShowAllAssets] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [meanReversionSymbol, setMeanReversionSymbol] = useState("BTCUSDT");
+  const [meanReversionInterval, setMeanReversionInterval] = useState("1h");
 
   // Chart colors based on theme
   const lineColor = theme === "light" ? "#000000" : "#ffffff";
@@ -107,6 +111,15 @@ export default function Stats() {
 
   // Fetch liquidation time distribution
   const { data: timeDistribution, isLoading: isLoadingTimeDistribution } = useLiquidationTimeDistribution(selectedAssets);
+
+  // Fetch day-hour distribution for weekly heatmap
+  const { data: dayHourDistribution } = useLiquidationDayHourDistribution(selectedAssets);
+
+  // Fetch mean reversion analysis
+  const { data: meanReversionData, isLoading: isLoadingMeanReversion } = useMeanReversionAnalysis(
+    meanReversionSymbol,
+    meanReversionInterval
+  );
 
   // Fetch performance by hour (win rates for longs vs shorts)
   const { data: performanceByHour } = useQuery<{
@@ -1351,6 +1364,304 @@ export default function Stats() {
           )}
         </section>
       ) : null}
+
+      {/* Day of Week × Hour Heatmap */}
+      {dayHourDistribution && dayHourDistribution.distribution.length > 0 && (
+        <section className="space-y-6">
+          <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
+            Liquidations by Day of Week × Hour (LA Time)
+          </h2>
+
+          <div className="text-xs text-center text-zinc-600 mb-4">
+            {dayHourDistribution.count.toLocaleString()} liquidations analyzed
+            {selectedAssets.length > 0 && ` • ${selectedAssets.join(', ')}`}
+          </div>
+
+          {/* Heatmap grid */}
+          {(() => {
+            // Calculate total liquidations per day for day-level brightness
+            const dayTotals = dayHourDistribution.distribution.map(dayData =>
+              dayData.hours.reduce((sum, h) => sum + h.total, 0)
+            );
+            const maxDayTotal = Math.max(...dayTotals);
+            const minDayTotal = Math.min(...dayTotals);
+            const dayRange = maxDayTotal - minDayTotal;
+
+            // Apply power curve to exaggerate differences
+            const getDayIntensity = (total: number) => {
+              if (dayRange === 0) return 0.5;
+              // Normalize to 0-1 range based on min/max
+              const normalized = (total - minDayTotal) / dayRange;
+              // Apply power curve (square) to exaggerate differences
+              // Then map to 0.1-1.0 range for visibility
+              return 0.1 + Math.pow(normalized, 1.5) * 0.9;
+            };
+
+            return (
+              <div className="space-y-1">
+                {/* Hour labels header - in LA time */}
+                <div className="flex items-center gap-1">
+                  <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day</div>
+                  <div className="flex-1 flex gap-0.5">
+                    {Array.from({ length: 24 }, (_, utcHour) => {
+                      const laHour = convertUTCtoLA(utcHour);
+                      return (
+                        <div key={utcHour} className="flex-1 text-[9px] text-zinc-600 text-center">
+                          {utcHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="w-12 text-xs text-zinc-600 text-center">Total</div>
+                </div>
+
+                {/* Day rows */}
+                {dayHourDistribution.distribution.map((dayData, dayIdx) => {
+                  const dayTotal = dayTotals[dayIdx];
+                  const dayIntensity = getDayIntensity(dayTotal);
+
+                  return (
+                    <div
+                      key={dayData.day}
+                      className="flex items-center gap-1 rounded px-1 -mx-1"
+                      style={{
+                        backgroundColor: `rgba(163, 230, 53, ${dayIntensity * 0.12})`
+                      }}
+                    >
+                      <div
+                        className="w-16 text-xs text-right pr-2 font-mono"
+                        style={{
+                          color: `rgba(163, 230, 53, ${dayIntensity})`,
+                          fontWeight: dayIntensity > 0.7 ? 600 : 400
+                        }}
+                      >
+                        {dayData.dayName.slice(0, 3)}
+                      </div>
+                      <div className="flex-1 flex gap-0.5">
+                        {dayData.hours.map((hourData) => {
+                          // Combine cell intensity with day intensity for overall brightness
+                          const cellIntensity = dayHourDistribution.maxTotal > 0
+                            ? hourData.total / dayHourDistribution.maxTotal
+                            : 0;
+                          // Multiply by day intensity so active days are brighter overall
+                          const boostedIntensity = cellIntensity * dayIntensity;
+
+                          // Calculate long/short ratio for color
+                          const longRatio = hourData.total > 0
+                            ? hourData.long / hourData.total
+                            : 0.5;
+
+                          // Color based on long/short bias, intensity based on activity
+                          let bgColor = `rgba(39, 39, 42, ${0.05 + dayIntensity * 0.15})`;
+                          let borderColor = 'transparent';
+
+                          if (hourData.total > 0) {
+                            if (longRatio > 0.55) {
+                              // More longs liquidated - red tint
+                              bgColor = `rgba(239, 68, 68, ${boostedIntensity})`;
+                              borderColor = `rgba(239, 68, 68, ${0.15})`;
+                            } else if (longRatio < 0.45) {
+                              // More shorts liquidated - blue tint
+                              bgColor = `rgba(59, 130, 246, ${boostedIntensity})`;
+                              borderColor = `rgba(59, 130, 246, ${0.15})`;
+                            } else {
+                              // Balanced - green
+                              bgColor = `rgba(163, 230, 53, ${boostedIntensity})`;
+                            }
+                          }
+
+                          const laHour = convertUTCtoLA(hourData.hour);
+
+                          return (
+                            <div
+                              key={hourData.hour}
+                              className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
+                              style={{
+                                backgroundColor: bgColor,
+                                border: `1px solid ${borderColor}`
+                              }}
+                            >
+                              {/* Tooltip */}
+                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                                {dayData.dayName} {formatHour12(laHour)} LA<br />
+                                <span className="text-red-400">Long: {hourData.long}</span> |{' '}
+                                <span className="text-blue-400">Short: {hourData.short}</span><br />
+                                Total: {hourData.total}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {/* Day total indicator */}
+                      <div
+                        className="w-12 text-[10px] text-center font-mono"
+                        style={{
+                          color: `rgba(163, 230, 53, ${dayIntensity})`
+                        }}
+                      >
+                        {dayTotal.toLocaleString()}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          {/* Legend */}
+          <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(239, 68, 68, 0.6)' }}></div>
+              <span>More longs liquidated</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}></div>
+              <span>Balanced</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(59, 130, 246, 0.6)' }}></div>
+              <span>More shorts liquidated</span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Mean Reversion vs Trend Predictor */}
+      <section className="space-y-6">
+        <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
+          Mean Reversion vs Trend Predictor
+        </h2>
+
+        {/* Controls */}
+        <div className="flex items-center justify-center gap-4">
+          <Select value={meanReversionSymbol} onValueChange={setMeanReversionSymbol}>
+            <SelectTrigger className="w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="BTCUSDT">BTC</SelectItem>
+              <SelectItem value="ETHUSDT">ETH</SelectItem>
+              <SelectItem value="SOLUSDT">SOL</SelectItem>
+              <SelectItem value="BNBUSDT">BNB</SelectItem>
+              <SelectItem value="XRPUSDT">XRP</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select value={meanReversionInterval} onValueChange={setMeanReversionInterval}>
+            <SelectTrigger className="w-24">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="15m">15m</SelectItem>
+              <SelectItem value="1h">1h</SelectItem>
+              <SelectItem value="4h">4h</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {isLoadingMeanReversion ? (
+          <div className="text-center text-zinc-500">Loading analysis...</div>
+        ) : meanReversionData && meanReversionData.distribution.length > 0 ? (
+          <>
+            <div className="text-xs text-center text-zinc-600 mb-4">
+              {meanReversionData.count.toLocaleString()} candles analyzed •{' '}
+              Overall: {(meanReversionData.overallMeanReversionRate * 100).toFixed(1)}% mean reversion
+            </div>
+
+            {/* Heatmap grid */}
+            <div className="space-y-1">
+              {/* Hour labels header */}
+              <div className="flex items-center gap-1">
+                <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day</div>
+                <div className="flex-1 flex gap-0.5">
+                  {Array.from({ length: 24 }, (_, utcHour) => {
+                    const laHour = convertUTCtoLA(utcHour);
+                    return (
+                      <div key={utcHour} className="flex-1 text-[9px] text-zinc-600 text-center">
+                        {utcHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Day rows */}
+              {meanReversionData.distribution.map((dayData) => (
+                <div key={dayData.day} className="flex items-center gap-1">
+                  <div className="w-16 text-xs text-zinc-500 text-right pr-2 font-mono">
+                    {dayData.dayName.slice(0, 3)}
+                  </div>
+                  <div className="flex-1 flex gap-0.5">
+                    {dayData.hours.map((hourData) => {
+                      const rate = hourData.meanReversionRate;
+                      const hasData = hourData.total > 0;
+
+                      // Color: cyan for mean reversion, orange for trend
+                      // Rate > 0.5 = more mean reversion, Rate < 0.5 = more trend
+                      let bgColor = 'rgba(39, 39, 42, 0.3)';
+
+                      if (hasData) {
+                        if (rate > 0.55) {
+                          // Mean reversion dominant - cyan
+                          const intensity = Math.min((rate - 0.5) * 4, 1);
+                          bgColor = `rgba(6, 182, 212, ${0.2 + intensity * 0.6})`;
+                        } else if (rate < 0.45) {
+                          // Trend dominant - orange
+                          const intensity = Math.min((0.5 - rate) * 4, 1);
+                          bgColor = `rgba(251, 146, 60, ${0.2 + intensity * 0.6})`;
+                        } else {
+                          // Balanced - dim
+                          bgColor = 'rgba(163, 230, 53, 0.15)';
+                        }
+                      }
+
+                      const laHour = convertUTCtoLA(hourData.hour);
+
+                      return (
+                        <div
+                          key={hourData.hour}
+                          className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
+                          style={{ backgroundColor: bgColor }}
+                        >
+                          {/* Tooltip */}
+                          <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                            {dayData.dayName} {formatHour12(laHour)} LA<br />
+                            <span className="text-cyan-400">Reversion: {hourData.meanReversion}</span> |{' '}
+                            <span className="text-orange-400">Trend: {hourData.trend}</span><br />
+                            Rate: {(rate * 100).toFixed(0)}% mean reversion
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Legend */}
+            <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
+              <div className="flex items-center gap-2">
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(6, 182, 212, 0.6)' }}></div>
+                <span>Mean Reversion likely</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.15)' }}></div>
+                <span>Balanced (50/50)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(251, 146, 60, 0.6)' }}></div>
+                <span>Trend likely</span>
+              </div>
+            </div>
+
+            <div className="text-xs text-center text-zinc-600 mt-2">
+              <strong>Cyan</strong> = Price tends to reverse • <strong>Orange</strong> = Price tends to continue
+            </div>
+          </>
+        ) : (
+          <div className="text-center text-zinc-500">No data available</div>
+        )}
+      </section>
     </div>
   );
 }

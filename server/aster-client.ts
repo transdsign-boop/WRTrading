@@ -386,6 +386,62 @@ export class AsterClient {
     return this.makeRequest(`/fapi/v1/ticker/price`, { symbol });
   }
 
+  /**
+   * Get historical klines/candlestick data
+   * @param symbol Trading pair symbol
+   * @param interval Kline interval (1m, 5m, 15m, 1h, 4h, 1d, etc.)
+   * @param limit Number of candles to fetch (max 1500)
+   * @param startTime Optional start time in ms
+   * @param endTime Optional end time in ms
+   */
+  async getKlines(params: {
+    symbol: string;
+    interval: string;
+    limit?: number;
+    startTime?: number;
+    endTime?: number;
+  }): Promise<Array<{
+    openTime: number;
+    open: string;
+    high: string;
+    low: string;
+    close: string;
+    volume: string;
+    closeTime: number;
+    quoteVolume: string;
+    trades: number;
+  }>> {
+    const queryParams = new URLSearchParams({
+      symbol: params.symbol,
+      interval: params.interval,
+      limit: (params.limit || 500).toString(),
+    });
+
+    if (params.startTime) queryParams.append('startTime', params.startTime.toString());
+    if (params.endTime) queryParams.append('endTime', params.endTime.toString());
+
+    // Klines is a public endpoint, no authentication needed
+    const response = await fetch(`${this.baseUrl}/fapi/v1/klines?${queryParams}`);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch klines: ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    // Transform array format to object format
+    return data.map((kline: any[]) => ({
+      openTime: kline[0],
+      open: kline[1],
+      high: kline[2],
+      low: kline[3],
+      close: kline[4],
+      volume: kline[5],
+      closeTime: kline[6],
+      quoteVolume: kline[7],
+      trades: kline[8],
+    }));
+  }
+
   async getExchangeInfo(): Promise<{
     symbols: Array<{
       symbol: string;

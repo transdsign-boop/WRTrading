@@ -602,6 +602,210 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/liquidations/day-hour-distribution - Get liquidation distribution by day of week and hour
+  app.get("/api/liquidations/day-hour-distribution", async (req, res) => {
+    try {
+      const allLiquidations = await storage.getLiquidationEvents();
+
+      if (allLiquidations.length === 0) {
+        return res.json({ distribution: [], count: 0, assets: [] });
+      }
+
+      // Get asset filter from query parameter (comma-separated)
+      const assetFilter = req.query.assets ? (req.query.assets as string).split(',').map(a => a.trim()) : [];
+
+      // Filter by assets if specified
+      const filteredLiquidations = assetFilter.length > 0
+        ? allLiquidations.filter(liq => assetFilter.includes(liq.pair))
+        : allLiquidations;
+
+      if (filteredLiquidations.length === 0) {
+        return res.json({ distribution: [], count: 0, assets: assetFilter });
+      }
+
+      // Initialize distribution matrix: [day][hour] with long/short splits
+      // day: 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+      const distribution: { [day: number]: { [hour: number]: { long: number; short: number; total: number } } } = {};
+      for (let d = 0; d < 7; d++) {
+        distribution[d] = {};
+        for (let h = 0; h < 24; h++) {
+          distribution[d][h] = { long: 0, short: 0, total: 0 };
+        }
+      }
+
+      // Process each liquidation
+      for (const liq of filteredLiquidations) {
+        const date = new Date(liq.timestamp);
+        const day = date.getUTCDay(); // 0 = Sunday
+        const hour = date.getUTCHours();
+
+        if (liq.side === 'long') {
+          distribution[day][hour].long++;
+        } else {
+          distribution[day][hour].short++;
+        }
+        distribution[day][hour].total++;
+      }
+
+      // Convert to array format for frontend
+      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const distributionArray = dayNames.map((name, day) => ({
+        day,
+        dayName: name,
+        hours: Array.from({ length: 24 }, (_, hour) => ({
+          hour,
+          long: distribution[day][hour].long,
+          short: distribution[day][hour].short,
+          total: distribution[day][hour].total,
+        })),
+      }));
+
+      // Calculate max for normalization
+      let maxTotal = 0;
+      for (let d = 0; d < 7; d++) {
+        for (let h = 0; h < 24; h++) {
+          if (distribution[d][h].total > maxTotal) {
+            maxTotal = distribution[d][h].total;
+          }
+        }
+      }
+
+      res.json({
+        distribution: distributionArray,
+        maxTotal,
+        count: filteredLiquidations.length,
+        assets: assetFilter.length > 0 ? assetFilter : ['ALL'],
+      });
+    } catch (error: any) {
+      console.error("Error calculating day-hour distribution:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/analysis/mean-reversion - Analyze mean reversion patterns by day/hour
+  app.get("/api/analysis/mean-reversion", async (req, res) => {
+    try {
+      const symbol = (req.query.symbol as string) || "BTCUSDT";
+      const interval = (req.query.interval as string) || "1h";
+      const lookback = parseInt(req.query.lookback as string) || 1000; // Number of candles
+
+      // Get active credentials to use the client
+      const activeCredential = await getActiveCredential();
+      const asterClient = new AsterClient(activeCredential);
+
+      // Fetch historical klines
+      const klines = await asterClient.getKlines({
+        symbol,
+        interval,
+        limit: Math.min(lookback, 1500), // API max is 1500
+      });
+
+      if (klines.length < 10) {
+        return res.json({
+          distribution: [],
+          count: 0,
+          symbol,
+          interval,
+          message: "Not enough data",
+        });
+      }
+
+      // Initialize distribution matrix: [day][hour] with mean_reversion/trend counts
+      const distribution: {
+        [day: number]: {
+          [hour: number]: {
+            meanReversion: number;
+            trend: number;
+            total: number;
+          };
+        };
+      } = {};
+
+      for (let d = 0; d < 7; d++) {
+        distribution[d] = {};
+        for (let h = 0; h < 24; h++) {
+          distribution[d][h] = { meanReversion: 0, trend: 0, total: 0 };
+        }
+      }
+
+      // Analyze each candle for mean reversion vs trend behavior
+      // Using a simple approach: compare current move to previous move
+      for (let i = 2; i < klines.length; i++) {
+        const prevCandle = klines[i - 2];
+        const midCandle = klines[i - 1];
+        const currCandle = klines[i];
+
+        const prevMove = parseFloat(midCandle.close) - parseFloat(prevCandle.close);
+        const currMove = parseFloat(currCandle.close) - parseFloat(midCandle.close);
+
+        // Skip if moves are too small (noise)
+        const avgPrice = parseFloat(currCandle.close);
+        const minMove = avgPrice * 0.0005; // 0.05% minimum move
+
+        if (Math.abs(prevMove) < minMove && Math.abs(currMove) < minMove) {
+          continue;
+        }
+
+        const date = new Date(currCandle.openTime);
+        const day = date.getUTCDay();
+        const hour = date.getUTCHours();
+
+        // Classify the pattern
+        if (prevMove * currMove < 0) {
+          // Signs differ = reversal = mean reversion
+          distribution[day][hour].meanReversion++;
+        } else if (prevMove * currMove > 0) {
+          // Same sign = continuation = trend
+          distribution[day][hour].trend++;
+        }
+        distribution[day][hour].total++;
+      }
+
+      // Convert to array format
+      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const distributionArray = dayNames.map((name, day) => ({
+        day,
+        dayName: name,
+        hours: Array.from({ length: 24 }, (_, hour) => {
+          const data = distribution[day][hour];
+          const total = data.meanReversion + data.trend;
+          return {
+            hour,
+            meanReversion: data.meanReversion,
+            trend: data.trend,
+            total,
+            meanReversionRate: total > 0 ? data.meanReversion / total : 0.5,
+          };
+        }),
+      }));
+
+      // Calculate overall stats
+      let totalMeanReversion = 0;
+      let totalTrend = 0;
+      for (let d = 0; d < 7; d++) {
+        for (let h = 0; h < 24; h++) {
+          totalMeanReversion += distribution[d][h].meanReversion;
+          totalTrend += distribution[d][h].trend;
+        }
+      }
+
+      res.json({
+        distribution: distributionArray,
+        totalMeanReversion,
+        totalTrend,
+        overallMeanReversionRate: (totalMeanReversion + totalTrend) > 0
+          ? totalMeanReversion / (totalMeanReversion + totalTrend)
+          : 0.5,
+        count: klines.length,
+        symbol,
+        interval,
+      });
+    } catch (error: any) {
+      console.error("Error analyzing mean reversion:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/liquidations/test-api - Test Aster DEX API directly
   app.get("/api/liquidations/test-api", async (req, res) => {
     try {

@@ -513,6 +513,11 @@ export class TradingEngine {
         orderResult.stopLossOrderId
       );
 
+      // Link entry trade to position (trade was created before position existed)
+      if (orderResult.tradeId) {
+        await storage.updateTrade(orderResult.tradeId, { positionId: position.id });
+      }
+
       console.log(
         `✅ Position opened: ${position.id} - ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`
       );

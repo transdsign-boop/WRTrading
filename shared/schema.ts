@@ -44,6 +44,7 @@ export const tradingConfig = pgTable("trading_config", {
   globalTakeProfitPercent: decimal("global_take_profit_percent", { precision: 5, scale: 2 }),
   globalStopLossPercent: decimal("global_stop_loss_percent", { precision: 5, scale: 2 }),
   initialBalance: decimal("initial_balance", { precision: 20, scale: 2 }),
+  entryDelayMinutes: integer("entry_delay_minutes").notNull().default(0), // Delay in minutes before executing entry (0-10)
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

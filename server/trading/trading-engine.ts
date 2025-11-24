@@ -450,6 +450,46 @@ export class TradingEngine {
 
           console.log(`✅ Risk check passed for ${symbol} (NEW)`);
 
+          // Check for entry delay
+          const entryDelayMinutes = tradingConfig?.entryDelayMinutes || 0;
+          if (entryDelayMinutes > 0) {
+            console.log(`⏳ Waiting ${entryDelayMinutes} minute(s) before entry for ${symbol}`);
+            await new Promise(resolve => setTimeout(resolve, entryDelayMinutes * 60 * 1000));
+          }
+
+          // Wait for 1-minute candle close
+          const now = Date.now();
+          const msUntilCandleClose = 60000 - (now % 60000);
+          if (msUntilCandleClose > 1000) { // Only wait if more than 1 second until close
+            console.log(`🕐 Waiting ${(msUntilCandleClose / 1000).toFixed(1)}s for candle close before entry for ${symbol}`);
+            await new Promise(resolve => setTimeout(resolve, msUntilCandleClose));
+          }
+
+          // Re-check price after wait - cancel if price moved unfavorably more than 0.2%
+          try {
+            const currentPrice = await this.asterClient!.getMarkPrice(symbol);
+            const originalPrice = parseFloat(signal.entryPrice);
+            const priceChangePercent = ((currentPrice - originalPrice) / originalPrice) * 100;
+
+            // For LONG: cancel if price moved UP >0.2% (paying more)
+            // For SHORT: cancel if price moved DOWN >0.2% (selling lower)
+            const isUnfavorable = signal.side === "LONG"
+              ? priceChangePercent > 0.2
+              : priceChangePercent < -0.2;
+
+            if (isUnfavorable) {
+              const direction = priceChangePercent > 0 ? "up" : "down";
+              console.log(`❌ Entry cancelled for ${symbol}: price moved ${direction} ${Math.abs(priceChangePercent).toFixed(3)}% (${originalPrice} → ${currentPrice})`);
+              errorLogger.logInfo("ENTRY_CANCELLED", `Entry cancelled after candle close: price moved ${direction} ${Math.abs(priceChangePercent).toFixed(3)}%`, undefined, symbol, undefined, this.credentialId);
+              releaseLock!();
+              return;
+            }
+
+            console.log(`✅ Candle closed, price check passed (${priceChangePercent >= 0 ? '+' : ''}${priceChangePercent.toFixed(3)}%), executing ${signal.side} entry for ${symbol}`);
+          } catch (priceError: any) {
+            console.error(`⚠️ Could not verify price after candle close for ${symbol}, proceeding anyway:`, priceError.message);
+          }
+
           // Open new position while still holding the lock
           await this.executeNewPosition(signal);
 
@@ -472,6 +512,45 @@ export class TradingEngine {
         }
 
         console.log(`✅ Risk check passed for ${symbol} (DCA)`);
+
+        // Check for entry delay
+        const entryDelayMinutes = tradingConfig?.entryDelayMinutes || 0;
+        if (entryDelayMinutes > 0) {
+          console.log(`⏳ Waiting ${entryDelayMinutes} minute(s) before DCA entry for ${symbol}`);
+          await new Promise(resolve => setTimeout(resolve, entryDelayMinutes * 60 * 1000));
+        }
+
+        // Wait for 1-minute candle close
+        const nowDca = Date.now();
+        const msUntilCandleCloseDca = 60000 - (nowDca % 60000);
+        if (msUntilCandleCloseDca > 1000) { // Only wait if more than 1 second until close
+          console.log(`🕐 Waiting ${(msUntilCandleCloseDca / 1000).toFixed(1)}s for candle close before DCA entry for ${symbol}`);
+          await new Promise(resolve => setTimeout(resolve, msUntilCandleCloseDca));
+        }
+
+        // Re-check price after wait - cancel if price moved unfavorably more than 0.2%
+        try {
+          const currentPrice = await this.asterClient!.getMarkPrice(symbol);
+          const originalPrice = parseFloat(signal.entryPrice);
+          const priceChangePercent = ((currentPrice - originalPrice) / originalPrice) * 100;
+
+          // For LONG: cancel if price moved UP >0.2% (paying more)
+          // For SHORT: cancel if price moved DOWN >0.2% (selling lower)
+          const isUnfavorable = signal.side === "LONG"
+            ? priceChangePercent > 0.2
+            : priceChangePercent < -0.2;
+
+          if (isUnfavorable) {
+            const direction = priceChangePercent > 0 ? "up" : "down";
+            console.log(`❌ DCA entry cancelled for ${symbol}: price moved ${direction} ${Math.abs(priceChangePercent).toFixed(3)}% (${originalPrice} → ${currentPrice})`);
+            errorLogger.logInfo("DCA_CANCELLED", `DCA entry cancelled after candle close: price moved ${direction} ${Math.abs(priceChangePercent).toFixed(3)}%`, undefined, symbol, undefined, this.credentialId);
+            return;
+          }
+
+          console.log(`✅ Candle closed, price check passed (${priceChangePercent >= 0 ? '+' : ''}${priceChangePercent.toFixed(3)}%), executing ${signal.side} DCA entry for ${symbol}`);
+        } catch (priceError: any) {
+          console.error(`⚠️ Could not verify price after candle close for ${symbol}, proceeding anyway:`, priceError.message);
+        }
 
         // DCA into existing position (same direction)
         await this.executeDca(existingPosition, signal, availableBalance, totalBalance);

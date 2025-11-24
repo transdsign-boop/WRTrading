@@ -1169,6 +1169,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // PUT /api/trading/config/global - Update global settings across ALL credentials
+  app.put("/api/trading/config/global", async (req, res) => {
+    try {
+      const { entryDelayMinutes, maxConcurrentPositions, maxCapitalPerAssetPercent } = req.body;
+
+      // Get all credentials
+      const credentials = await storage.getApiCredentials();
+
+      // Update config for each credential
+      const updates = [];
+      for (const credential of credentials) {
+        const updateData: any = {};
+        if (entryDelayMinutes !== undefined) {
+          updateData.entryDelayMinutes = entryDelayMinutes;
+        }
+        if (maxConcurrentPositions !== undefined) {
+          updateData.maxConcurrentPositions = maxConcurrentPositions;
+        }
+        if (maxCapitalPerAssetPercent !== undefined) {
+          updateData.maxCapitalPerAssetPercent = maxCapitalPerAssetPercent;
+        }
+
+        if (Object.keys(updateData).length > 0) {
+          updates.push(storage.upsertTradingConfig(updateData, credential.id));
+        }
+      }
+
+      await Promise.all(updates);
+
+      console.log(`✅ Updated global settings across ${credentials.length} credentials:`, req.body);
+
+      res.json({ success: true, credentialsUpdated: credentials.length });
+    } catch (error: any) {
+      console.error("Error updating global trading config:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // POST /api/trading/config/apply-global-tpsl - Apply global TP/SL to all strategies
   app.post("/api/trading/config/apply-global-tpsl", async (req, res) => {
     try {

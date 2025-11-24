@@ -19,6 +19,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useCredentialContext } from "@/lib/credential-context";
 
 interface Credential {
@@ -710,30 +717,12 @@ export default function Settings() {
                   </p>
                 </div>
 
-                {/* Global Configuration */}
+                {/* Global Configuration Note */}
                 <div className="space-y-3">
-                  <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
-                    Global Settings
-                  </h4>
-                  <div className="grid grid-cols-2 gap-3 bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-300 dark:border-zinc-800">
-                    <div className="space-y-1">
-                      <Label className="text-xs">Max Concurrent Positions</Label>
-                      <Input
-                        type="number"
-                        value={editedGlobalConfig.maxConcurrentPositions || ""}
-                        onChange={(e) => setEditedGlobalConfig({...editedGlobalConfig, maxConcurrentPositions: parseInt(e.target.value)})}
-                        className="h-8"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Max Capital Per Asset (%)</Label>
-                      <Input
-                        type="number"
-                        value={editedGlobalConfig.maxCapitalPerAssetPercent || ""}
-                        onChange={(e) => setEditedGlobalConfig({...editedGlobalConfig, maxCapitalPerAssetPercent: e.target.value})}
-                        className="h-8"
-                      />
-                    </div>
+                  <div className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-300 dark:border-zinc-800">
+                    <p className="text-xs text-zinc-500">
+                      Note: Entry Delay, Max Concurrent Positions, and Max Capital Per Asset are global settings configured separately in the Global Configuration section.
+                    </p>
                   </div>
                 </div>
 

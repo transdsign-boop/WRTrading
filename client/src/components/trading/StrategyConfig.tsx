@@ -29,6 +29,7 @@ interface TradingConfig {
   maxCapitalPerAssetPercent: string;
   globalTakeProfitPercent?: string;
   globalStopLossPercent?: string;
+  entryDelayMinutes?: number;
 }
 
 interface AssetStrategy {
@@ -144,6 +145,27 @@ export function StrategyConfig({
     onSuccess: () => {
       toast({ title: "Config Updated", description: "Global trading config saved" });
       queryClient.invalidateQueries({ queryKey: ["trading-config", selectedCredentialId] });
+    },
+  });
+
+  // Mutation for truly global settings (applies to ALL credentials)
+  const updateGlobalSettingsMutation = useMutation({
+    mutationFn: async (config: { entryDelayMinutes?: number; maxConcurrentPositions?: number; maxCapitalPerAssetPercent?: string }) => {
+      const res = await fetch("/api/trading/config/global", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(config),
+      });
+      if (!res.ok) throw new Error("Failed to update global settings");
+      return res.json();
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Global Settings Updated",
+        description: `Applied to ${data.credentialsUpdated} credential(s)`
+      });
+      // Invalidate all trading configs since this affects all credentials
+      queryClient.invalidateQueries({ queryKey: ["trading-config"] });
     },
   });
 
@@ -286,7 +308,12 @@ export function StrategyConfig({
   };
 
   const saveGlobalField = (field: string, value: any) => {
-    updateGlobalMutation.mutate({ [field]: value });
+    // Use global endpoint for truly global settings
+    if (field === "entryDelayMinutes" || field === "maxConcurrentPositions" || field === "maxCapitalPerAssetPercent") {
+      updateGlobalSettingsMutation.mutate({ [field]: value });
+    } else {
+      updateGlobalMutation.mutate({ [field]: value });
+    }
   };
 
   // Helper to update strategy field and save on blur
@@ -486,6 +513,9 @@ export function StrategyConfig({
 
             <div className="space-y-2">
               <Label htmlFor="max-positions">Max Concurrent Positions</Label>
+              <p className="text-xs text-muted-foreground">
+                Applies to ALL credentials
+              </p>
               <Input
                 id="max-positions"
                 type="number"
@@ -495,6 +525,54 @@ export function StrategyConfig({
                 onChange={(e) => updateGlobalField("maxConcurrentPositions", parseInt(e.target.value))}
                 onBlur={(e) => saveGlobalField("maxConcurrentPositions", parseInt(e.target.value))}
               />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="max-capital">Max Capital Per Asset (%)</Label>
+              <p className="text-xs text-muted-foreground">
+                Applies to ALL credentials
+              </p>
+              <Input
+                id="max-capital"
+                type="number"
+                min="1"
+                max="100"
+                step="0.1"
+                value={localGlobalConfig?.maxCapitalPerAssetPercent ?? ""}
+                onChange={(e) => updateGlobalField("maxCapitalPerAssetPercent", e.target.value)}
+                onBlur={(e) => saveGlobalField("maxCapitalPerAssetPercent", e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="entry-delay">Entry Delay (minutes)</Label>
+              <p className="text-xs text-muted-foreground">
+                Wait time before entry (applies to ALL credentials)
+              </p>
+              <Select
+                value={String(localGlobalConfig?.entryDelayMinutes ?? 0)}
+                onValueChange={(value) => {
+                  updateGlobalField("entryDelayMinutes", parseInt(value));
+                  saveGlobalField("entryDelayMinutes", parseInt(value));
+                }}
+              >
+                <SelectTrigger id="entry-delay">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="0">0 (Immediate)</SelectItem>
+                  <SelectItem value="1">1 min</SelectItem>
+                  <SelectItem value="2">2 min</SelectItem>
+                  <SelectItem value="3">3 min</SelectItem>
+                  <SelectItem value="4">4 min</SelectItem>
+                  <SelectItem value="5">5 min</SelectItem>
+                  <SelectItem value="6">6 min</SelectItem>
+                  <SelectItem value="7">7 min</SelectItem>
+                  <SelectItem value="8">8 min</SelectItem>
+                  <SelectItem value="9">9 min</SelectItem>
+                  <SelectItem value="10">10 min</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

@@ -312,7 +312,7 @@ interface HistoricalModalProps {
 
 function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: HistoricalModalProps) {
   const { selectedCredentialId } = useCredentialContext();
-  const [activeTab, setActiveTab] = useState<"liquidations" | "trades">("liquidations");
+  const [activeTab, setActiveTab] = useState<"liquidations" | "trades" | "consolidated">("liquidations");
 
   // Initialize to 80% height on mount
   useEffect(() => {
@@ -426,6 +426,76 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     return Math.max(1, Math.min(100, percentile));
   };
 
+  // Group liquidations by 5-minute intervals PER ASSET
+  const consolidatedLiquidations = (() => {
+    if (historical.length === 0) return [];
+
+    // Group by 5-minute interval AND asset
+    const groups: { [key: string]: {
+      intervalStart: Date;
+      asset: string;
+      liquidations: any[];
+      totalSizeUsd: number;
+      longSize: number;
+      shortSize: number;
+    }} = {};
+
+    historical.forEach(liq => {
+      const timestamp = new Date(liq.timestamp);
+      // Round down to nearest 5-minute interval
+      const intervalStart = new Date(Math.floor(timestamp.getTime() / (5 * 60 * 1000)) * (5 * 60 * 1000));
+      const asset = liq.pair.replace("USDT", "");
+      const key = `${intervalStart.toISOString()}_${asset}`;
+
+      const sizeUsd = parseFloat(liq.amount) * parseFloat(liq.price);
+
+      if (!groups[key]) {
+        groups[key] = {
+          intervalStart,
+          asset,
+          liquidations: [],
+          totalSizeUsd: 0,
+          longSize: 0,
+          shortSize: 0
+        };
+      }
+
+      groups[key].liquidations.push(liq);
+      groups[key].totalSizeUsd += sizeUsd;
+
+      if (liq.side.toUpperCase() === "LONG") {
+        groups[key].longSize += sizeUsd;
+      } else {
+        groups[key].shortSize += sizeUsd;
+      }
+    });
+
+    // Convert to array and sort by time (most recent first)
+    const groupArray = Object.values(groups).sort((a, b) =>
+      b.intervalStart.getTime() - a.intervalStart.getTime()
+    );
+
+    // Calculate percentiles for each group based on all groups
+    const allGroupSizes = groupArray.map(g => g.totalSizeUsd).sort((a, b) => a - b);
+
+    return groupArray.map(group => {
+      let position = 0;
+      for (let i = 0; i < allGroupSizes.length; i++) {
+        if (allGroupSizes[i] < group.totalSizeUsd) {
+          position = i + 1;
+        } else {
+          break;
+        }
+      }
+      const percentile = Math.round((position / allGroupSizes.length) * 100);
+
+      return {
+        ...group,
+        percentile: Math.max(1, Math.min(100, percentile))
+      };
+    });
+  })();
+
   const modalHeight = dragY > 0 ? dragY : window.innerHeight * 0.8;
 
   return (
@@ -466,6 +536,15 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
             >
               <span className="hidden sm:inline">Liquidations ({historical.length})</span>
               <span className="sm:hidden">Liq ({historical.length})</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("consolidated")}
+              className={`text-sm sm:text-lg font-light tracking-wide transition-colors ${
+                activeTab === "consolidated" ? "text-zinc-950 dark:text-white" : "text-zinc-600 hover:text-zinc-900 dark:hover:text-zinc-400"
+              }`}
+            >
+              <span className="hidden sm:inline">Consolidated</span>
+              <span className="sm:hidden">5m</span>
             </button>
             <button
               onClick={() => setActiveTab("trades")}
@@ -539,6 +618,76 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
               })}
 
               {!isLoading && !error && historical.length === 0 && (
+                <div className="text-center py-12 text-zinc-900 dark:text-zinc-600">
+                  No liquidations recorded
+                </div>
+              )}
+            </>
+          )}
+
+          {activeTab === "consolidated" && (
+            <>
+              {isLoading && (
+                <div className="text-center py-12 text-zinc-900 dark:text-zinc-600">
+                  Loading...
+                </div>
+              )}
+
+              {error && (
+                <div className="text-center py-12 text-red-500">
+                  Error loading liquidations
+                </div>
+              )}
+
+              {!isLoading && !error && (
+                <div className="mb-4 text-center text-xs text-zinc-500">
+                  {consolidatedLiquidations.length} intervals • 5-minute groupings
+                </div>
+              )}
+
+              {!isLoading && !error && consolidatedLiquidations.map((group) => {
+                const longPercent = group.totalSizeUsd > 0 ? (group.longSize / group.totalSizeUsd) * 100 : 50;
+                const shortPercent = 100 - longPercent;
+                const dominantSide = longPercent > shortPercent ? "LONG" : "SHORT";
+
+                return (
+                  <div
+                    key={`${group.intervalStart.toISOString()}_${group.asset}`}
+                    className="flex flex-col py-2 sm:py-3 border-b border-zinc-300 dark:border-zinc-800/50 last:border-0 gap-1"
+                  >
+                    {/* Main Row */}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-shrink">
+                        <div className="text-xs sm:text-sm font-light w-12 sm:w-16 text-zinc-950 dark:text-white truncate">
+                          {group.asset}
+                        </div>
+                        <div className="text-[10px] sm:text-xs text-zinc-600 dark:text-zinc-500">
+                          {group.intervalStart.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                        </div>
+                        <div className={`text-[9px] sm:text-[10px] font-light tracking-wide uppercase ${
+                          dominantSide === "LONG"
+                            ? "text-red-600 dark:text-red-400"
+                            : "text-lime-600 dark:text-lime-400"
+                        }`}>
+                          {dominantSide === "LONG" ? `${longPercent.toFixed(0)}% L` : `${shortPercent.toFixed(0)}% S`}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 sm:gap-6 text-[10px] sm:text-xs text-zinc-950 dark:text-zinc-500 flex-shrink-0">
+                        <div className="flex flex-col items-center">
+                          <span className="text-xs sm:text-sm text-zinc-950 dark:text-white">{group.percentile}</span>
+                          <span className="text-[8px] sm:text-[10px] text-zinc-950 dark:text-zinc-700 uppercase hidden sm:block">percentile</span>
+                          <span className="text-[8px] sm:text-[10px] text-zinc-950 dark:text-zinc-700 uppercase sm:hidden">%ile</span>
+                        </div>
+                        <span className="w-16 sm:w-24 text-right">${group.totalSizeUsd.toFixed(0)}</span>
+                        <span className="w-8 sm:w-12 text-right text-zinc-600 dark:text-zinc-600">{group.liquidations.length}x</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {!isLoading && !error && consolidatedLiquidations.length === 0 && (
                 <div className="text-center py-12 text-zinc-900 dark:text-zinc-600">
                   No liquidations recorded
                 </div>

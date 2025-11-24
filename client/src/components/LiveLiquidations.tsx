@@ -23,8 +23,6 @@ export function LiveLiquidations() {
   const [visibleLiquidations, setVisibleLiquidations] = useState<Liquidation[]>([]);
   const [fadingOut, setFadingOut] = useState<Set<string>>(new Set());
   const [showModal, setShowModal] = useState(false);
-  const [dragStart, setDragStart] = useState<number | null>(null);
-  const [dragY, setDragY] = useState(0);
 
   // Calculate percentile for a liquidation based on all liquidations
   const calculatePercentile = (sizeUsd: number): number => {
@@ -181,30 +179,14 @@ export function LiveLiquidations() {
       {/* Pull-up Tab */}
       <div
         className="fixed bottom-2 left-1/2 -translate-x-1/2 z-40 cursor-pointer"
-        onMouseDown={(e) => {
-          setDragStart(e.clientY);
-          setShowModal(true);
-        }}
-        onTouchStart={(e) => {
-          setDragStart(e.touches[0].clientY);
-          setShowModal(true);
-        }}
+        onClick={() => setShowModal(true)}
       >
         <div className="w-16 h-1 bg-cyan-400/60 rounded-full pull-up-bar-pulse historical-indicator" />
       </div>
 
       {/* Historical Modal */}
       {showModal && (
-        <HistoricalModal
-          onClose={() => {
-            setShowModal(false);
-            setDragY(0);
-          }}
-          dragStart={dragStart}
-          setDragStart={setDragStart}
-          dragY={dragY}
-          setDragY={setDragY}
-        />
+        <HistoricalModal onClose={() => setShowModal(false)} />
       )}
 
       <style>{`
@@ -304,58 +286,12 @@ interface Credential {
 
 interface HistoricalModalProps {
   onClose: () => void;
-  dragStart: number | null;
-  setDragStart: (value: number | null) => void;
-  dragY: number;
-  setDragY: (value: number) => void;
 }
 
-function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: HistoricalModalProps) {
+function HistoricalModal({ onClose }: HistoricalModalProps) {
   const { selectedCredentialId } = useCredentialContext();
   const [activeTab, setActiveTab] = useState<"liquidations" | "trades" | "consolidated">("liquidations");
-
-  // Initialize to 80% height on mount
-  useEffect(() => {
-    setDragY(window.innerHeight * 0.8);
-  }, []);
-
-  const handleMouseMove = (e: MouseEvent) => {
-    if (dragStart !== null) {
-      const delta = dragStart - e.clientY;
-      setDragY(Math.max(0, delta));
-    }
-  };
-
-  const handleTouchMove = (e: TouchEvent) => {
-    if (dragStart !== null) {
-      const delta = dragStart - e.touches[0].clientY;
-      setDragY(Math.max(0, delta));
-    }
-  };
-
-  const handleDragEnd = () => {
-    if (dragY < window.innerHeight * 0.3) {
-      onClose();
-    } else {
-      setDragY(window.innerHeight * 0.8);
-    }
-    setDragStart(null);
-  };
-
-  useEffect(() => {
-    if (dragStart !== null) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleDragEnd);
-      window.addEventListener('touchmove', handleTouchMove);
-      window.addEventListener('touchend', handleDragEnd);
-      return () => {
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleDragEnd);
-        window.removeEventListener('touchmove', handleTouchMove);
-        window.removeEventListener('touchend', handleDragEnd);
-      };
-    }
-  }, [dragStart, dragY]);
+  const modalHeight = window.innerHeight * 0.8;
 
   const { data: rawHistorical = [], isLoading, error } = useQuery<any[]>({
     queryKey: ["historical-liquidations"],
@@ -496,37 +432,22 @@ function HistoricalModal({ onClose, dragStart, setDragStart, dragY, setDragY }: 
     });
   })();
 
-  const modalHeight = dragY > 0 ? dragY : window.innerHeight * 0.8;
-
   return (
     <>
       {/* Backdrop */}
       <div
-        className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm"
         onClick={onClose}
-        style={{ opacity: dragY > 0 ? Math.min(dragY / (window.innerHeight * 0.8), 1) : 1 }}
       />
 
       {/* Modal */}
       <div
-        className="fixed bottom-0 left-0 right-0 z-[60] bg-white dark:bg-zinc-900 border-t border-zinc-400 dark:border-zinc-800 rounded-t-3xl overflow-hidden"
-        style={{
-          height: `${modalHeight}px`,
-          transition: dragStart !== null ? 'none' : 'height 0.3s ease-out',
-        }}
+        className="fixed bottom-0 left-0 right-0 z-[60] bg-white dark:bg-zinc-900 border-t border-zinc-400 dark:border-zinc-800 rounded-t-3xl overflow-hidden animate-in slide-in-from-bottom duration-300"
+        style={{ height: `${modalHeight}px` }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Drag Handle */}
-        <div
-          className="flex justify-center py-4 cursor-grab active:cursor-grabbing"
-          onMouseDown={(e) => setDragStart(e.clientY)}
-          onTouchStart={(e) => setDragStart(e.touches[0].clientY)}
-        >
-          <div className="w-12 h-1 bg-zinc-400 dark:bg-zinc-700 rounded-full" />
-        </div>
-
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-6 pb-4 border-b border-zinc-400 dark:border-zinc-800">
+        {/* Header with tabs and close button */}
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-zinc-400 dark:border-zinc-800">
           <div className="flex items-center gap-3 sm:gap-6">
             <button
               onClick={() => setActiveTab("liquidations")}

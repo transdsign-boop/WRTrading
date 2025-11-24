@@ -44,8 +44,32 @@ export default function Stats() {
   const [selectedAssets, setSelectedAssets] = useState<string[]>([]);
   const [showAllAssets, setShowAllAssets] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [meanReversionSymbol, setMeanReversionSymbol] = useState("BTCUSDT");
-  const [meanReversionInterval, setMeanReversionInterval] = useState("1h");
+  const [meanReversionSymbol, setMeanReversionSymbol] = useState(() => {
+    return localStorage.getItem('meanReversionSymbol') || "BTCUSDT";
+  });
+  const [meanReversionInterval, setMeanReversionInterval] = useState(() => {
+    return localStorage.getItem('meanReversionInterval') || "1h";
+  });
+
+  // Persist mean reversion filter settings
+  useEffect(() => {
+    localStorage.setItem('meanReversionSymbol', meanReversionSymbol);
+  }, [meanReversionSymbol]);
+
+  useEffect(() => {
+    localStorage.setItem('meanReversionInterval', meanReversionInterval);
+  }, [meanReversionInterval]);
+
+  // Fetch enabled trading assets for mean reversion selector
+  const { data: enabledAssets } = useQuery<string[]>({
+    queryKey: ["enabled-trading-assets"],
+    queryFn: async () => {
+      const res = await fetch("/api/trading-assets/enabled");
+      if (!res.ok) throw new Error("Failed to fetch enabled assets");
+      return res.json();
+    },
+    staleTime: 60000,
+  });
 
   // Chart colors based on theme
   const lineColor = theme === "light" ? "#000000" : "#ffffff";
@@ -1379,8 +1403,30 @@ export default function Stats() {
 
           {/* Heatmap grid */}
           {(() => {
+            // Reorganize data by LA time (Pacific)
+            // Convert UTC day/hour data to LA day/hour grid
+            const laData = dayHourDistribution.distribution;
+            const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+            // Helper to get UTC day/hour from LA day/hour
+            const getUTCFromLA = (laDay: number, laHour: number) => {
+              const utcHour = (laHour + 8) % 24; // PST offset
+              const utcDay = laHour >= 16 ? (laDay + 1) % 7 : laDay; // Day shifts after 4pm LA
+              return { utcDay, utcHour };
+            };
+
+            // Build LA-organized grid
+            const laGrid = dayNames.map((name, laDay) => {
+              const hours = Array.from({ length: 24 }, (_, laHour) => {
+                const { utcDay, utcHour } = getUTCFromLA(laDay, laHour);
+                const utcData = laData[utcDay]?.hours[utcHour] || { long: 0, short: 0, total: 0, hour: laHour };
+                return { ...utcData, laHour };
+              });
+              return { day: laDay, dayName: name, hours };
+            });
+
             // Calculate total liquidations per day for day-level brightness
-            const dayTotals = dayHourDistribution.distribution.map(dayData =>
+            const dayTotals = laGrid.map(dayData =>
               dayData.hours.reduce((sum, h) => sum + h.total, 0)
             );
             const maxDayTotal = Math.max(...dayTotals);
@@ -1390,33 +1436,33 @@ export default function Stats() {
             // Apply power curve to exaggerate differences
             const getDayIntensity = (total: number) => {
               if (dayRange === 0) return 0.5;
-              // Normalize to 0-1 range based on min/max
               const normalized = (total - minDayTotal) / dayRange;
-              // Apply power curve (square) to exaggerate differences
-              // Then map to 0.1-1.0 range for visibility
               return 0.1 + Math.pow(normalized, 1.5) * 0.9;
             };
+
+            // Get current LA day and hour for highlighting
+            const now = new Date();
+            const laTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+            const currentLADay = laTime.getDay();
+            const currentLAHour = laTime.getHours();
 
             return (
               <div className="space-y-1">
                 {/* Hour labels header - in LA time */}
                 <div className="flex items-center gap-1">
-                  <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day</div>
+                  <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day (PT)</div>
                   <div className="flex-1 flex gap-0.5">
-                    {Array.from({ length: 24 }, (_, utcHour) => {
-                      const laHour = convertUTCtoLA(utcHour);
-                      return (
-                        <div key={utcHour} className="flex-1 text-[9px] text-zinc-600 text-center">
-                          {utcHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
-                        </div>
-                      );
-                    })}
+                    {Array.from({ length: 24 }, (_, laHour) => (
+                      <div key={laHour} className="flex-1 text-[9px] text-zinc-600 text-center">
+                        {laHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
+                      </div>
+                    ))}
                   </div>
                   <div className="w-12 text-xs text-zinc-600 text-center">Total</div>
                 </div>
 
-                {/* Day rows */}
-                {dayHourDistribution.distribution.map((dayData, dayIdx) => {
+                {/* Day rows - now in LA time */}
+                {laGrid.map((dayData, dayIdx) => {
                   const dayTotal = dayTotals[dayIdx];
                   const dayIntensity = getDayIntensity(dayTotal);
 
@@ -1470,7 +1516,10 @@ export default function Stats() {
                             }
                           }
 
-                          const laHour = convertUTCtoLA(hourData.hour);
+                          const laHour = hourData.laHour;
+
+                          // Check if this is the current day/hour (now fully LA-based)
+                          const isCurrentTime = dayData.day === currentLADay && laHour === currentLAHour;
 
                           return (
                             <div
@@ -1478,7 +1527,8 @@ export default function Stats() {
                               className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
                               style={{
                                 backgroundColor: bgColor,
-                                border: `1px solid ${borderColor}`
+                                border: isCurrentTime ? '2px solid white' : `1px solid ${borderColor}`,
+                                boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
                               }}
                             >
                               {/* Tooltip */}
@@ -1535,15 +1585,26 @@ export default function Stats() {
         {/* Controls */}
         <div className="flex items-center justify-center gap-4">
           <Select value={meanReversionSymbol} onValueChange={setMeanReversionSymbol}>
-            <SelectTrigger className="w-32">
+            <SelectTrigger className="w-40">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="BTCUSDT">BTC</SelectItem>
-              <SelectItem value="ETHUSDT">ETH</SelectItem>
-              <SelectItem value="SOLUSDT">SOL</SelectItem>
-              <SelectItem value="BNBUSDT">BNB</SelectItem>
-              <SelectItem value="XRPUSDT">XRP</SelectItem>
+            <SelectContent className="max-h-64">
+              <SelectItem value="ALL">ALL ASSETS</SelectItem>
+              {enabledAssets && enabledAssets.length > 0 ? (
+                enabledAssets
+                  .sort((a, b) => a.localeCompare(b))
+                  .map((asset) => (
+                    <SelectItem key={asset} value={asset}>
+                      {asset.replace('USDT', '')}
+                    </SelectItem>
+                  ))
+              ) : (
+                <>
+                  <SelectItem value="BTCUSDT">BTC</SelectItem>
+                  <SelectItem value="ETHUSDT">ETH</SelectItem>
+                  <SelectItem value="SOLUSDT">SOL</SelectItem>
+                </>
+              )}
             </SelectContent>
           </Select>
 
@@ -1552,6 +1613,9 @@ export default function Stats() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="1m">1m</SelectItem>
+              <SelectItem value="3m">3m</SelectItem>
+              <SelectItem value="5m">5m</SelectItem>
               <SelectItem value="15m">15m</SelectItem>
               <SelectItem value="1h">1h</SelectItem>
               <SelectItem value="4h">4h</SelectItem>
@@ -1569,24 +1633,50 @@ export default function Stats() {
             </div>
 
             {/* Heatmap grid */}
+            {(() => {
+              // Reorganize data by LA time (Pacific)
+              const utcData = meanReversionData.distribution;
+              const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+              // Helper to get UTC day/hour from LA day/hour
+              const getUTCFromLA = (laDay: number, laHour: number) => {
+                const utcHour = (laHour + 8) % 24; // PST offset
+                const utcDay = laHour >= 16 ? (laDay + 1) % 7 : laDay; // Day shifts after 4pm LA
+                return { utcDay, utcHour };
+              };
+
+              // Build LA-organized grid
+              const laGrid = dayNames.map((name, laDay) => {
+                const hours = Array.from({ length: 24 }, (_, laHour) => {
+                  const { utcDay, utcHour } = getUTCFromLA(laDay, laHour);
+                  const hourData = utcData[utcDay]?.hours[utcHour] || { meanReversion: 0, trend: 0, total: 0, meanReversionRate: 0.5, hour: laHour };
+                  return { ...hourData, laHour };
+                });
+                return { day: laDay, dayName: name, hours };
+              });
+
+              // Get current LA day and hour for highlighting
+              const now = new Date();
+              const laTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+              const currentLADay = laTime.getDay();
+              const currentLAHour = laTime.getHours();
+
+              return (
             <div className="space-y-1">
               {/* Hour labels header */}
               <div className="flex items-center gap-1">
-                <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day</div>
+                <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day (PT)</div>
                 <div className="flex-1 flex gap-0.5">
-                  {Array.from({ length: 24 }, (_, utcHour) => {
-                    const laHour = convertUTCtoLA(utcHour);
-                    return (
-                      <div key={utcHour} className="flex-1 text-[9px] text-zinc-600 text-center">
-                        {utcHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
-                      </div>
-                    );
-                  })}
+                  {Array.from({ length: 24 }, (_, laHour) => (
+                    <div key={laHour} className="flex-1 text-[9px] text-zinc-600 text-center">
+                      {laHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
+                    </div>
+                  ))}
                 </div>
               </div>
 
-              {/* Day rows */}
-              {meanReversionData.distribution.map((dayData) => (
+              {/* Day rows - now in LA time */}
+              {laGrid.map((dayData) => (
                 <div key={dayData.day} className="flex items-center gap-1">
                   <div className="w-16 text-xs text-zinc-500 text-right pr-2 font-mono">
                     {dayData.dayName.slice(0, 3)}
@@ -1615,13 +1705,20 @@ export default function Stats() {
                         }
                       }
 
-                      const laHour = convertUTCtoLA(hourData.hour);
+                      const laHour = hourData.laHour;
+
+                      // Check if this is the current day/hour (now fully LA-based)
+                      const isCurrentTime = dayData.day === currentLADay && laHour === currentLAHour;
 
                       return (
                         <div
                           key={hourData.hour}
                           className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
-                          style={{ backgroundColor: bgColor }}
+                          style={{
+                            backgroundColor: bgColor,
+                            border: isCurrentTime ? '2px solid white' : 'none',
+                            boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
+                          }}
                         >
                           {/* Tooltip */}
                           <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
@@ -1637,6 +1734,8 @@ export default function Stats() {
                 </div>
               ))}
             </div>
+              );
+            })()}
 
             {/* Legend */}
             <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">

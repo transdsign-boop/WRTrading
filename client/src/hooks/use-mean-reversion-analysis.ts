@@ -21,6 +21,7 @@ export interface MeanReversionResponse {
   overallMeanReversionRate: number;
   count: number;
   symbol: string;
+  symbols?: string[];
   interval: string;
 }
 
@@ -37,7 +38,9 @@ export function useMeanReversionAnalysis(
       try {
         setIsLoading(true);
 
-        const url = `/api/analysis/mean-reversion?symbol=${symbol}&interval=${interval}&lookback=1000`;
+        // Always use 3000 candles for better statistical significance
+        const lookback = 3000;
+        const url = `/api/analysis/mean-reversion?symbol=${symbol}&interval=${interval}&lookback=${lookback}`;
         const response = await fetch(url);
 
         if (!response.ok) {

@@ -693,21 +693,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const activeCredential = await getActiveCredential();
       const asterClient = new AsterClient(activeCredential);
 
-      // Fetch historical klines
-      const klines = await asterClient.getKlines({
-        symbol,
-        interval,
-        limit: Math.min(lookback, 1500), // API max is 1500
-      });
-
-      if (klines.length < 10) {
-        return res.json({
-          distribution: [],
-          count: 0,
-          symbol,
-          interval,
-          message: "Not enough data",
-        });
+      // Handle "ALL" composite - aggregate multiple symbols
+      let symbolsToAnalyze: string[] = [symbol];
+      if (symbol === "ALL") {
+        // Get enabled trading assets
+        const strategies = await storage.getTradingStrategies();
+        const enabledSymbols = [...new Set(
+          strategies
+            .filter(s => s.enabled)
+            .map(s => s.symbol)
+        )];
+        symbolsToAnalyze = enabledSymbols.length > 0 ? enabledSymbols : ["BTCUSDT"];
       }
 
       // Initialize distribution matrix: [day][hour] with mean_reversion/trend counts
@@ -728,37 +724,115 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Analyze each candle for mean reversion vs trend behavior
-      // Using a simple approach: compare current move to previous move
-      for (let i = 2; i < klines.length; i++) {
-        const prevCandle = klines[i - 2];
-        const midCandle = klines[i - 1];
-        const currCandle = klines[i];
+      // Track successful symbols and total candles
+      const successfulSymbols: string[] = [];
+      let totalCandles = 0;
 
-        const prevMove = parseFloat(midCandle.close) - parseFloat(prevCandle.close);
-        const currMove = parseFloat(currCandle.close) - parseFloat(midCandle.close);
+      // Process each symbol
+      for (const sym of symbolsToAnalyze) {
+        try {
+          // Fetch historical klines - make multiple requests if needed (API max is 1500)
+          let klines: Array<{
+            openTime: number;
+            open: string;
+            high: string;
+            low: string;
+            close: string;
+            volume: string;
+            closeTime: number;
+            quoteVolume: string;
+            trades: number;
+          }> = [];
 
-        // Skip if moves are too small (noise)
-        const avgPrice = parseFloat(currCandle.close);
-        const minMove = avgPrice * 0.0005; // 0.05% minimum move
+          if (lookback <= 1500) {
+            klines = await asterClient.getKlines({
+              symbol: sym,
+              interval,
+              limit: lookback,
+            });
+          } else {
+            // Multiple requests needed
+            const batchSize = 1500;
+            let remaining = lookback;
+            let endTime = Date.now();
 
-        if (Math.abs(prevMove) < minMove && Math.abs(currMove) < minMove) {
-          continue;
+            while (remaining > 0 && klines.length < lookback) {
+              const limit = Math.min(remaining, batchSize);
+              const batch = await asterClient.getKlines({
+                symbol: sym,
+                interval,
+                limit,
+                endTime,
+              });
+
+              if (batch.length === 0) break;
+
+              klines = [...batch, ...klines];
+              remaining -= batch.length;
+
+              // Set endTime to before the oldest candle in this batch
+              endTime = batch[0].openTime - 1;
+            }
+
+            // Sort by time and deduplicate
+            klines.sort((a, b) => a.openTime - b.openTime);
+            klines = klines.filter((k, i, arr) =>
+              i === 0 || k.openTime !== arr[i - 1].openTime
+            );
+          }
+
+          if (klines.length < 10) {
+            continue; // Skip symbols with insufficient data
+          }
+
+          successfulSymbols.push(sym);
+          totalCandles += klines.length;
+
+          // Analyze each candle for mean reversion vs trend behavior
+          for (let i = 2; i < klines.length; i++) {
+            const prevCandle = klines[i - 2];
+            const midCandle = klines[i - 1];
+            const currCandle = klines[i];
+
+            const prevMove = parseFloat(midCandle.close) - parseFloat(prevCandle.close);
+            const currMove = parseFloat(currCandle.close) - parseFloat(midCandle.close);
+
+            // Skip if moves are too small (noise)
+            const avgPrice = parseFloat(currCandle.close);
+            const minMove = avgPrice * 0.0005; // 0.05% minimum move
+
+            if (Math.abs(prevMove) < minMove && Math.abs(currMove) < minMove) {
+              continue;
+            }
+
+            const date = new Date(currCandle.openTime);
+            const day = date.getUTCDay();
+            const hour = date.getUTCHours();
+
+            // Classify the pattern
+            if (prevMove * currMove < 0) {
+              // Signs differ = reversal = mean reversion
+              distribution[day][hour].meanReversion++;
+            } else if (prevMove * currMove > 0) {
+              // Same sign = continuation = trend
+              distribution[day][hour].trend++;
+            }
+            distribution[day][hour].total++;
+          }
+        } catch (err) {
+          // Skip symbols that fail to fetch
+          console.error(`Failed to fetch klines for ${sym}:`, err);
         }
+      }
 
-        const date = new Date(currCandle.openTime);
-        const day = date.getUTCDay();
-        const hour = date.getUTCHours();
-
-        // Classify the pattern
-        if (prevMove * currMove < 0) {
-          // Signs differ = reversal = mean reversion
-          distribution[day][hour].meanReversion++;
-        } else if (prevMove * currMove > 0) {
-          // Same sign = continuation = trend
-          distribution[day][hour].trend++;
-        }
-        distribution[day][hour].total++;
+      if (successfulSymbols.length === 0) {
+        return res.json({
+          distribution: [],
+          count: 0,
+          symbol,
+          interval,
+          message: "No data available for any symbol",
+        });
       }
 
       // Convert to array format
@@ -796,8 +870,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         overallMeanReversionRate: (totalMeanReversion + totalTrend) > 0
           ? totalMeanReversion / (totalMeanReversion + totalTrend)
           : 0.5,
-        count: klines.length,
-        symbol,
+        count: totalCandles,
+        symbol: symbol === "ALL" ? `ALL (${successfulSymbols.length} assets)` : symbol,
+        symbols: successfulSymbols,
         interval,
       });
     } catch (error: any) {

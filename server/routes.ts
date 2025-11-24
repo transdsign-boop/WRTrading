@@ -697,12 +697,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let symbolsToAnalyze: string[] = [symbol];
       if (symbol === "ALL") {
         // Get enabled trading assets
-        const strategies = await storage.getTradingStrategies();
-        const enabledSymbols = [...new Set(
-          strategies
-            .filter(s => s.enabled)
-            .map(s => s.symbol)
-        )];
+        const enabledSymbols = await storage.getEnabledAssets();
         symbolsToAnalyze = enabledSymbols.length > 0 ? enabledSymbols : ["BTCUSDT"];
       }
 

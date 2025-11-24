@@ -915,17 +915,26 @@ export default function Stats() {
               </div>
 
               {/* All hourly data rows with column highlight */}
+              {/* Reorganize data by LA time order */}
+              {(() => {
+                // Create LA-sorted array: index 0 = LA hour 0, index 1 = LA hour 1, etc.
+                const getLAHourData = (laHour: number) => {
+                  // Convert LA hour to UTC hour to find the data
+                  const utcHour = (laHour + 8) % 24; // PST offset
+                  return timeDistribution.distribution.find(d => d.hour === utcHour) || timeDistribution.distribution[0];
+                };
+
+                const laSortedData = Array.from({ length: 24 }, (_, laHour) => ({
+                  ...getLAHourData(laHour),
+                  laHour
+                }));
+
+                return (
               <div className="relative">
                 {/* Current hour column highlight spanning all rows */}
-                {timeDistribution && (() => {
-                  const currentHourIndex = timeDistribution.distribution.findIndex(
-                    hourData => convertUTCtoLA(hourData.hour) === currentLAHour
-                  );
-                  if (currentHourIndex === -1) return null;
-                  // Calculate position: label (80px) + gap (16px) + position within flex container
-                  // Flex container has 24 items with gap-0.5 (2px), so total gap = 23 * 2px = 46px
-                  // Each column width = (containerWidth - 46px) / 24
-                  const leftPercent = (currentHourIndex / 24) * 100;
+                {(() => {
+                  // Current LA hour is now the direct index
+                  const currentHourIndex = currentLAHour;
                   return (
                     <div
                       className="absolute top-0 bottom-0 pointer-events-none z-10"
@@ -948,8 +957,9 @@ export default function Stats() {
                     </div>
                     <div className="flex-1">
                       <div className="flex gap-0.5">
-                        {performanceByHour.distribution.map((hourData) => {
-                          const laHour = convertUTCtoLA(hourData.hour);
+                        {Array.from({ length: 24 }, (_, laHour) => {
+                          const utcHour = (laHour + 8) % 24;
+                          const hourData = performanceByHour.distribution.find(d => d.hour === utcHour) || performanceByHour.distribution[0];
                           const formattedTime = formatHour12(laHour);
                           const isCurrentHour = laHour === currentLAHour;
 
@@ -1043,7 +1053,7 @@ export default function Stats() {
                   </div>
                   <div className="flex-1">
                     <div className="flex gap-0.5">
-                      {timeDistribution.distribution.map((hourData) => {
+                      {laSortedData.map((hourData) => {
                         // Calculate large liquidation activity (top 30% percentiles: 70-100)
                         const largeLiqs = (hourData['70-80'].long + hourData['70-80'].short +
                           hourData['80-90'].long + hourData['80-90'].short +
@@ -1078,7 +1088,7 @@ export default function Stats() {
                           bgColor = `rgba(6, 182, 212, ${intensity * 0.3})`;
                         }
 
-                        const laHour = convertUTCtoLA(hourData.hour);
+                        const laHour = hourData.laHour;
                         const formattedTime = formatHour12(laHour);
                         const isCurrentHour = laHour === currentLAHour;
 
@@ -1123,7 +1133,7 @@ export default function Stats() {
                     <svg className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
                       <defs>
                         <linearGradient id="ratioGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                          {timeDistribution.distribution.map((hourData, idx) => {
+                          {laSortedData.map((hourData, idx) => {
                             // Calculate total longs and shorts for this hour across all buckets
                             let totalLongs = 0;
                             let totalShorts = 0;
@@ -1143,7 +1153,7 @@ export default function Stats() {
                               : `rgb(59, 130, 246)`;
 
                             // Center each stop in its column
-                            const position = ((idx + 0.5) / timeDistribution.distribution.length) * 100;
+                            const position = ((idx + 0.5) / laSortedData.length) * 100;
 
                             return (
                               <stop key={idx} offset={`${position}%`} stopColor={color} />
@@ -1153,7 +1163,7 @@ export default function Stats() {
                       </defs>
 
                       <polyline
-                        points={timeDistribution.distribution.map((hourData, idx) => {
+                        points={laSortedData.map((hourData, idx) => {
                           // Calculate total longs and shorts for this hour across all buckets
                           let totalLongs = 0;
                           let totalShorts = 0;
@@ -1170,7 +1180,7 @@ export default function Stats() {
                           // Map ratio to y position: 50% ratio = middle, 100% = top, 0% = bottom
                           const yPercent = (1 - longRatio) * 100;
                           // Center each point in its column
-                          const xPercent = ((idx + 0.5) / timeDistribution.distribution.length) * 100;
+                          const xPercent = ((idx + 0.5) / laSortedData.length) * 100;
 
                           return `${xPercent},${yPercent}`;
                         }).join(' ')}
@@ -1181,7 +1191,7 @@ export default function Stats() {
                       />
 
                       {/* Data points */}
-                      {timeDistribution.distribution.map((hourData, idx) => {
+                      {laSortedData.map((hourData, idx) => {
                         let totalLongs = 0;
                         let totalShorts = 0;
 
@@ -1195,9 +1205,9 @@ export default function Stats() {
                         const longRatio = total > 0 ? totalLongs / total : 0.5;
                         const yPercent = (1 - longRatio) * 100;
                         // Center each point in its column
-                        const xPercent = ((idx + 0.5) / timeDistribution.distribution.length) * 100;
+                        const xPercent = ((idx + 0.5) / laSortedData.length) * 100;
 
-                        const laHour = convertUTCtoLA(hourData.hour);
+                        const laHour = hourData.laHour;
                         const isCurrentHour = laHour === currentLAHour;
 
                         const color = longRatio > 0.5 ? 'rgb(239, 68, 68)' : 'rgb(59, 130, 246)';
@@ -1233,11 +1243,12 @@ export default function Stats() {
           {/* Percentile buckets as rows with long/short split */}
           <div className="space-y-4">
             {['90-100', '80-90', '70-80', '60-70', '50-60', '40-50', '30-40', '20-30', '10-20', '0-10'].map((bucket) => {
-              // Prepare data for this percentile bucket across all hours
-              const bucketData = timeDistribution.distribution.map(hourData => {
+              // Prepare data for this percentile bucket across all hours - sorted by LA time
+              const bucketData = laSortedData.map(hourData => {
                 const data = hourData[bucket as keyof typeof hourData] as { long: number; short: number };
                 return {
                   hour: hourData.hour,
+                  laHour: hourData.laHour,
                   long: data.long,
                   short: data.short,
                   total: data.long + data.short,
@@ -1255,7 +1266,7 @@ export default function Stats() {
                     <div className="flex-1">
                       <div className="flex gap-0.5">
                         {bucketData.map((data) => {
-                          const laHour = convertUTCtoLA(data.hour);
+                          const laHour = data.laHour;
                           const formattedTime = formatHour12(laHour);
                           const isCurrentHour = laHour === currentLAHour;
 
@@ -1313,19 +1324,21 @@ export default function Stats() {
           <div className="flex items-center gap-4 mt-2">
             <div className="w-20"></div>
             <div className="flex-1 flex gap-0.5 text-[10px] text-zinc-600">
-              {timeDistribution.distribution.map((hourData, idx) => {
-                const laHour = convertUTCtoLA(hourData.hour);
+              {laSortedData.map((hourData, idx) => {
+                const laHour = hourData.laHour;
                 // Only show label every 3 hours to avoid crowding
                 const showLabel = idx % 3 === 0;
                 return (
-                  <div key={hourData.hour} className="flex-1 text-center">
+                  <div key={laHour} className="flex-1 text-center">
                     {showLabel ? formatHour12(laHour) : ''}
                   </div>
                 );
               })}
             </div>
           </div>
-          </div> {/* Close relative wrapper for column highlight */}
+              </div>
+                );
+              })()}
 
           {/* Legend */}
           <div className="space-y-3 mt-6">

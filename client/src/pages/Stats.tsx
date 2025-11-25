@@ -1844,23 +1844,9 @@ function MomentumAnalysisTable() {
     localStorage.setItem('momentumSelectedAsset', selectedAsset);
   }, [selectedAsset]);
 
-  if (isLoading) {
-    const loadingMessage = selectedAsset === 'ALL'
-      ? 'Loading analysis... (Analyzing top 10 assets with 100 samples each, this may take 1-2 minutes)'
-      : `Loading analysis for ${selectedAsset}... (Analyzing all liquidations, this may take a moment)`;
-    return <div className="text-center text-zinc-500">{loadingMessage}</div>;
-  }
-
-  if (error) {
-    return <div className="text-center text-red-500">Error loading analysis: {(error as Error).message}</div>;
-  }
-
-  if (!data || !data.assets || data.assets.length === 0) {
-    return <div className="text-center text-zinc-500">Not enough liquidation data for analysis</div>;
-  }
-
   return (
     <div className="space-y-4">
+      {/* Controls - always visible */}
       <div className="flex items-center gap-4 flex-wrap">
         <div className="flex items-center gap-2">
           <label htmlFor="asset-selector" className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
@@ -1872,9 +1858,9 @@ function MomentumAnalysisTable() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Assets (Top 10)</SelectItem>
-              {assetsData?.map((asset: any) => (
-                <SelectItem key={asset.symbol} value={asset.symbol}>
-                  {asset.symbol}
+              {assetsData?.map((symbol: string) => (
+                <SelectItem key={symbol} value={symbol}>
+                  {symbol}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -1896,10 +1882,35 @@ function MomentumAnalysisTable() {
           />
           <span className="text-sm text-zinc-600 dark:text-zinc-400">%</span>
         </div>
-        <div className="text-xs text-zinc-600 dark:text-zinc-400">
-          <p><strong>Analyzing {data.totalAnalyzed} liquidations</strong> • Looking {data.lookAheadMinutes} minutes ahead</p>
-        </div>
+        {data && (
+          <div className="text-xs text-zinc-600 dark:text-zinc-400">
+            <p><strong>Analyzing {data.totalAnalyzed} liquidations</strong> • Looking {data.lookAheadMinutes} minutes ahead</p>
+          </div>
+        )}
       </div>
+
+      {/* Loading State */}
+      {isLoading && (
+        <div className="text-center text-zinc-500">
+          {selectedAsset === 'ALL'
+            ? 'Loading analysis... (Analyzing top 10 assets with 100 samples each, this may take 1-2 minutes)'
+            : `Loading analysis for ${selectedAsset}... (Analyzing all liquidations, this may take a moment)`}
+        </div>
+      )}
+
+      {/* Error State */}
+      {error && !isLoading && (
+        <div className="text-center text-red-500">Error loading analysis: {(error as Error).message}</div>
+      )}
+
+      {/* No Data State */}
+      {!isLoading && !error && (!data || !data.assets || data.assets.length === 0) && (
+        <div className="text-center text-zinc-500">Not enough liquidation data for analysis</div>
+      )}
+
+      {/* Results Table - only show when we have data */}
+      {!isLoading && !error && data && data.assets && data.assets.length > 0 && (
+        <>
 
       <div className="text-xs text-zinc-600 dark:text-zinc-400">
         <p>
@@ -2010,6 +2021,8 @@ function MomentumAnalysisTable() {
         <p><strong className="text-red-600 dark:text-red-400">Red</strong> = Strong reversal tendency (counter behavior)</p>
         <p className="mt-2">Use this data to choose the right strategy mode for each asset</p>
       </div>
+        </>
+      )}
     </div>
   );
 }

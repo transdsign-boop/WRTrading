@@ -298,7 +298,11 @@ export class TradingEngine {
         return;
       }
 
-      // 2. Get available balance from account
+      // 2. Get trading config for strategy mode
+      const tradingConfig = await storage.getTradingConfig(this.credentialId!);
+      const strategyMode = tradingConfig?.strategyMode ?? "counter";
+
+      // 3. Get available balance from account
       if (!this.asterClient) {
         console.error("❌ Aster client not initialized");
         errorLogger.logError("LIQUIDATION", "Cannot process liquidation: Aster client not initialized", undefined, symbol, undefined, this.credentialId);
@@ -314,12 +318,13 @@ export class TradingEngine {
         return;
       }
 
-      // 3. Generate trading signal with total balance for consistent position sizing
+      // 4. Generate trading signal with total balance for consistent position sizing
       const signal = await signalGenerator.generateSignal(
         liquidation,
         strategyConfig,
         availableBalance,
-        totalBalance
+        totalBalance,
+        strategyMode
       );
 
       if (!signal) {
@@ -331,8 +336,7 @@ export class TradingEngine {
         `📊 Signal generated: ${signal.side} ${signal.symbol} @ $${signal.entryPrice} (size: $${signal.size}, percentile: ${signal.percentile})`
       );
 
-      // 3. Check hedge mode and find existing position
-      const tradingConfig = await storage.getTradingConfig(this.credentialId!);
+      // 5. Check hedge mode and find existing position
       const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 
       let existingPosition;

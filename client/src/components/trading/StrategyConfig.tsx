@@ -25,6 +25,7 @@ interface TradingConfig {
   id: string;
   enabled: boolean;
   hedgeModeEnabled: boolean;
+  strategyMode: string;
   maxConcurrentPositions: number;
   maxCapitalPerAssetPercent: string;
   globalTakeProfitPercent?: string;
@@ -142,30 +143,10 @@ export function StrategyConfig({
       if (!res.ok) throw new Error("Failed to update config");
       return res.json();
     },
-    onSuccess: () => {
-      toast({ title: "Config Updated", description: "Global trading config saved" });
-      queryClient.invalidateQueries({ queryKey: ["trading-config", selectedCredentialId] });
-    },
-  });
-
-  // Mutation for truly global settings (applies to ALL credentials)
-  const updateGlobalSettingsMutation = useMutation({
-    mutationFn: async (config: { entryDelayMinutes?: number; maxConcurrentPositions?: number; maxCapitalPerAssetPercent?: string }) => {
-      const res = await fetch("/api/trading/config/global", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(config),
-      });
-      if (!res.ok) throw new Error("Failed to update global settings");
-      return res.json();
-    },
     onSuccess: (data) => {
-      toast({
-        title: "Global Settings Updated",
-        description: `Applied to ${data.credentialsUpdated} credential(s)`
-      });
-      // Invalidate all trading configs since this affects all credentials
-      queryClient.invalidateQueries({ queryKey: ["trading-config"] });
+      toast({ title: "Config Updated", description: "Global trading config saved" });
+      // Update the cache with the returned data
+      queryClient.setQueryData(["trading-config", selectedCredentialId], data);
     },
   });
 
@@ -214,61 +195,6 @@ export function StrategyConfig({
     },
   });
 
-  const applyGlobalTpSlMutation = useMutation({
-    mutationFn: async ({ globalTakeProfitPercent, globalStopLossPercent, applyToAllAccounts }: {
-      globalTakeProfitPercent?: number;
-      globalStopLossPercent?: number;
-      applyToAllAccounts: boolean;
-    }) => {
-      const res = await fetch("/api/trading/config/apply-global-tpsl", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          credentialId: selectedCredentialId,
-          globalTakeProfitPercent,
-          globalStopLossPercent,
-          applyToAllAccounts,
-        }),
-      });
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.message || "Failed to apply global TP/SL");
-      }
-      return res.json();
-    },
-    onSuccess: async (data) => {
-      toast({
-        title: "Global TP/SL Applied",
-        description: `Updated ${data.updatedCount} strategies across ${data.changedSymbols.length} symbols`,
-      });
-
-      // Clear the global TP/SL input fields
-      setLocalGlobalConfig((prev) => ({
-        ...prev,
-        globalTakeProfitPercent: "",
-        globalStopLossPercent: "",
-      }));
-
-      // Invalidate and refetch all strategy queries
-      await queryClient.invalidateQueries({ queryKey: ["trading-strategies"] });
-      await queryClient.invalidateQueries({ queryKey: ["trading-config"] });
-
-      // Force refetch the current credential's strategies
-      await queryClient.refetchQueries({
-        queryKey: ["trading-strategies", selectedCredentialId],
-        type: 'active'
-      });
-      onConfigModified?.();
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to apply global TP/SL",
-        variant: "destructive",
-      });
-    },
-  });
-
   // Get or create default strategy for selected symbol
   const selectedStrategy = strategies.find((s) => s.symbol === selectedSymbol);
 
@@ -308,12 +234,7 @@ export function StrategyConfig({
   };
 
   const saveGlobalField = (field: string, value: any) => {
-    // Use global endpoint for truly global settings
-    if (field === "entryDelayMinutes" || field === "maxConcurrentPositions" || field === "maxCapitalPerAssetPercent") {
-      updateGlobalSettingsMutation.mutate({ [field]: value });
-    } else {
-      updateGlobalMutation.mutate({ [field]: value });
-    }
+    updateGlobalMutation.mutate({ [field]: value });
   };
 
   // Helper to update strategy field and save on blur
@@ -479,7 +400,7 @@ export function StrategyConfig({
             Global Configuration
           </CardTitle>
           <CardDescription>
-            System-wide trading parameters
+            Trading parameters for this account
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -512,10 +433,30 @@ export function StrategyConfig({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="max-positions">Max Concurrent Positions</Label>
+              <Label htmlFor="strategy-mode">Strategy Mode</Label>
               <p className="text-xs text-muted-foreground">
-                Applies to ALL credentials
+                Counter: Short when shorts liquidate, Long when longs liquidate<br />
+                Momentum: Long when shorts liquidate, Short when longs liquidate
               </p>
+              <Select
+                value={localGlobalConfig?.strategyMode ?? globalConfig?.strategyMode ?? "counter"}
+                onValueChange={(strategyMode) => {
+                  setLocalGlobalConfig((prev) => ({ ...prev, strategyMode }));
+                  updateGlobalMutation.mutate({ strategyMode });
+                }}
+              >
+                <SelectTrigger id="strategy-mode">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="counter">Counter</SelectItem>
+                  <SelectItem value="momentum">Momentum</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="max-positions">Max Concurrent Positions</Label>
               <Input
                 id="max-positions"
                 type="number"
@@ -528,26 +469,9 @@ export function StrategyConfig({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="max-capital">Max Capital Per Asset (%)</Label>
-              <p className="text-xs text-muted-foreground">
-                Applies to ALL credentials
-              </p>
-              <Input
-                id="max-capital"
-                type="number"
-                min="1"
-                max="100"
-                step="0.1"
-                value={localGlobalConfig?.maxCapitalPerAssetPercent ?? ""}
-                onChange={(e) => updateGlobalField("maxCapitalPerAssetPercent", e.target.value)}
-                onBlur={(e) => saveGlobalField("maxCapitalPerAssetPercent", e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-2">
               <Label htmlFor="entry-delay">Entry Delay (minutes)</Label>
               <p className="text-xs text-muted-foreground">
-                Wait time before entry (applies to ALL credentials)
+                Wait time before entry
               </p>
               <Select
                 value={String(localGlobalConfig?.entryDelayMinutes ?? 0)}
@@ -574,78 +498,6 @@ export function StrategyConfig({
                 </SelectContent>
               </Select>
             </div>
-          </div>
-
-          <Separator className="my-6" />
-
-          <div className="space-y-4">
-            <div>
-              <h4 className="text-sm font-semibold mb-3">Global Take Profit & Stop Loss</h4>
-              <p className="text-xs text-muted-foreground mb-4">
-                Update TP/SL across ALL accounts and active strategies simultaneously. Changes apply to all existing positions immediately.
-              </p>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="global-tp">Global Take Profit (%)</Label>
-                <Input
-                  id="global-tp"
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  placeholder="e.g., 2.5"
-                  value={localGlobalConfig?.globalTakeProfitPercent ?? ""}
-                  onChange={(e) => updateGlobalField("globalTakeProfitPercent", e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="global-sl">Global Stop Loss (%)</Label>
-                <Input
-                  id="global-sl"
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  placeholder="e.g., 1.5"
-                  value={localGlobalConfig?.globalStopLossPercent ?? ""}
-                  onChange={(e) => updateGlobalField("globalStopLossPercent", e.target.value)}
-                />
-              </div>
-            </div>
-
-            <Button
-              onClick={() => {
-                const tp = localGlobalConfig.globalTakeProfitPercent
-                  ? parseFloat(localGlobalConfig.globalTakeProfitPercent)
-                  : undefined;
-                const sl = localGlobalConfig.globalStopLossPercent
-                  ? parseFloat(localGlobalConfig.globalStopLossPercent)
-                  : undefined;
-
-                if (!tp && !sl) {
-                  toast({
-                    title: "Error",
-                    description: "Please enter at least one value (TP or SL)",
-                    variant: "destructive",
-                  });
-                  return;
-                }
-
-                applyGlobalTpSlMutation.mutate({
-                  globalTakeProfitPercent: tp,
-                  globalStopLossPercent: sl,
-                  applyToAllAccounts: true,
-                });
-              }}
-              disabled={applyGlobalTpSlMutation.isPending}
-              className="w-full sm:w-auto"
-            >
-              {applyGlobalTpSlMutation.isPending && (
-                <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              Apply to ALL Accounts
-            </Button>
           </div>
         </CardContent>
       </Card>

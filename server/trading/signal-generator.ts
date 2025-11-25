@@ -18,6 +18,7 @@ export class SignalGenerator {
     strategyConfig: AssetStrategyConfig,
     availableBalance: number,
     totalBalance: number,
+    strategyMode: string = "counter",
     percentileData?: { p50: number }
   ): Promise<TradingSignal | null> {
     const symbol = liquidation.pair;
@@ -25,8 +26,8 @@ export class SignalGenerator {
     const liquidationAmount = parseFloat(liquidation.amount);
     const liquidationSizeUsd = liquidationAmount * liquidationPrice;
 
-    // Determine trading side (opposite of liquidation)
-    const tradingSide = this.determineTradingSide(liquidation.side);
+    // Determine trading side based on strategy mode
+    const tradingSide = this.determineTradingSide(liquidation.side, strategyMode);
 
     // Calculate percentile
     const percentile = await this.calculatePercentile(liquidationSizeUsd, percentileData);
@@ -70,25 +71,31 @@ export class SignalGenerator {
 
   /**
    * =========================================================================
-   * CRITICAL: DO NOT CHANGE THIS LOGIC WITHOUT EXPLICIT CONFIRMATION
+   * Determine trading side based on liquidation and strategy mode
    * =========================================================================
-   * Determine trading side based on liquidation
-   *
    * The liquidation side stored in DB represents the POSITION TYPE that was liquidated:
-   * - "long" = LONG position was liquidated (from SELL order) → we go LONG
-   * - "short" = SHORT position was liquidated (from BUY order) → we go SHORT
+   * - "long" = LONG position was liquidated (from SELL order)
+   * - "short" = SHORT position was liquidated (from BUY order)
    *
-   * This means: we trade IN THE SAME DIRECTION as the position that got liquidated
+   * Strategy modes:
+   * - COUNTER (default): Trade in the same direction as liquidation
+   *   - Short liquidated → we go SHORT
+   *   - Long liquidated → we go LONG
+   * - MOMENTUM: Trade in the opposite direction of liquidation
+   *   - Short liquidated → we go LONG (momentum up)
+   *   - Long liquidated → we go SHORT (momentum down)
    * =========================================================================
    */
-  private determineTradingSide(liquidationSide: string): "LONG" | "SHORT" {
+  private determineTradingSide(liquidationSide: string, strategyMode: string = "counter"): "LONG" | "SHORT" {
     const normalizedSide = liquidationSide.toUpperCase();
+    const isCounter = strategyMode === "counter";
 
-    // Match the liquidated position type - we go the same direction
     if (normalizedSide === "SHORT") {
-      return "SHORT"; // Short position was liquidated, we go short
+      // Short position was liquidated
+      return isCounter ? "SHORT" : "LONG"; // Counter: SHORT, Momentum: LONG
     } else {
-      return "LONG"; // Long position was liquidated, we go long
+      // Long position was liquidated
+      return isCounter ? "LONG" : "SHORT"; // Counter: LONG, Momentum: SHORT
     }
   }
 

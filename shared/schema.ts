@@ -39,6 +39,7 @@ export const tradingConfig = pgTable("trading_config", {
   credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
   enabled: boolean("enabled").notNull().default(false),
   hedgeModeEnabled: boolean("hedge_mode_enabled").notNull().default(false),
+  strategyMode: varchar("strategy_mode", { length: 20 }).notNull().default("counter"), // "counter" or "momentum"
   maxConcurrentPositions: integer("max_concurrent_positions").notNull().default(5),
   maxCapitalPerAssetPercent: decimal("max_capital_per_asset_percent", { precision: 5, scale: 2 }).notNull().default("25"), // 25% of available balance per asset
   globalTakeProfitPercent: decimal("global_take_profit_percent", { precision: 5, scale: 2 }),

@@ -24,6 +24,8 @@ import {
   type InsertInvestorAllocation,
   type SavedConfiguration,
   type InsertSavedConfiguration,
+  type MomentumAnalysisCache,
+  type InsertMomentumAnalysisCache,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -36,6 +38,7 @@ import {
   investors,
   investorAllocations,
   savedConfigurations,
+  momentumAnalysisCache,
 } from "@shared/schema";
 import { eq, desc, sql, and, gte } from "drizzle-orm";
 import type { IStorage } from "./storage";
@@ -617,5 +620,28 @@ export class DbStorage implements IStorage {
   async deleteSavedConfiguration(id: string): Promise<boolean> {
     const result = await db.delete(savedConfigurations).where(eq(savedConfigurations.id, id));
     return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  // Momentum Analysis Cache
+  async getMomentumAnalysisCache(liquidationId: string): Promise<MomentumAnalysisCache | undefined> {
+    const results = await db
+      .select()
+      .from(momentumAnalysisCache)
+      .where(eq(momentumAnalysisCache.liquidationId, liquidationId))
+      .limit(1);
+    return results[0];
+  }
+
+  async getMomentumAnalysisCacheBySymbol(symbol: string): Promise<MomentumAnalysisCache[]> {
+    return db
+      .select()
+      .from(momentumAnalysisCache)
+      .where(eq(momentumAnalysisCache.symbol, symbol))
+      .orderBy(desc(momentumAnalysisCache.liquidationTimestamp));
+  }
+
+  async createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache> {
+    const result = await db.insert(momentumAnalysisCache).values(cache).returning();
+    return result[0];
   }
 }

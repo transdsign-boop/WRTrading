@@ -1774,6 +1774,242 @@ export default function Stats() {
           <div className="text-center text-zinc-500">No data available</div>
         )}
       </section>
+
+      {/* Liquidation Momentum Analysis */}
+      <section className="space-y-6">
+        <div>
+          <h3 className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
+            Post-Liquidation Price Behavior
+          </h3>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+            Historical analysis of price movement after liquidations (15-minute window)
+          </p>
+        </div>
+
+        <MomentumAnalysisTable />
+      </section>
+    </div>
+  );
+}
+
+function MomentumAnalysisTable() {
+  const [threshold, setThreshold] = useState(() => {
+    return parseFloat(localStorage.getItem('momentumThreshold') || '0.2');
+  });
+  const [selectedAsset, setSelectedAsset] = useState<string>(() => {
+    return localStorage.getItem('momentumSelectedAsset') || 'ALL';
+  });
+
+  // Fetch all enabled trading assets for dropdown
+  const { data: assetsData } = useQuery({
+    queryKey: ["trading-assets-enabled"],
+    queryFn: async () => {
+      const res = await fetch("/api/trading-assets/enabled");
+      if (!res.ok) throw new Error("Failed to fetch trading assets");
+      return res.json();
+    },
+    staleTime: 60 * 1000, // Cache for 1 minute
+  });
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["liquidation-momentum-analysis", threshold, selectedAsset],
+    queryFn: async () => {
+      console.log('Fetching momentum analysis for:', selectedAsset);
+      const params = new URLSearchParams({ threshold: threshold.toString() });
+      if (selectedAsset !== 'ALL') {
+        params.append('symbol', selectedAsset);
+      }
+      const res = await fetch(`/api/liquidations/momentum-analysis?${params}`);
+      if (!res.ok) {
+        const errorText = await res.text();
+        console.error('API error:', errorText);
+        throw new Error("Failed to fetch momentum analysis");
+      }
+      const result = await res.json();
+      console.log('Momentum analysis result:', result);
+      return result;
+    },
+    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+    retry: 1,
+    gcTime: 10 * 60 * 1000, // Keep in cache for 10 minutes
+    enabled: selectedAsset === 'ALL' || !!selectedAsset, // Only run if asset is selected
+  });
+
+  // Persist threshold and selected asset to localStorage
+  useEffect(() => {
+    localStorage.setItem('momentumThreshold', threshold.toString());
+  }, [threshold]);
+
+  useEffect(() => {
+    localStorage.setItem('momentumSelectedAsset', selectedAsset);
+  }, [selectedAsset]);
+
+  if (isLoading) {
+    const loadingMessage = selectedAsset === 'ALL'
+      ? 'Loading analysis... (Analyzing top 10 assets with 100 samples each, this may take 1-2 minutes)'
+      : `Loading analysis for ${selectedAsset}... (Analyzing all liquidations, this may take a moment)`;
+    return <div className="text-center text-zinc-500">{loadingMessage}</div>;
+  }
+
+  if (error) {
+    return <div className="text-center text-red-500">Error loading analysis: {(error as Error).message}</div>;
+  }
+
+  if (!data || !data.assets || data.assets.length === 0) {
+    return <div className="text-center text-zinc-500">Not enough liquidation data for analysis</div>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-4 flex-wrap">
+        <div className="flex items-center gap-2">
+          <label htmlFor="asset-selector" className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+            Asset:
+          </label>
+          <Select value={selectedAsset} onValueChange={setSelectedAsset}>
+            <SelectTrigger id="asset-selector" className="w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ALL">All Assets (Top 10)</SelectItem>
+              {assetsData?.map((asset: any) => (
+                <SelectItem key={asset.symbol} value={asset.symbol}>
+                  {asset.symbol}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="threshold" className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+            Movement Threshold:
+          </label>
+          <input
+            id="threshold"
+            type="number"
+            min="0.1"
+            max="5"
+            step="0.1"
+            value={threshold}
+            onChange={(e) => setThreshold(parseFloat(e.target.value) || 0.2)}
+            className="w-20 px-2 py-1 text-sm border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50"
+          />
+          <span className="text-sm text-zinc-600 dark:text-zinc-400">%</span>
+        </div>
+        <div className="text-xs text-zinc-600 dark:text-zinc-400">
+          <p><strong>Analyzing {data.totalAnalyzed} liquidations</strong> • Looking {data.lookAheadMinutes} minutes ahead</p>
+        </div>
+      </div>
+
+      <div className="text-xs text-zinc-600 dark:text-zinc-400">
+        <p>
+          <strong>Continuation:</strong> Price moved &gt;{threshold}% in same direction •
+          <strong> Reversal:</strong> Price moved &gt;{threshold}% in opposite direction
+        </p>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-zinc-200 dark:border-zinc-800">
+              <th className="text-left py-3 px-4 font-semibold text-zinc-950 dark:text-zinc-50">Asset</th>
+              <th className="text-center py-3 px-4 font-semibold text-zinc-950 dark:text-zinc-50" colSpan={2}>
+                After SHORT Liquidations
+                <div className="text-xs font-normal text-zinc-500">(price was rising)</div>
+              </th>
+              <th className="text-center py-3 px-4 font-semibold text-zinc-950 dark:text-zinc-50" colSpan={2}>
+                After LONG Liquidations
+                <div className="text-xs font-normal text-zinc-500">(price was falling)</div>
+              </th>
+            </tr>
+            <tr className="border-b border-zinc-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-400">
+              <th className="text-left py-2 px-4">Symbol</th>
+              <th className="text-center py-2 px-4">Continuation ↑</th>
+              <th className="text-center py-2 px-4">Reversal ↓</th>
+              <th className="text-center py-2 px-4">Continuation ↓</th>
+              <th className="text-center py-2 px-4">Reversal ↑</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.assets.map((asset: any, idx: number) => {
+              const shortContinuationPct = parseFloat(asset.shortLiquidations.continuationPercent);
+              const shortReversalPct = parseFloat(asset.shortLiquidations.reversalPercent);
+              const longContinuationPct = parseFloat(asset.longLiquidations.continuationPercent);
+              const longReversalPct = parseFloat(asset.longLiquidations.reversalPercent);
+
+              // Color coding for continuation column: green = high continuation (momentum)
+              const getContinuationColor = (continuation: number, reversal: number) => {
+                if (continuation + reversal === 0) return 'text-zinc-400';
+                const ratio = continuation / (continuation + reversal);
+                if (ratio > 0.6) return 'text-green-600 dark:text-green-400 font-semibold';
+                if (ratio < 0.4) return 'text-zinc-600 dark:text-zinc-400';
+                return 'text-zinc-600 dark:text-zinc-400';
+              };
+
+              // Color coding for reversal column: red = high reversal (counter)
+              const getReversalColor = (continuation: number, reversal: number) => {
+                if (continuation + reversal === 0) return 'text-zinc-400';
+                const ratio = reversal / (continuation + reversal);
+                if (ratio > 0.6) return 'text-red-600 dark:text-red-400 font-semibold';
+                if (ratio < 0.4) return 'text-zinc-600 dark:text-zinc-400';
+                return 'text-zinc-600 dark:text-zinc-400';
+              };
+
+              return (
+                <tr key={asset.symbol} className="border-b border-zinc-100 dark:border-zinc-800/50 hover:bg-zinc-50 dark:hover:bg-zinc-800/30">
+                  <td className="py-3 px-4 font-medium text-zinc-950 dark:text-zinc-50">{asset.symbol}</td>
+
+                  {/* SHORT liquidations - Continuation */}
+                  <td className={`text-center py-3 px-4 ${getContinuationColor(asset.shortLiquidations.continuation, asset.shortLiquidations.reversal)}`}>
+                    {asset.shortLiquidations.total > 0 ? (
+                      <>
+                        {shortContinuationPct.toFixed(0)}%
+                        <div className="text-xs text-zinc-500">({asset.shortLiquidations.continuation}/{asset.shortLiquidations.total})</div>
+                      </>
+                    ) : '-'}
+                  </td>
+
+                  {/* SHORT liquidations - Reversal */}
+                  <td className={`text-center py-3 px-4 ${getReversalColor(asset.shortLiquidations.continuation, asset.shortLiquidations.reversal)}`}>
+                    {asset.shortLiquidations.total > 0 ? (
+                      <>
+                        {shortReversalPct.toFixed(0)}%
+                        <div className="text-xs text-zinc-500">({asset.shortLiquidations.reversal}/{asset.shortLiquidations.total})</div>
+                      </>
+                    ) : '-'}
+                  </td>
+
+                  {/* LONG liquidations - Continuation */}
+                  <td className={`text-center py-3 px-4 ${getContinuationColor(asset.longLiquidations.continuation, asset.longLiquidations.reversal)}`}>
+                    {asset.longLiquidations.total > 0 ? (
+                      <>
+                        {longContinuationPct.toFixed(0)}%
+                        <div className="text-xs text-zinc-500">({asset.longLiquidations.continuation}/{asset.longLiquidations.total})</div>
+                      </>
+                    ) : '-'}
+                  </td>
+
+                  {/* LONG liquidations - Reversal */}
+                  <td className={`text-center py-3 px-4 ${getReversalColor(asset.longLiquidations.continuation, asset.longLiquidations.reversal)}`}>
+                    {asset.longLiquidations.total > 0 ? (
+                      <>
+                        {longReversalPct.toFixed(0)}%
+                        <div className="text-xs text-zinc-500">({asset.longLiquidations.reversal}/{asset.longLiquidations.total})</div>
+                      </>
+                    ) : '-'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="text-xs text-zinc-600 dark:text-zinc-400 mt-4">
+        <p><strong className="text-green-600 dark:text-green-400">Green</strong> = Strong continuation tendency (momentum behavior)</p>
+        <p><strong className="text-red-600 dark:text-red-400">Red</strong> = Strong reversal tendency (counter behavior)</p>
+        <p className="mt-2">Use this data to choose the right strategy mode for each asset</p>
+      </div>
     </div>
   );
 }

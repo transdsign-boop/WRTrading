@@ -21,6 +21,8 @@ import {
   type InsertInvestorAllocation,
   type SavedConfiguration,
   type InsertSavedConfiguration,
+  type MomentumAnalysisCache,
+  type InsertMomentumAnalysisCache,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -104,6 +106,11 @@ export interface IStorage {
   createSavedConfiguration(config: InsertSavedConfiguration): Promise<SavedConfiguration>;
   updateSavedConfiguration(id: string, config: Partial<InsertSavedConfiguration>): Promise<SavedConfiguration | undefined>;
   deleteSavedConfiguration(id: string): Promise<boolean>;
+
+  // Momentum Analysis Cache
+  getMomentumAnalysisCache(liquidationId: string): Promise<MomentumAnalysisCache | undefined>;
+  getMomentumAnalysisCacheBySymbol(symbol: string): Promise<MomentumAnalysisCache[]>;
+  createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache>;
 }
 
 import { DbStorage } from "./db-storage";

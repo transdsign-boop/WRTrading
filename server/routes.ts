@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { AsterClient } from "./aster-client";
-import { insertApiCredentialSchema, type InsertApiCredential, positions, assetStrategyConfig } from "@shared/schema";
+import { insertApiCredentialSchema, type InsertApiCredential, type LiquidationEvent, positions, assetStrategyConfig } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngineManager } from "./trading/trading-engine-manager";
 import { BalanceSnapshotService } from "./services/balance-snapshot-service";
@@ -872,6 +872,341 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error("Error analyzing mean reversion:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Helper function to analyze a liquidation and cache the result
+  async function analyzeAndCacheLiquidation(liquidation: LiquidationEvent, asterClient: AsterClient) {
+    const lookAheadMinutes = 15;
+    const currentPrice = parseFloat(liquidation.price);
+    const currentTimestamp = new Date(liquidation.timestamp);
+
+    try {
+      // Check if already cached
+      const existing = await storage.getMomentumAnalysisCache(liquidation.id);
+      if (existing) {
+        return false; // Already analyzed
+      }
+
+      // Check if liquidation is old enough (15+ minutes ago)
+      const now = Date.now();
+      const liquidationTime = currentTimestamp.getTime();
+      const ageInMinutes = (now - liquidationTime) / (1000 * 60);
+
+      if (ageInMinutes < lookAheadMinutes) {
+        return false; // Too recent, need to wait
+      }
+
+      // Fetch actual price candles for the next 15 minutes
+      const startTime = liquidationTime;
+      const endTime = startTime + (lookAheadMinutes * 60 * 1000);
+
+      const candles = await asterClient.getKlines({
+        symbol: liquidation.pair,
+        interval: '1m',
+        startTime,
+        endTime,
+        limit: lookAheadMinutes
+      });
+
+      if (candles.length === 0) {
+        console.log(`No candles available for ${liquidation.pair} at ${currentTimestamp}`);
+        return false;
+      }
+
+      // Find the highest and lowest ACTUAL prices in the candles
+      const highPrices = candles.map(c => parseFloat(c.high));
+      const lowPrices = candles.map(c => parseFloat(c.low));
+      const maxPrice = Math.max(...highPrices);
+      const minPrice = Math.min(...lowPrices);
+
+      const maxChangePercent = ((maxPrice - currentPrice) / currentPrice) * 100;
+      const minChangePercent = ((minPrice - currentPrice) / currentPrice) * 100;
+
+      // Save to cache
+      await storage.createMomentumAnalysisCache({
+        liquidationId: liquidation.id,
+        symbol: liquidation.pair,
+        side: liquidation.side.toUpperCase(),
+        liquidationPrice: liquidation.price,
+        liquidationTimestamp: currentTimestamp,
+        maxPriceInWindow: maxPrice.toString(),
+        minPriceInWindow: minPrice.toString(),
+        maxChangePercent: maxChangePercent.toFixed(4),
+        minChangePercent: minChangePercent.toFixed(4),
+        lookAheadMinutes
+      });
+
+      return true; // Successfully analyzed
+    } catch (error: any) {
+      console.warn(`Failed to analyze liquidation ${liquidation.id}:`, error.message);
+      return false;
+    }
+  }
+
+  // POST /api/liquidations/analyze-uncached - Analyze recent uncached liquidations (background job)
+  app.post("/api/liquidations/analyze-uncached", async (req, res) => {
+    try {
+      console.log("🔄 Starting background analysis of uncached liquidations...");
+
+      // Get active credential
+      const activeCredential = await getActiveCredential();
+      const asterClient = new AsterClient(activeCredential);
+
+      // Fetch recent liquidations (last 1000)
+      const recentLiquidations = await storage.getLiquidationEvents(1000);
+
+      let analyzed = 0;
+      let skipped = 0;
+      let alreadyCached = 0;
+
+      // Process liquidations that are old enough (15+ minutes)
+      for (const liq of recentLiquidations) {
+        const result = await analyzeAndCacheLiquidation(liq, asterClient);
+        if (result === false) {
+          // Check if it was skipped due to being cached or too recent
+          const existing = await storage.getMomentumAnalysisCache(liq.id);
+          if (existing) {
+            alreadyCached++;
+          } else {
+            skipped++;
+          }
+        } else {
+          analyzed++;
+        }
+
+        // Small delay to avoid rate limiting
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+
+      console.log(`✅ Background analysis complete: ${analyzed} analyzed, ${alreadyCached} already cached, ${skipped} skipped (too recent)`);
+
+      res.json({
+        analyzed,
+        alreadyCached,
+        skipped,
+        total: recentLiquidations.length
+      });
+    } catch (error: any) {
+      console.error("❌ Error in background analysis:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/liquidations/momentum-analysis - Analyze continuation vs reversal patterns by asset
+  app.get("/api/liquidations/momentum-analysis", async (req, res) => {
+    try {
+      // Get parameters from query
+      const threshold = parseFloat(req.query.threshold as string) || 0.2;
+      const selectedSymbol = req.query.symbol as string | undefined;
+
+      // Fetch all liquidations from database
+      const allLiquidations = await storage.getLiquidationEvents();
+
+      if (allLiquidations.length < 10) {
+        return res.json({ assets: [], totalAnalyzed: 0, threshold });
+      }
+
+      // Get active credential for API access to fetch price data
+      const activeCredential = await getActiveCredential();
+      const asterClient = new AsterClient(activeCredential);
+
+      // Group by asset (pair) - keep full liquidation objects for cache lookup
+      const assetData: Record<string, {
+        symbol: string;
+        liquidations: Array<LiquidationEvent>;
+      }> = {};
+
+      // Organize liquidations by asset
+      allLiquidations.forEach(liq => {
+        if (!assetData[liq.pair]) {
+          assetData[liq.pair] = {
+            symbol: liq.pair,
+            liquidations: []
+          };
+        }
+
+        assetData[liq.pair].liquidations.push(liq);
+      });
+
+      // Analyze each asset
+      const analysisResults = [];
+      const lookAheadMinutes = 15;
+
+      // Determine which assets to analyze
+      let assetsToAnalyze: Array<[string, typeof assetData[string]]>;
+      if (selectedSymbol && selectedSymbol !== 'ALL') {
+        // Single asset mode: analyze ALL liquidations for the selected asset
+        if (!assetData[selectedSymbol]) {
+          return res.json({
+            assets: [],
+            totalAnalyzed: 0,
+            threshold,
+            message: `No liquidations found for ${selectedSymbol}`
+          });
+        }
+        assetsToAnalyze = [[selectedSymbol, assetData[selectedSymbol]]];
+        console.log(`Analyzing ALL liquidations for ${selectedSymbol} (${assetData[selectedSymbol].liquidations.length} total)...`);
+      } else {
+        // Multi-asset mode: top 10 with sampling
+        assetsToAnalyze = Object.entries(assetData)
+          .sort((a, b) => b[1].liquidations.length - a[1].liquidations.length)
+          .slice(0, 10);
+        console.log(`Analyzing ${assetsToAnalyze.length} most active assets (sampling up to 100 each)...`);
+      }
+
+      for (const [pair, data] of assetsToAnalyze) {
+        if (data.liquidations.length < 5) continue;
+
+        console.log(`Processing ${pair} (${data.liquidations.length} liquidations)...`);
+
+        // Sort by timestamp
+        data.liquidations.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+
+        let shortContinuation = 0;
+        let shortReversal = 0;
+        let longContinuation = 0;
+        let longReversal = 0;
+        let analyzed = 0;
+
+        // Determine sampling rate based on mode
+        const singleAssetMode = selectedSymbol && selectedSymbol !== 'ALL';
+        const sampleRate = singleAssetMode ? 1 : Math.max(1, Math.floor(data.liquidations.length / 100));
+
+        for (let i = 0; i < data.liquidations.length; i += sampleRate) {
+          const currentLiq = data.liquidations[i];
+          const currentPrice = parseFloat(currentLiq.price);
+          const currentTimestamp = new Date(currentLiq.timestamp);
+          const currentSide = currentLiq.side.toUpperCase();
+
+          try {
+            // Check if we have cached analysis for this liquidation
+            let maxPrice: number;
+            let minPrice: number;
+            let maxChangePercent: number;
+            let minChangePercent: number;
+
+            const cachedAnalysis = await storage.getMomentumAnalysisCache(currentLiq.id);
+
+            if (cachedAnalysis) {
+              // Use cached data
+              maxPrice = parseFloat(cachedAnalysis.maxPriceInWindow);
+              minPrice = parseFloat(cachedAnalysis.minPriceInWindow);
+              maxChangePercent = parseFloat(cachedAnalysis.maxChangePercent);
+              minChangePercent = parseFloat(cachedAnalysis.minChangePercent);
+            } else {
+              // Fetch actual price candles for the next 15 minutes
+              const startTime = currentTimestamp.getTime();
+              const endTime = startTime + (lookAheadMinutes * 60 * 1000);
+
+              const candles = await asterClient.getKlines({
+                symbol: pair,
+                interval: '1m',
+                startTime,
+                endTime,
+                limit: lookAheadMinutes
+              });
+
+              if (candles.length === 0) continue;
+
+              // Find the highest and lowest ACTUAL prices in the candles
+              const highPrices = candles.map(c => parseFloat(c.high));
+              const lowPrices = candles.map(c => parseFloat(c.low));
+              maxPrice = Math.max(...highPrices);
+              minPrice = Math.min(...lowPrices);
+
+              maxChangePercent = ((maxPrice - currentPrice) / currentPrice) * 100;
+              minChangePercent = ((minPrice - currentPrice) / currentPrice) * 100;
+
+              // Save to cache
+              await storage.createMomentumAnalysisCache({
+                liquidationId: currentLiq.id,
+                symbol: pair,
+                side: currentSide,
+                liquidationPrice: currentLiq.price,
+                liquidationTimestamp: currentTimestamp,
+                maxPriceInWindow: maxPrice.toString(),
+                minPriceInWindow: minPrice.toString(),
+                maxChangePercent: maxChangePercent.toFixed(4),
+                minChangePercent: minChangePercent.toFixed(4),
+                lookAheadMinutes
+              });
+            }
+
+            if (currentSide === 'SHORT') {
+              // SHORT liquidated means price was going UP
+              // Continuation = price went UP >threshold%
+              // Reversal = price went DOWN >threshold%
+              if (maxChangePercent > threshold) {
+                shortContinuation++;
+                analyzed++;
+              } else if (minChangePercent < -threshold) {
+                shortReversal++;
+                analyzed++;
+              }
+            } else {
+              // LONG liquidated means price was going DOWN
+              // Continuation = price went DOWN >threshold%
+              // Reversal = price went UP >threshold%
+              if (minChangePercent < -threshold) {
+                longContinuation++;
+                analyzed++;
+              } else if (maxChangePercent > threshold) {
+                longReversal++;
+                analyzed++;
+              }
+            }
+          } catch (err: any) {
+            console.warn(`Failed to fetch candles for ${pair}:`, err.message);
+            continue;
+          }
+
+          // Small delay to avoid rate limiting
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+
+        const shortTotal = data.liquidations.filter(l => l.side === 'SHORT').length;
+        const longTotal = data.liquidations.filter(l => l.side === 'LONG').length;
+        const totalShort = shortContinuation + shortReversal;
+        const totalLong = longContinuation + longReversal;
+
+        if (totalShort + totalLong < 3) continue;
+
+        analysisResults.push({
+          symbol: pair,
+          shortLiquidations: {
+            continuation: shortContinuation,
+            reversal: shortReversal,
+            total: totalShort,
+            continuationPercent: totalShort > 0 ? (shortContinuation / totalShort * 100).toFixed(1) : '0',
+            reversalPercent: totalShort > 0 ? (shortReversal / totalShort * 100).toFixed(1) : '0'
+          },
+          longLiquidations: {
+            continuation: longContinuation,
+            reversal: longReversal,
+            total: totalLong,
+            continuationPercent: totalLong > 0 ? (longContinuation / totalLong * 100).toFixed(1) : '0',
+            reversalPercent: totalLong > 0 ? (longReversal / totalLong * 100).toFixed(1) : '0'
+          },
+          totalLiquidations: shortTotal + longTotal,
+          samplesAnalyzed: analyzed
+        });
+      }
+
+      // Sort by samples analyzed (most data first)
+      analysisResults.sort((a, b) => b.samplesAnalyzed - a.samplesAnalyzed);
+
+      console.log(`✅ Analysis complete. Returning ${analysisResults.length} assets with ${analysisResults.reduce((sum, a) => sum + a.samplesAnalyzed, 0)} total samples analyzed.`);
+
+      res.json({
+        assets: analysisResults,
+        totalAnalyzed: allLiquidations.length,
+        lookAheadMinutes,
+        threshold
+      });
+    } catch (error: any) {
+      console.error("❌ Error analyzing momentum:", error);
       res.status(500).json({ message: error.message });
     }
   });

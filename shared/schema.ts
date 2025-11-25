@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, decimal, boolean, integer, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, decimal, boolean, integer, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -31,6 +31,27 @@ export const liquidationEvents = pgTable("liquidation_events", {
     table.price,
     table.timestamp
   ),
+}));
+
+// Momentum analysis cache - stores pre-calculated analysis per liquidation
+export const momentumAnalysisCache = pgTable("momentum_analysis_cache", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  liquidationId: varchar("liquidation_id").notNull().references(() => liquidationEvents.id, { onDelete: "cascade" }),
+  symbol: text("symbol").notNull(),
+  side: text("side").notNull(), // SHORT or LONG
+  liquidationPrice: decimal("liquidation_price", { precision: 20, scale: 8 }).notNull(),
+  liquidationTimestamp: timestamp("liquidation_timestamp").notNull(),
+  maxPriceInWindow: decimal("max_price_in_window", { precision: 20, scale: 8 }).notNull(),
+  minPriceInWindow: decimal("min_price_in_window", { precision: 20, scale: 8 }).notNull(),
+  maxChangePercent: decimal("max_change_percent", { precision: 10, scale: 4 }).notNull(),
+  minChangePercent: decimal("min_change_percent", { precision: 10, scale: 4 }).notNull(),
+  lookAheadMinutes: integer("look_ahead_minutes").notNull().default(15),
+  analyzedAt: timestamp("analyzed_at").notNull().defaultNow(),
+}, (table) => ({
+  // Index for fast lookups by symbol
+  symbolIdx: index("momentum_cache_symbol_idx").on(table.symbol),
+  // Unique constraint - one analysis per liquidation
+  uniqueAnalysis: uniqueIndex("unique_momentum_analysis_idx").on(table.liquidationId),
 }));
 
 // Trading configuration - one config per credential
@@ -289,3 +310,11 @@ export const insertSavedConfigurationSchema = createInsertSchema(savedConfigurat
 
 export type InsertSavedConfiguration = z.infer<typeof insertSavedConfigurationSchema>;
 export type SavedConfiguration = typeof savedConfigurations.$inferSelect;
+
+export const insertMomentumAnalysisCacheSchema = createInsertSchema(momentumAnalysisCache).omit({
+  id: true,
+  analyzedAt: true,
+});
+
+export type InsertMomentumAnalysisCache = z.infer<typeof insertMomentumAnalysisCacheSchema>;
+export type MomentumAnalysisCache = typeof momentumAnalysisCache.$inferSelect;

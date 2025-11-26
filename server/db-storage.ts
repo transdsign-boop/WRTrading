@@ -643,6 +643,14 @@ export class DbStorage implements IStorage {
       .orderBy(desc(momentumAnalysisCache.liquidationTimestamp));
   }
 
+  async getMomentumAnalysisCacheCount(symbol: string): Promise<number> {
+    const result = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(momentumAnalysisCache)
+      .where(eq(momentumAnalysisCache.symbol, symbol));
+    return result[0]?.count || 0;
+  }
+
   async createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache> {
     const result = await db.insert(momentumAnalysisCache).values(cache).returning();
     return result[0];

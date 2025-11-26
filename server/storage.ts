@@ -112,6 +112,7 @@ export interface IStorage {
   // Momentum Analysis Cache
   getMomentumAnalysisCache(liquidationId: string): Promise<MomentumAnalysisCache | undefined>;
   getMomentumAnalysisCacheBySymbol(symbol: string): Promise<MomentumAnalysisCache[]>;
+  getMomentumAnalysisCacheCount(symbol: string): Promise<number>;
   createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache>;
 
   // Income History

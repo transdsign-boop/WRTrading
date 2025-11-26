@@ -78,6 +78,7 @@ export default function Performance() {
   const [editedInitialBalance, setEditedInitialBalance] = useState("");
   const [dateRange, setDateRange] = useState<string>("all");
   const [lowWaterMarkResetKey, setLowWaterMarkResetKey] = useState(0);
+  const [selectedMonth, setSelectedMonth] = useState<string>("");  // Format: "YYYY-MM"
 
   // State for credential performance table and investor ledger
   const [selectedCredentialForDetails, setSelectedCredentialForDetails] = useState<CredentialPerformanceData | null>(null);
@@ -132,6 +133,37 @@ export default function Performance() {
         : "/api/trading/performance/by-day";
       const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch daily PNL");
+      return res.json();
+    },
+    enabled: !!selectedCredentialId,
+    refetchInterval: 60000,
+    placeholderData: keepPreviousData,
+  });
+
+  // Fetch performance summary (income breakdown)
+  interface PerformanceSummary {
+    realizedPnl: number;
+    realizedPnlCount: number;
+    fundingFees: number;
+    fundingFeeCount: number;
+    commissions: number;
+    commissionCount: number;
+    netPnl: number;
+    volume: {
+      long: number;
+      short: number;
+      total: number;
+      longTradeCount: number;
+      shortTradeCount: number;
+      totalTradeCount: number;
+    };
+  }
+
+  const { data: performanceSummary } = useQuery<PerformanceSummary>({
+    queryKey: ["performance-summary", selectedCredentialId],
+    queryFn: async () => {
+      const res = await fetch(`/api/trading/performance/summary?credentialId=${selectedCredentialId}`);
+      if (!res.ok) throw new Error("Failed to fetch performance summary");
       return res.json();
     },
     enabled: !!selectedCredentialId,
@@ -667,18 +699,20 @@ export default function Performance() {
       <section className="space-y-6 md:space-y-8">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase">
-            PNL Calendar
+            PNL Calendar (Pacific Time)
           </h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => syncIncomeHistoryMutation.mutate()}
-            disabled={syncIncomeHistoryMutation.isPending}
-            className="text-xs text-zinc-500 hover:text-zinc-300"
-          >
-            <RefreshCw className={`h-3 w-3 mr-1 ${syncIncomeHistoryMutation.isPending ? 'animate-spin' : ''}`} />
-            {syncIncomeHistoryMutation.isPending ? 'Syncing...' : 'Sync History'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => syncIncomeHistoryMutation.mutate()}
+              disabled={syncIncomeHistoryMutation.isPending}
+              className="text-xs text-zinc-500 hover:text-zinc-300"
+            >
+              <RefreshCw className={`h-3 w-3 mr-1 ${syncIncomeHistoryMutation.isPending ? 'animate-spin' : ''}`} />
+              {syncIncomeHistoryMutation.isPending ? 'Syncing...' : 'Sync History'}
+            </Button>
+          </div>
         </div>
         {dailyPnl.length === 0 ? (
           <div className="text-center text-zinc-500 text-sm py-8">
@@ -695,7 +729,7 @@ export default function Performance() {
             </Button>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {(() => {
               // Group data by month
               const monthlyData: Record<string, Array<{ date: string; pnl: number; trades: number }>> = {};
@@ -710,59 +744,92 @@ export default function Performance() {
               // Get sorted months (most recent first)
               const months = Object.keys(monthlyData).sort().reverse();
 
-              return months.map(monthKey => {
-                const [year, month] = monthKey.split('-').map(Number);
-                const monthName = new Date(year, month - 1).toLocaleString('default', { month: 'long', year: 'numeric' });
+              // Set default selected month to most recent if not set
+              if (!selectedMonth && months.length > 0) {
+                // Use effect-like pattern - schedule the state update
+                setTimeout(() => setSelectedMonth(months[0]), 0);
+              }
 
-                // Create a map of date -> pnl data
-                const pnlMap: Record<number, { pnl: number; trades: number }> = {};
-                monthlyData[monthKey].forEach(day => {
-                  const dayNum = parseInt(day.date.split('-')[2]);
-                  pnlMap[dayNum] = { pnl: day.pnl, trades: day.trades };
-                });
+              // Get the current selected month's data
+              const currentMonthKey = selectedMonth || months[0];
+              if (!currentMonthKey || !monthlyData[currentMonthKey]) return null;
 
-                // Get first day of month and total days
-                const firstDay = new Date(year, month - 1, 1).getDay();
-                const daysInMonth = new Date(year, month, 0).getDate();
+              const [year, month] = currentMonthKey.split('-').map(Number);
+              const monthName = new Date(year, month - 1).toLocaleString('default', { month: 'long', year: 'numeric' });
 
-                // Calculate month totals
-                const monthTotal = monthlyData[monthKey].reduce((sum, d) => sum + d.pnl, 0);
-                const monthTrades = monthlyData[monthKey].reduce((sum, d) => sum + d.trades, 0);
+              // Create a map of date -> pnl data
+              const pnlMap: Record<number, { pnl: number; trades: number }> = {};
+              monthlyData[currentMonthKey].forEach(day => {
+                const dayNum = parseInt(day.date.split('-')[2]);
+                pnlMap[dayNum] = { pnl: day.pnl, trades: day.trades };
+              });
 
-                // Create calendar grid
-                const weeks: Array<Array<number | null>> = [];
-                let currentWeek: Array<number | null> = new Array(firstDay).fill(null);
+              // Get first day of month and total days
+              const firstDay = new Date(year, month - 1, 1).getDay();
+              const daysInMonth = new Date(year, month, 0).getDate();
 
-                for (let day = 1; day <= daysInMonth; day++) {
-                  currentWeek.push(day);
-                  if (currentWeek.length === 7) {
-                    weeks.push(currentWeek);
-                    currentWeek = [];
-                  }
-                }
-                if (currentWeek.length > 0) {
-                  while (currentWeek.length < 7) {
-                    currentWeek.push(null);
-                  }
+              // Calculate month totals
+              const monthTotal = monthlyData[currentMonthKey].reduce((sum, d) => sum + d.pnl, 0);
+              const monthTrades = monthlyData[currentMonthKey].reduce((sum, d) => sum + d.trades, 0);
+
+              // Create calendar grid
+              const weeks: Array<Array<number | null>> = [];
+              let currentWeek: Array<number | null> = new Array(firstDay).fill(null);
+
+              for (let day = 1; day <= daysInMonth; day++) {
+                currentWeek.push(day);
+                if (currentWeek.length === 7) {
                   weeks.push(currentWeek);
+                  currentWeek = [];
                 }
+              }
+              if (currentWeek.length > 0) {
+                while (currentWeek.length < 7) {
+                  currentWeek.push(null);
+                }
+                weeks.push(currentWeek);
+              }
 
-                return (
-                  <div key={monthKey} className="bg-zinc-50 dark:bg-zinc-900/50 rounded-lg p-4">
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-sm font-medium text-zinc-800 dark:text-zinc-200">{monthName}</h3>
-                      <div className="text-sm">
-                        <span className={`font-semibold ${monthTotal >= 0 ? 'text-lime-600 dark:text-lime-400' : 'text-red-600 dark:text-red-400'}`}>
-                          {monthTotal >= 0 ? '+' : ''}${monthTotal.toFixed(2)}
-                        </span>
-                        <span className="text-zinc-500 ml-2">({monthTrades} trades)</span>
-                      </div>
+              return (
+                <>
+                  {/* Month Selector */}
+                  <div className="flex items-center justify-between">
+                    <Select value={selectedMonth || months[0]} onValueChange={setSelectedMonth}>
+                      <SelectTrigger className="w-48">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {months.map(monthKey => {
+                          const [y, m] = monthKey.split('-').map(Number);
+                          const name = new Date(y, m - 1).toLocaleString('default', { month: 'long', year: 'numeric' });
+                          const total = monthlyData[monthKey].reduce((sum, d) => sum + d.pnl, 0);
+                          return (
+                            <SelectItem key={monthKey} value={monthKey}>
+                              <span className="flex items-center gap-2">
+                                <span>{name}</span>
+                                <span className={`text-xs ${total >= 0 ? 'text-lime-500' : 'text-red-500'}`}>
+                                  ({total >= 0 ? '+' : ''}${total.toFixed(0)})
+                                </span>
+                              </span>
+                            </SelectItem>
+                          );
+                        })}
+                      </SelectContent>
+                    </Select>
+                    <div className="text-sm">
+                      <span className={`font-semibold ${monthTotal >= 0 ? 'text-lime-600 dark:text-lime-400' : 'text-red-600 dark:text-red-400'}`}>
+                        {monthTotal >= 0 ? '+' : ''}${monthTotal.toFixed(2)}
+                      </span>
+                      <span className="text-zinc-500 ml-2">({monthTrades} trades)</span>
                     </div>
+                  </div>
 
+                  {/* Calendar */}
+                  <div className="bg-zinc-50 dark:bg-zinc-900/50 rounded-lg p-3">
                     {/* Day headers */}
                     <div className="grid grid-cols-7 gap-1 mb-1">
                       {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
-                        <div key={i} className="text-center text-xs text-zinc-500 py-1">{d}</div>
+                        <div key={i} className="text-center text-xs font-medium text-zinc-500 py-1">{d}</div>
                       ))}
                     </div>
 
@@ -770,7 +837,7 @@ export default function Performance() {
                     <div className="grid grid-cols-7 gap-1">
                       {weeks.flat().map((day, idx) => {
                         if (day === null) {
-                          return <div key={idx} className="aspect-square" />;
+                          return <div key={idx} className="h-10 md:h-12" />;
                         }
 
                         const data = pnlMap[day];
@@ -796,12 +863,12 @@ export default function Performance() {
                         return (
                           <div
                             key={idx}
-                            className={`aspect-square rounded flex flex-col items-center justify-center ${bgClass} ${textClass}`}
+                            className={`h-10 md:h-12 rounded flex flex-col items-center justify-center ${bgClass} ${textClass}`}
                             title={hasTrades ? `${data.trades} trades: ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}` : 'No trades'}
                           >
-                            <span className="text-[10px] leading-none">{day}</span>
+                            <span className="text-xs font-medium leading-none">{day}</span>
                             {hasTrades && (
-                              <span className="text-[8px] leading-none font-medium mt-0.5">
+                              <span className="text-xs font-bold leading-none mt-0.5">
                                 {pnl >= 0 ? '+' : ''}{pnl.toFixed(0)}
                               </span>
                             )}
@@ -810,9 +877,106 @@ export default function Performance() {
                       })}
                     </div>
                   </div>
-                );
-              });
+
+                  {/* Note about data source */}
+                  <div className="text-xs text-zinc-500 text-center">
+                    Showing realized trading PnL only (excludes transfers, funding fees, and commissions)
+                  </div>
+                </>
+              );
             })()}
+          </div>
+        )}
+
+        {/* Income Breakdown */}
+        {performanceSummary && (
+          <div className="mt-8 space-y-6">
+            <h3 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
+              Income Breakdown
+            </h3>
+
+            {/* P&L Summary Cards */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="bg-zinc-50 dark:bg-zinc-900/50 rounded-lg p-4 text-center">
+                <div className="text-xs text-zinc-500 mb-1">Realized P&L</div>
+                <div className={`text-lg font-semibold ${performanceSummary.realizedPnl >= 0 ? 'text-lime-600 dark:text-lime-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {performanceSummary.realizedPnl >= 0 ? '+' : ''}${performanceSummary.realizedPnl.toFixed(2)}
+                </div>
+                <div className="text-xs text-zinc-500">{performanceSummary.realizedPnlCount.toLocaleString()} trades</div>
+              </div>
+
+              <div className="bg-zinc-50 dark:bg-zinc-900/50 rounded-lg p-4 text-center">
+                <div className="text-xs text-zinc-500 mb-1">Funding Fees</div>
+                <div className={`text-lg font-semibold ${performanceSummary.fundingFees >= 0 ? 'text-lime-600 dark:text-lime-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {performanceSummary.fundingFees >= 0 ? '+' : ''}${performanceSummary.fundingFees.toFixed(2)}
+                </div>
+                <div className="text-xs text-zinc-500">{performanceSummary.fundingFeeCount.toLocaleString()} payments</div>
+              </div>
+
+              <div className="bg-zinc-50 dark:bg-zinc-900/50 rounded-lg p-4 text-center">
+                <div className="text-xs text-zinc-500 mb-1">Commissions</div>
+                <div className={`text-lg font-semibold ${performanceSummary.commissions >= 0 ? 'text-lime-600 dark:text-lime-400' : 'text-red-600 dark:text-red-400'}`}>
+                  ${performanceSummary.commissions.toFixed(2)}
+                </div>
+                <div className="text-xs text-zinc-500">{performanceSummary.commissionCount.toLocaleString()} fees</div>
+              </div>
+
+              <div className="bg-zinc-50 dark:bg-zinc-900/50 rounded-lg p-4 text-center border-2 border-zinc-300 dark:border-zinc-700">
+                <div className="text-xs text-zinc-500 mb-1">Net P&L</div>
+                <div className={`text-lg font-bold ${performanceSummary.netPnl >= 0 ? 'text-lime-600 dark:text-lime-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {performanceSummary.netPnl >= 0 ? '+' : ''}${performanceSummary.netPnl.toFixed(2)}
+                </div>
+                <div className="text-xs text-zinc-500">after all fees</div>
+              </div>
+            </div>
+
+            {/* Volume Breakdown */}
+            <div className="bg-zinc-50 dark:bg-zinc-900/50 rounded-lg p-4">
+              <div className="text-xs text-zinc-500 mb-3 text-center">Trading Volume</div>
+              <div className="grid grid-cols-3 gap-4 text-center">
+                <div>
+                  <div className="text-xs text-lime-600 dark:text-lime-400 mb-1">Long Volume</div>
+                  <div className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
+                    ${performanceSummary.volume.long.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                  </div>
+                  <div className="text-xs text-zinc-500">{performanceSummary.volume.longTradeCount.toLocaleString()} orders</div>
+                </div>
+                <div>
+                  <div className="text-xs text-red-600 dark:text-red-400 mb-1">Short Volume</div>
+                  <div className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
+                    ${performanceSummary.volume.short.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                  </div>
+                  <div className="text-xs text-zinc-500">{performanceSummary.volume.shortTradeCount.toLocaleString()} orders</div>
+                </div>
+                <div>
+                  <div className="text-xs text-zinc-500 mb-1">Total Volume</div>
+                  <div className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
+                    ${performanceSummary.volume.total.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                  </div>
+                  <div className="text-xs text-zinc-500">{performanceSummary.volume.totalTradeCount.toLocaleString()} orders</div>
+                </div>
+              </div>
+
+              {/* Volume ratio bar */}
+              {performanceSummary.volume.total > 0 && (
+                <div className="mt-4">
+                  <div className="h-2 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden flex">
+                    <div
+                      className="bg-lime-500 h-full transition-all duration-500"
+                      style={{ width: `${(performanceSummary.volume.long / performanceSummary.volume.total) * 100}%` }}
+                    />
+                    <div
+                      className="bg-red-500 h-full transition-all duration-500"
+                      style={{ width: `${(performanceSummary.volume.short / performanceSummary.volume.total) * 100}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-xs text-zinc-500 mt-1">
+                    <span>{((performanceSummary.volume.long / performanceSummary.volume.total) * 100).toFixed(1)}% Long</span>
+                    <span>{((performanceSummary.volume.short / performanceSummary.volume.total) * 100).toFixed(1)}% Short</span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </section>

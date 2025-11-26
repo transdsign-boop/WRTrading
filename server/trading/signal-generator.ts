@@ -100,9 +100,8 @@ export class SignalGenerator {
   }
 
   /**
-   * Calculate position size using DCA strategy
-   * Larger liquidations = larger position sizes
-   * Position sizes are based on % of total wallet balance (not available balance, not including PnL)
+   * Calculate position size as a simple percentage of account margin
+   * Example: 5% of $12,000 account = $600 margin, which at 5x leverage = $3,000 notional
    */
   private calculatePositionSize(
     liquidationSizeUsd: number,
@@ -111,30 +110,16 @@ export class SignalGenerator {
     config: AssetStrategyConfig
   ): number {
     const basePercent = parseFloat(config.basePositionSizePercent);
-    const maxPercent = parseFloat(config.maxPositionSizePercent);
     const leverage = config.leverage || 1;
 
-    // Calculate percentile-based multiplier
-    // Percentile 50 = 1x, Percentile 90 = 1.8x, Percentile 99 = 2x
-    const percentileMultiplier = Math.max(0.5, Math.min(2, percentile / 50));
-
-    // Calculate position size as % of total wallet balance AFTER LEVERAGE
-    // If wallet balance = $100, leverage = 10x, basePercent = 5%:
-    // baseSize = $100 * 10 * 5% = $50 notional (uses $5 margin)
-    const baseSize = (totalBalance * leverage * basePercent) / 100;
-    const maxSize = (totalBalance * leverage * maxPercent) / 100;
-
-    // Apply percentile multiplier only (DCA multiplier applied separately in calculateDcaSize)
-    let positionSize = baseSize * percentileMultiplier;
-
-    // Cap at max size
-    positionSize = Math.min(positionSize, maxSize);
+    // Simple calculation: position size = account balance * percentage
+    // This gives margin amount, then multiply by leverage for notional
+    const marginAmount = (totalBalance * basePercent) / 100;
+    const notionalSize = marginAmount * leverage;
 
     // Ensure minimum $5 notional (Aster DEX requirement)
     const MIN_NOTIONAL = 5.0;
-    positionSize = Math.max(MIN_NOTIONAL, positionSize);
-
-    return positionSize;
+    return Math.max(MIN_NOTIONAL, notionalSize);
   }
 
   /**

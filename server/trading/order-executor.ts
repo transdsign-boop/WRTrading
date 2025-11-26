@@ -339,7 +339,8 @@ export class OrderExecutor {
     side: "LONG" | "SHORT",
     size: number,
     positionId: string,
-    closeReason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL"
+    closeReason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL",
+    entryPrice?: number
   ): Promise<OrderResult> {
     if (!this.asterClient) {
       return {
@@ -369,15 +370,27 @@ export class OrderExecutor {
       });
 
       if (orderResult.success) {
+        // Calculate PnL if we have entry price
+        const executedPrice = orderResult.executedPrice ?? 0;
+        const executedSize = orderResult.executedSize ?? size;
+        let pnl = 0;
+        if (entryPrice) {
+          if (side === "LONG") {
+            pnl = (executedPrice - entryPrice) * executedSize;
+          } else {
+            pnl = (entryPrice - executedPrice) * executedSize;
+          }
+        }
+
         // Record closing trade
         const tradeData: InsertTrade = {
           positionId,
           tradeType: closeReason,
           side: orderSide,
           symbol,
-          price: (orderResult.executedPrice ?? 0).toString(),
-          size: (orderResult.executedSize ?? size).toString(),
-          costUsd: ((orderResult.executedPrice ?? 0) * (orderResult.executedSize ?? size)).toString(),
+          price: executedPrice.toString(),
+          size: executedSize.toString(),
+          costUsd: pnl.toString(), // Store PnL for closing trades
           asterOrderId: orderResult.orderId,
           status: "executed",
         };

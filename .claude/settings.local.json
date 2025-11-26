@@ -74,7 +74,11 @@
       "Bash(git log:*)",
       "Bash(node debug-signal-calculation.ts:*)",
       "Bash(node debug-signal-calculation.js:*)",
-      "Bash(timeout 30 npm run check:*)"
+      "Bash(timeout 30 npm run check:*)",
+      "Bash(node /tmp/analyze-trades.js:*)",
+      "Bash(node /tmp/check-eth.js:*)",
+      "Bash(node /tmp/find-big-pnl.js:*)",
+      "Bash(psql:*)"
     ],
     "deny": [],
     "ask": []

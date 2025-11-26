@@ -555,7 +555,8 @@ export class PositionMonitor {
         position.side,
         position.currentSize,
         position.id,
-        reason
+        reason,
+        position.entryPrice
       );
 
       if (!closeResult.success) {
@@ -568,17 +569,9 @@ export class PositionMonitor {
         return;
       }
 
-      // Calculate realized P&L based on actual execution price
-      const entryPrice = parseFloat(position.entryPrice);
-      const executionPrice = closeResult.executedPrice ?? parseFloat(position.currentPrice);
-      const positionSize = parseFloat(position.currentSize);
-
-      let realizedPnl: number;
-      if (position.side === "LONG") {
-        realizedPnl = (executionPrice - entryPrice) * positionSize;
-      } else {
-        realizedPnl = (entryPrice - executionPrice) * positionSize;
-      }
+      // Use the exchange's unrealized PnL as the realized PnL
+      // This is more accurate as it accounts for funding fees, commissions, etc.
+      const realizedPnl = position.unrealizedPnl;
 
       // Mark as closed
       await this.positionManager!.closePosition(position.id, reason, realizedPnl);
@@ -960,7 +953,7 @@ export class PositionMonitor {
               symbol: dbPos.symbol,
               price: executionPrice.toString(),
               size: positionSize.toString(),
-              costUsd: (executionPrice * positionSize).toString(),
+              costUsd: realizedPnl.toString(), // Store PnL for closing trades
               leverage: null,
               asterOrderId: null,
               status: "executed" as const,

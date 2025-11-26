@@ -9,7 +9,7 @@ import { BalanceSnapshotService } from "./services/balance-snapshot-service";
 import { errorLogger } from "./error-logger";
 import { healthMonitor } from "./health-monitor";
 import { db } from "./db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 // Helper to get the active credential
 async function getActiveCredential() {
@@ -1000,9 +1000,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Get parameters from query
       const threshold = parseFloat(req.query.threshold as string) || 0.2;
       const selectedSymbol = req.query.symbol as string | undefined;
+      const minPercentile = parseFloat(req.query.minPercentile as string) || 0;
+      const maxPercentile = parseFloat(req.query.maxPercentile as string) || 100;
 
       // Fetch all liquidations from database
-      const allLiquidations = await storage.getLiquidationEvents();
+      let allLiquidations = await storage.getLiquidationEvents();
+
+      // Filter by percentile range
+      if (minPercentile > 0 || maxPercentile < 100) {
+        allLiquidations = allLiquidations.filter(liq => {
+          const pct = liq.percentile ?? 50;
+          return pct >= minPercentile && pct <= maxPercentile;
+        });
+      }
 
       if (allLiquidations.length < 10) {
         return res.json({ assets: [], totalAnalyzed: 0, threshold });
@@ -1074,9 +1084,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         let longReversal = 0;
         let analyzed = 0;
 
-        // Determine sampling rate based on mode
+        // Check how many liquidations are already cached for this asset
+        const cachedCount = await storage.getMomentumAnalysisCacheCount(pair);
+        const hasSufficientCache = cachedCount >= Math.min(data.liquidations.length, 100);
+
+        // If we have sufficient cache, process ALL cached entries (no sampling)
+        // Otherwise, sample to avoid long API wait times
         const singleAssetMode = selectedSymbol && selectedSymbol !== 'ALL';
-        const sampleRate = singleAssetMode ? 1 : Math.max(1, Math.floor(data.liquidations.length / 100));
+        const shouldProcessAll = singleAssetMode || hasSufficientCache;
+        const sampleRate = shouldProcessAll ? 1 : Math.max(1, Math.floor(data.liquidations.length / 100));
 
         for (let i = 0; i < data.liquidations.length; i += sampleRate) {
           const currentLiq = data.liquidations[i];
@@ -1208,7 +1224,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         assets: analysisResults,
         totalAnalyzed: allLiquidations.length,
         lookAheadMinutes,
-        threshold
+        threshold,
+        minPercentile,
+        maxPercentile
       });
     } catch (error: any) {
       console.error("❌ Error analyzing momentum:", error);
@@ -2284,6 +2302,190 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/trading/trades/live - Get actual trades directly from exchange
+  app.get("/api/trading/trades/live", async (req, res) => {
+    try {
+      const { credentialId, limit, symbol } = req.query;
+
+      let targetCredential;
+      if (credentialId) {
+        targetCredential = await storage.getApiCredential(credentialId as string);
+      } else {
+        targetCredential = await getActiveCredential();
+      }
+
+      if (!targetCredential) {
+        return res.status(404).json({ message: "No credential found" });
+      }
+
+      const asterClient = new AsterClient({
+        apiKey: targetCredential.apiKey,
+        apiSecret: targetCredential.apiSecret,
+      });
+
+      const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      const tradeLimit = limit ? parseInt(limit as string) : 100;
+
+      let exchangeTrades: Array<{
+        symbol: string;
+        id: number;
+        orderId: number;
+        side: string;
+        price: string;
+        qty: string;
+        realizedPnl: string;
+        marginAsset: string;
+        quoteQty: string;
+        commission: string;
+        commissionAsset: string;
+        time: number;
+        positionSide: string;
+        buyer: boolean;
+        maker: boolean;
+      }> = [];
+
+      if (symbol) {
+        // Single symbol query
+        exchangeTrades = await asterClient.getUserTrades({
+          startTime: sevenDaysAgo,
+          limit: tradeLimit,
+          symbol: symbol as string,
+        });
+      } else {
+        // Use income history to find ALL symbols traded recently (doesn't require symbol param)
+        const incomeHistory = await asterClient.getIncomeHistory({
+          startTime: sevenDaysAgo,
+          limit: 1000,
+        });
+
+        // Get unique symbols from income history (REALIZED_PNL and COMMISSION entries)
+        const tradedSymbols = [...new Set(
+          incomeHistory
+            .filter(i => i.symbol && (i.incomeType === 'REALIZED_PNL' || i.incomeType === 'COMMISSION'))
+            .map(i => i.symbol)
+        )];
+
+        // Also get open positions
+        const positions = await asterClient.getPositions();
+        const activeSymbols = positions
+          .filter(p => parseFloat(p.positionAmt) !== 0)
+          .map(p => p.symbol);
+
+        // Combine all symbols
+        const allSymbols = [...new Set([...tradedSymbols, ...activeSymbols])];
+
+        console.log(`[LIVE_TRADES] Found ${allSymbols.length} symbols from income history and positions: ${allSymbols.join(', ')}`);
+
+        if (allSymbols.length === 0) {
+          return res.json([]);
+        }
+
+        // Fetch trades for each symbol in parallel (limit to 5 concurrent to avoid rate limits)
+        const symbolBatches = [];
+        for (let i = 0; i < allSymbols.length; i += 5) {
+          symbolBatches.push(allSymbols.slice(i, i + 5));
+        }
+
+        for (const batch of symbolBatches) {
+          const promises = batch.map(sym =>
+            asterClient.getUserTrades({
+              startTime: sevenDaysAgo,
+              limit: 1000, // Get more per symbol to ensure we capture all
+              symbol: sym,
+            }).catch((e) => {
+              console.log(`[LIVE_TRADES] Failed to fetch trades for ${sym}: ${e.message}`);
+              return [] as typeof exchangeTrades;
+            })
+          );
+          const results = await Promise.all(promises);
+          for (const trades of results) {
+            exchangeTrades.push(...trades);
+          }
+        }
+      }
+
+      // Aggregate trades by orderId so each order shows total PnL (not individual fills)
+      const orderMap = new Map<number, {
+        id: string;
+        symbol: string;
+        side: string;
+        price: number;
+        size: number;
+        costUsd: number;
+        realizedPnl: number;
+        commission: number;
+        commissionAsset: string;
+        executedAt: string;
+        orderId: number;
+        positionSide: string;
+        fillCount: number;
+        totalQty: number;
+        totalQuoteQty: number;
+      }>();
+
+      for (const trade of exchangeTrades) {
+        const existing = orderMap.get(trade.orderId);
+        if (existing) {
+          // Aggregate into existing order
+          existing.realizedPnl += parseFloat(trade.realizedPnl || '0');
+          existing.commission += parseFloat(trade.commission || '0');
+          existing.totalQty += parseFloat(trade.qty);
+          existing.totalQuoteQty += parseFloat(trade.quoteQty);
+          existing.fillCount++;
+          // Use the latest fill's time
+          if (new Date(trade.time) > new Date(existing.executedAt)) {
+            existing.executedAt = new Date(trade.time).toISOString();
+          }
+        } else {
+          // Create new order entry
+          orderMap.set(trade.orderId, {
+            id: trade.orderId.toString(),
+            symbol: trade.symbol,
+            side: trade.side,
+            price: parseFloat(trade.price),
+            size: parseFloat(trade.qty),
+            costUsd: parseFloat(trade.quoteQty),
+            realizedPnl: parseFloat(trade.realizedPnl || '0'),
+            commission: parseFloat(trade.commission || '0'),
+            commissionAsset: trade.commissionAsset,
+            executedAt: new Date(trade.time).toISOString(),
+            orderId: trade.orderId,
+            positionSide: trade.positionSide,
+            fillCount: 1,
+            totalQty: parseFloat(trade.qty),
+            totalQuoteQty: parseFloat(trade.quoteQty),
+          });
+        }
+      }
+
+      // Convert to array and calculate average price
+      const trades = Array.from(orderMap.values()).map(order => ({
+        id: order.id,
+        symbol: order.symbol,
+        side: order.side,
+        price: (order.totalQuoteQty / order.totalQty).toFixed(6), // VWAP
+        size: order.totalQty.toString(),
+        costUsd: order.totalQuoteQty.toFixed(2),
+        realizedPnl: order.realizedPnl.toFixed(2),
+        commission: order.commission.toFixed(6),
+        commissionAsset: order.commissionAsset,
+        executedAt: order.executedAt,
+        orderId: order.orderId,
+        positionSide: order.positionSide,
+        fillCount: order.fillCount,
+      }));
+
+      // Sort by time descending (most recent first) and limit
+      trades.sort((a, b) => new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime());
+      const limitedTrades = trades.slice(0, tradeLimit);
+
+      res.json(limitedTrades);
+    } catch (error: any) {
+      console.error("Error fetching live trades:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // POST /api/trading/trades/sync - Sync historical trades from exchange
   app.post("/api/trading/trades/sync", async (req, res) => {
     try {
@@ -2729,16 +2931,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "credentialId is required" });
       }
 
-      // Get REALIZED_PNL entries from income history
-      const incomeEntries = await storage.getIncomeHistory(credentialId as string, {
-        incomeType: "REALIZED_PNL"
-      });
+      // Get REALIZED_PNL entries from income history, deduplicated by tran_id
+      // Using raw SQL with DISTINCT ON to avoid counting duplicate entries
+      const incomeEntries = await db.execute(sql`
+        SELECT DISTINCT ON (tran_id) *
+        FROM income_history
+        WHERE credential_id = ${credentialId}
+          AND income_type = 'REALIZED_PNL'
+        ORDER BY tran_id, timestamp DESC
+      `);
 
       // Group by day (in LA timezone for consistency)
       const dailyPnl: Record<string, { pnl: number; trades: number }> = {};
+      const rows = (incomeEntries as any).rows || [];
 
-      for (const entry of incomeEntries) {
-        const income = parseFloat(entry.income as unknown as string);
+      for (const entry of rows) {
+        const income = parseFloat(entry.income as string);
 
         // Get date in LA time
         const entryDate = new Date(entry.timestamp);
@@ -2760,6 +2968,113 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(result);
     } catch (error: any) {
       console.error("Error fetching daily performance:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/performance/summary - Get comprehensive income summary
+  // Includes realized PnL, funding fees, commissions, and volume breakdown
+  app.get("/api/trading/performance/summary", async (req, res) => {
+    try {
+      const { credentialId } = req.query;
+
+      if (!credentialId) {
+        return res.status(400).json({ message: "credentialId is required" });
+      }
+
+      // Get all income entries by type, deduplicated
+      const allIncomeEntries = await db.execute(sql`
+        SELECT DISTINCT ON (tran_id) income_type, income, symbol, timestamp
+        FROM income_history
+        WHERE credential_id = ${credentialId}
+        ORDER BY tran_id, timestamp DESC
+      `);
+
+      const rows = (allIncomeEntries as any).rows || [];
+
+      // Aggregate by income type
+      let totalRealizedPnl = 0;
+      let totalFundingFees = 0;
+      let totalCommissions = 0;
+      let realizedPnlCount = 0;
+      let fundingFeeCount = 0;
+      let commissionCount = 0;
+
+      for (const entry of rows) {
+        const income = parseFloat(entry.income as string);
+        const incomeType = entry.income_type;
+
+        if (incomeType === 'REALIZED_PNL') {
+          totalRealizedPnl += income;
+          realizedPnlCount++;
+        } else if (incomeType === 'FUNDING_FEE') {
+          totalFundingFees += income;
+          fundingFeeCount++;
+        } else if (incomeType === 'COMMISSION') {
+          totalCommissions += income;
+          commissionCount++;
+        }
+      }
+
+      // Get trade volume breakdown from trades table
+      const tradeVolumeResult = await db.execute(sql`
+        SELECT
+          t.side,
+          p.side as position_side,
+          COUNT(*) as trade_count,
+          SUM(CAST(t.cost_usd AS DECIMAL)) as total_volume
+        FROM trades t
+        LEFT JOIN positions p ON t.position_id = p.id
+        WHERE t.credential_id = ${credentialId}
+          AND t.status = 'executed'
+        GROUP BY t.side, p.side
+      `);
+
+      const volumeRows = (tradeVolumeResult as any).rows || [];
+
+      // Calculate volume by position side (LONG vs SHORT)
+      let longVolume = 0;
+      let shortVolume = 0;
+      let longTradeCount = 0;
+      let shortTradeCount = 0;
+
+      for (const row of volumeRows) {
+        const volume = parseFloat(row.total_volume || '0');
+        const count = parseInt(row.trade_count || '0');
+        const positionSide = row.position_side?.toLowerCase();
+
+        if (positionSide === 'long') {
+          longVolume += volume;
+          longTradeCount += count;
+        } else if (positionSide === 'short') {
+          shortVolume += volume;
+          shortTradeCount += count;
+        }
+      }
+
+      // Calculate net P&L (realized - commissions + funding)
+      // Note: funding can be positive or negative
+      const netPnl = totalRealizedPnl + totalFundingFees + totalCommissions;
+
+      res.json({
+        realizedPnl: totalRealizedPnl,
+        realizedPnlCount,
+        fundingFees: totalFundingFees,
+        fundingFeeCount,
+        commissions: totalCommissions,
+        commissionCount,
+        netPnl,
+        volume: {
+          long: longVolume,
+          short: shortVolume,
+          total: longVolume + shortVolume,
+          longTradeCount,
+          shortTradeCount,
+          totalTradeCount: longTradeCount + shortTradeCount,
+        },
+      });
+    } catch (error: any) {
+      console.error("Error fetching performance summary:", error);
       res.status(500).json({ message: error.message });
     }
   });

@@ -192,7 +192,7 @@ export const investorAllocations = pgTable("investor_allocations", {
 export const incomeHistory = pgTable("income_history", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
-  tranId: text("tran_id").notNull(), // Transaction ID from exchange
+  tranId: text("tran_id").notNull().unique(), // Transaction ID from exchange (unique to prevent duplicates)
   symbol: text("symbol").notNull(),
   incomeType: text("income_type").notNull(), // 'REALIZED_PNL', 'COMMISSION', 'FUNDING_FEE', etc.
   income: decimal("income", { precision: 20, scale: 8 }).notNull(),

@@ -1137,6 +1137,12 @@ function MomentumAnalysisTable() {
   const [selectedAsset, setSelectedAsset] = useState<string>(() => {
     return localStorage.getItem('momentumSelectedAsset') || 'ALL';
   });
+  const [minPercentile, setMinPercentile] = useState<number>(() => {
+    return parseFloat(localStorage.getItem('momentumMinPercentile') || '0');
+  });
+  const [maxPercentile, setMaxPercentile] = useState<number>(() => {
+    return parseFloat(localStorage.getItem('momentumMaxPercentile') || '100');
+  });
 
   // Fetch all enabled trading assets for dropdown
   const { data: assetsData } = useQuery({
@@ -1150,13 +1156,15 @@ function MomentumAnalysisTable() {
   });
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["liquidation-momentum-analysis", threshold, selectedAsset],
+    queryKey: ["liquidation-momentum-analysis", threshold, selectedAsset, minPercentile, maxPercentile],
     queryFn: async () => {
-      console.log('Fetching momentum analysis for:', selectedAsset);
+      console.log('Fetching momentum analysis for:', selectedAsset, 'percentile:', minPercentile, '-', maxPercentile);
       const params = new URLSearchParams({ threshold: threshold.toString() });
       if (selectedAsset !== 'ALL') {
         params.append('symbol', selectedAsset);
       }
+      params.append('minPercentile', minPercentile.toString());
+      params.append('maxPercentile', maxPercentile.toString());
       const res = await fetch(`/api/liquidations/momentum-analysis?${params}`);
       if (!res.ok) {
         const errorText = await res.text();
@@ -1173,7 +1181,7 @@ function MomentumAnalysisTable() {
     enabled: selectedAsset === 'ALL' || !!selectedAsset, // Only run if asset is selected
   });
 
-  // Persist threshold and selected asset to localStorage
+  // Persist threshold, selected asset, and percentile to localStorage
   useEffect(() => {
     localStorage.setItem('momentumThreshold', threshold.toString());
   }, [threshold]);
@@ -1181,6 +1189,14 @@ function MomentumAnalysisTable() {
   useEffect(() => {
     localStorage.setItem('momentumSelectedAsset', selectedAsset);
   }, [selectedAsset]);
+
+  useEffect(() => {
+    localStorage.setItem('momentumMinPercentile', minPercentile.toString());
+  }, [minPercentile]);
+
+  useEffect(() => {
+    localStorage.setItem('momentumMaxPercentile', maxPercentile.toString());
+  }, [maxPercentile]);
 
   return (
     <div className="space-y-4">
@@ -1205,6 +1221,31 @@ function MomentumAnalysisTable() {
           </Select>
         </div>
         <div className="flex items-center gap-2">
+          <label className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+            Percentile:
+          </label>
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="1"
+            value={minPercentile}
+            onChange={(e) => setMinPercentile(Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)))}
+            className="w-16 px-2 py-1 text-sm border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50"
+          />
+          <span className="text-sm text-zinc-600 dark:text-zinc-400">to</span>
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="1"
+            value={maxPercentile}
+            onChange={(e) => setMaxPercentile(Math.max(0, Math.min(100, parseFloat(e.target.value) || 100)))}
+            className="w-16 px-2 py-1 text-sm border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50"
+          />
+          <span className="text-sm text-zinc-600 dark:text-zinc-400">%</span>
+        </div>
+        <div className="flex items-center gap-2">
           <label htmlFor="threshold" className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
             Movement Threshold:
           </label>
@@ -1222,7 +1263,10 @@ function MomentumAnalysisTable() {
         </div>
         {data && (
           <div className="text-xs text-zinc-600 dark:text-zinc-400">
-            <p><strong>Analyzing {data.totalAnalyzed} liquidations</strong> • Looking {data.lookAheadMinutes} minutes ahead</p>
+            <p>
+              <strong>Analyzing {data.totalAnalyzed} liquidations</strong> • Looking {data.lookAheadMinutes} minutes ahead
+              {(minPercentile > 0 || maxPercentile < 100) && ` • ${minPercentile}%-${maxPercentile}% size range`}
+            </p>
           </div>
         )}
       </div>

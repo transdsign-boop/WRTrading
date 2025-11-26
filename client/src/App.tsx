@@ -15,6 +15,7 @@ import Login from "@/pages/Login";
 import NotFound from "@/pages/not-found";
 import { LiveLiquidations } from "@/components/LiveLiquidations";
 import { PositionNotifications } from "@/components/PositionNotifications";
+import { AIChatbot } from "@/components/AIChatbot";
 import { cn } from "@/lib/utils";
 import { Play, Square, Bell, Sun, Moon, ChevronDown, LogOut } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -343,6 +344,7 @@ function AppContent() {
 
       <LiveLiquidations />
       <PositionNotifications />
+      <AIChatbot />
     </div>
   );
 }

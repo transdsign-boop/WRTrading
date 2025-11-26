@@ -83,7 +83,9 @@
       "Bash(timeout 60 curl:*)",
       "Bash(time curl:*)",
       "Bash(jq:*)",
-      "Bash(npx drizzle-kit push:*)"
+      "Bash(npx drizzle-kit push:*)",
+      "Bash(npm install:*)",
+      "Bash(timeout 15 curl:*)"
     ],
     "deny": [],
     "ask": []

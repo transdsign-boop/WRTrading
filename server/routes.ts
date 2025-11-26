@@ -10,6 +10,7 @@ import { errorLogger } from "./error-logger";
 import { healthMonitor } from "./health-monitor";
 import { db } from "./db";
 import { eq, sql } from "drizzle-orm";
+import { chat, getQuickStats } from "./chat-service";
 
 // Helper to get the active credential
 async function getActiveCredential() {
@@ -65,6 +66,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
         message: "Health check failed",
         error: error.message,
       });
+    }
+  });
+
+  // Chat API - AI-powered chatbot with real-time data
+  app.post("/api/chat", async (req, res) => {
+    try {
+      const { messages } = req.body;
+      if (!messages || !Array.isArray(messages)) {
+        return res.status(400).json({ error: "Messages array is required" });
+      }
+
+      const response = await chat(messages, true);
+      res.json({ response });
+    } catch (error: any) {
+      console.error("Chat error:", error);
+      res.status(500).json({ error: error.message || "Failed to generate response" });
+    }
+  });
+
+  // Quick stats for chatbot context
+  app.get("/api/chat/stats", async (req, res) => {
+    try {
+      const stats = await getQuickStats();
+      res.json(stats);
+    } catch (error: any) {
+      console.error("Chat stats error:", error);
+      res.status(500).json({ error: error.message });
     }
   });
 

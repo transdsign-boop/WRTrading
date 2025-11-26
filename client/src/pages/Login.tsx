@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { Fingerprint } from "lucide-react";
+import { AIChatbot } from "@/components/AIChatbot";
 
 export default function Login() {
   const [pin, setPin] = useState<string[]>(["", "", "", ""]);
@@ -179,6 +180,9 @@ export default function Login() {
       <p className="text-xs text-zinc-600 tracking-wider mt-8">
         {canUseBiometric ? "Use biometrics or enter PIN" : "Enter your 4-digit PIN"}
       </p>
+
+      {/* Chatbot */}
+      <AIChatbot />
 
       <style>{`
         @keyframes shake {

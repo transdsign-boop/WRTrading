@@ -8,8 +8,6 @@ import {
   type InsertTrade,
   type Position,
   type InsertPosition,
-  type TradingAsset,
-  type InsertTradingAsset,
   type TradingConfig,
   type InsertTradingConfig,
   type AssetStrategyConfig,
@@ -32,7 +30,6 @@ import {
   liquidationEvents,
   trades,
   positions,
-  tradingAssets,
   tradingConfig,
   assetStrategyConfig,
   errorLogs,
@@ -43,7 +40,7 @@ import {
   momentumAnalysisCache,
   incomeHistory,
 } from "@shared/schema";
-import { eq, desc, sql, and, gte, lte } from "drizzle-orm";
+import { eq, desc, sql, and, gte, lte, inArray } from "drizzle-orm";
 import type { IStorage } from "./storage";
 
 export class DbStorage implements IStorage {
@@ -166,44 +163,6 @@ export class DbStorage implements IStorage {
       .where(eq(positions.id, id))
       .returning();
     return result[0];
-  }
-
-  async getTradingAssets(): Promise<TradingAsset[]> {
-    return db.select().from(tradingAssets).orderBy(tradingAssets.symbol);
-  }
-
-  async getTradingAsset(symbol: string): Promise<TradingAsset | undefined> {
-    const result = await db.select().from(tradingAssets).where(eq(tradingAssets.symbol, symbol)).limit(1);
-    return result[0];
-  }
-
-  async upsertTradingAsset(asset: InsertTradingAsset): Promise<TradingAsset> {
-    const result = await db
-      .insert(tradingAssets)
-      .values({ ...asset, updatedAt: sql`NOW()` })
-      .onConflictDoUpdate({
-        target: tradingAssets.symbol,
-        set: { ...asset, updatedAt: sql`NOW()` },
-      })
-      .returning();
-    return result[0];
-  }
-
-  async updateTradingAsset(symbol: string, asset: Partial<InsertTradingAsset>): Promise<TradingAsset | undefined> {
-    const result = await db
-      .update(tradingAssets)
-      .set({ ...asset, updatedAt: sql`NOW()` })
-      .where(eq(tradingAssets.symbol, symbol))
-      .returning();
-    return result[0];
-  }
-
-  async getEnabledAssets(): Promise<string[]> {
-    const result = await db
-      .select({ symbol: tradingAssets.symbol })
-      .from(tradingAssets)
-      .where(eq(tradingAssets.isEnabled, true));
-    return result.map(r => r.symbol);
   }
 
   // Trading Config
@@ -640,17 +599,24 @@ export class DbStorage implements IStorage {
       return new Map();
     }
 
-    // Query all cache entries for the given liquidation IDs in one query
-    const results = await db
-      .select()
-      .from(momentumAnalysisCache)
-      .where(sql`${momentumAnalysisCache.liquidationId} = ANY(${liquidationIds})`);
-
-    // Build a map for O(1) lookup
     const cacheMap = new Map<string, MomentumAnalysisCache>();
-    for (const entry of results) {
-      cacheMap.set(entry.liquidationId, entry);
+
+    // PostgreSQL has a limit on IN clause size, so batch the queries
+    const BATCH_SIZE = 500;
+    for (let i = 0; i < liquidationIds.length; i += BATCH_SIZE) {
+      const batch = liquidationIds.slice(i, i + BATCH_SIZE);
+
+      // Use inArray from drizzle-orm for proper SQL generation
+      const results = await db
+        .select()
+        .from(momentumAnalysisCache)
+        .where(inArray(momentumAnalysisCache.liquidationId, batch));
+
+      for (const entry of results) {
+        cacheMap.set(entry.liquidationId, entry);
+      }
     }
+
     return cacheMap;
   }
 

@@ -143,7 +143,332 @@ export default function Stats() {
   return (
     <div className="space-y-12 md:space-y-24">
 
-      {/* Liquidation Time Distribution */}
+      {/* Post-Liquidation Price Behavior - FIRST */}
+      <section className="space-y-6">
+        <div>
+          <h3 className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
+            Post-Liquidation Price Behavior
+          </h3>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+            Historical analysis of price movement after liquidations (15-minute window)
+          </p>
+        </div>
+
+        <MomentumAnalysisTable />
+      </section>
+
+      {/* Day of Week × Hour Heatmap - SECOND */}
+      {dayHourDistribution && dayHourDistribution.distribution.length > 0 && (
+        <section className="space-y-6">
+          <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
+            Liquidations by Day of Week × Hour (LA Time)
+          </h2>
+
+          <div className="text-xs text-center text-zinc-600 mb-4">
+            {dayHourDistribution.count.toLocaleString()} liquidations analyzed
+            {selectedAssets.length > 0 && ` • ${selectedAssets.join(', ')}`}
+          </div>
+
+          {/* Heatmap grid */}
+          {(() => {
+            const laData = dayHourDistribution.distribution;
+            const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+            const getUTCFromLA = (laDay: number, laHour: number) => {
+              const utcHour = (laHour + 8) % 24;
+              const utcDay = laHour >= 16 ? (laDay + 1) % 7 : laDay;
+              return { utcDay, utcHour };
+            };
+
+            const laGrid = dayNames.map((name, laDay) => {
+              const hours = Array.from({ length: 24 }, (_, laHour) => {
+                const { utcDay, utcHour } = getUTCFromLA(laDay, laHour);
+                const utcData = laData[utcDay]?.hours[utcHour] || { long: 0, short: 0, total: 0, hour: laHour };
+                return { ...utcData, laHour };
+              });
+              return { day: laDay, dayName: name, hours };
+            });
+
+            const dayTotals = laGrid.map(dayData => dayData.hours.reduce((sum, h) => sum + h.total, 0));
+            const maxDayTotal = Math.max(...dayTotals);
+            const minDayTotal = Math.min(...dayTotals);
+            const dayRange = maxDayTotal - minDayTotal;
+
+            const getDayIntensity = (total: number) => {
+              if (dayRange === 0) return 0.5;
+              const normalized = (total - minDayTotal) / dayRange;
+              return 0.1 + Math.pow(normalized, 1.5) * 0.9;
+            };
+
+            const now = new Date();
+            const laTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+            const currentLADayLocal = laTime.getDay();
+            const currentLAHourLocal = laTime.getHours();
+
+            return (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1">
+                  <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day (PT)</div>
+                  <div className="flex-1 flex gap-0.5">
+                    {Array.from({ length: 24 }, (_, laHour) => (
+                      <div key={laHour} className="flex-1 text-[9px] text-zinc-600 text-center">
+                        {laHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="w-12 text-xs text-zinc-600 text-center">Total</div>
+                </div>
+
+                {laGrid.map((dayData, dayIdx) => {
+                  const dayTotal = dayTotals[dayIdx];
+                  const dayIntensity = getDayIntensity(dayTotal);
+
+                  return (
+                    <div
+                      key={dayData.day}
+                      className="flex items-center gap-1 rounded px-1 -mx-1"
+                      style={{ backgroundColor: `rgba(163, 230, 53, ${dayIntensity * 0.12})` }}
+                    >
+                      <div
+                        className="w-16 text-xs text-right pr-2 font-mono"
+                        style={{ color: `rgba(163, 230, 53, ${dayIntensity})`, fontWeight: dayIntensity > 0.7 ? 600 : 400 }}
+                      >
+                        {dayData.dayName.slice(0, 3)}
+                      </div>
+                      <div className="flex-1 flex gap-0.5">
+                        {dayData.hours.map((hourData) => {
+                          const cellIntensity = dayHourDistribution.maxTotal > 0 ? hourData.total / dayHourDistribution.maxTotal : 0;
+                          const boostedIntensity = cellIntensity * dayIntensity;
+                          const longRatio = hourData.total > 0 ? hourData.long / hourData.total : 0.5;
+
+                          let bgColor = `rgba(39, 39, 42, ${0.05 + dayIntensity * 0.15})`;
+                          let borderColor = 'transparent';
+
+                          if (hourData.total > 0) {
+                            if (longRatio > 0.55) {
+                              bgColor = `rgba(239, 68, 68, ${boostedIntensity})`;
+                              borderColor = `rgba(239, 68, 68, ${0.15})`;
+                            } else if (longRatio < 0.45) {
+                              bgColor = `rgba(59, 130, 246, ${boostedIntensity})`;
+                              borderColor = `rgba(59, 130, 246, ${0.15})`;
+                            } else {
+                              bgColor = `rgba(163, 230, 53, ${boostedIntensity})`;
+                            }
+                          }
+
+                          const laHour = hourData.laHour;
+                          const isCurrentTime = dayData.day === currentLADayLocal && laHour === currentLAHourLocal;
+
+                          return (
+                            <div
+                              key={hourData.hour}
+                              className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
+                              style={{
+                                backgroundColor: bgColor,
+                                border: isCurrentTime ? '2px solid white' : `1px solid ${borderColor}`,
+                                boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
+                              }}
+                            >
+                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                                {dayData.dayName} {formatHour12(laHour)} LA<br />
+                                <span className="text-red-400">Long: {hourData.long}</span> |{' '}
+                                <span className="text-blue-400">Short: {hourData.short}</span><br />
+                                Total: {hourData.total}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="w-12 text-[10px] text-center font-mono" style={{ color: `rgba(163, 230, 53, ${dayIntensity})` }}>
+                        {dayTotal.toLocaleString()}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(239, 68, 68, 0.6)' }}></div>
+              <span>More longs liquidated</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}></div>
+              <span>Balanced</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(59, 130, 246, 0.6)' }}></div>
+              <span>More shorts liquidated</span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Mean Reversion vs Trend Predictor - THIRD */}
+      <section className="space-y-6">
+        <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
+          Mean Reversion vs Trend Predictor
+        </h2>
+
+        <div className="flex items-center justify-center gap-4">
+          <Select value={meanReversionSymbol} onValueChange={setMeanReversionSymbol}>
+            <SelectTrigger className="w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-64">
+              <SelectItem value="ALL">ALL ASSETS</SelectItem>
+              {enabledAssets && enabledAssets.length > 0 ? (
+                enabledAssets.sort((a, b) => a.localeCompare(b)).map((asset) => (
+                  <SelectItem key={asset} value={asset}>{asset.replace('USDT', '')}</SelectItem>
+                ))
+              ) : (
+                <>
+                  <SelectItem value="BTCUSDT">BTC</SelectItem>
+                  <SelectItem value="ETHUSDT">ETH</SelectItem>
+                  <SelectItem value="SOLUSDT">SOL</SelectItem>
+                </>
+              )}
+            </SelectContent>
+          </Select>
+
+          <Select value={meanReversionInterval} onValueChange={setMeanReversionInterval}>
+            <SelectTrigger className="w-24">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="1m">1m</SelectItem>
+              <SelectItem value="3m">3m</SelectItem>
+              <SelectItem value="5m">5m</SelectItem>
+              <SelectItem value="15m">15m</SelectItem>
+              <SelectItem value="1h">1h</SelectItem>
+              <SelectItem value="4h">4h</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {isLoadingMeanReversion ? (
+          <div className="text-center text-zinc-500">Loading analysis...</div>
+        ) : meanReversionData && meanReversionData.distribution.length > 0 ? (
+          <>
+            <div className="text-xs text-center text-zinc-600 mb-4">
+              {meanReversionData.count.toLocaleString()} candles analyzed •{' '}
+              Overall: {(meanReversionData.overallMeanReversionRate * 100).toFixed(1)}% mean reversion
+            </div>
+
+            {(() => {
+              const utcData = meanReversionData.distribution;
+              const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+              const getUTCFromLA = (laDay: number, laHour: number) => {
+                const utcHour = (laHour + 8) % 24;
+                const utcDay = laHour >= 16 ? (laDay + 1) % 7 : laDay;
+                return { utcDay, utcHour };
+              };
+
+              const laGrid = dayNames.map((name, laDay) => {
+                const hours = Array.from({ length: 24 }, (_, laHour) => {
+                  const { utcDay, utcHour } = getUTCFromLA(laDay, laHour);
+                  const hourData = utcData[utcDay]?.hours[utcHour] || { meanReversion: 0, trend: 0, total: 0, meanReversionRate: 0.5, hour: laHour };
+                  return { ...hourData, laHour };
+                });
+                return { day: laDay, dayName: name, hours };
+              });
+
+              const now = new Date();
+              const laTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+              const currentLADayLocal = laTime.getDay();
+              const currentLAHourLocal = laTime.getHours();
+
+              return (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1">
+                    <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day (PT)</div>
+                    <div className="flex-1 flex gap-0.5">
+                      {Array.from({ length: 24 }, (_, laHour) => (
+                        <div key={laHour} className="flex-1 text-[9px] text-zinc-600 text-center">
+                          {laHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {laGrid.map((dayData) => (
+                    <div key={dayData.day} className="flex items-center gap-1">
+                      <div className="w-16 text-xs text-zinc-500 text-right pr-2 font-mono">{dayData.dayName.slice(0, 3)}</div>
+                      <div className="flex-1 flex gap-0.5">
+                        {dayData.hours.map((hourData) => {
+                          const rate = hourData.meanReversionRate;
+                          const hasData = hourData.total > 0;
+                          let bgColor = 'rgba(39, 39, 42, 0.3)';
+
+                          if (hasData) {
+                            if (rate > 0.55) {
+                              const intensity = Math.min((rate - 0.5) * 4, 1);
+                              bgColor = `rgba(6, 182, 212, ${0.2 + intensity * 0.6})`;
+                            } else if (rate < 0.45) {
+                              const intensity = Math.min((0.5 - rate) * 4, 1);
+                              bgColor = `rgba(251, 146, 60, ${0.2 + intensity * 0.6})`;
+                            } else {
+                              bgColor = 'rgba(163, 230, 53, 0.15)';
+                            }
+                          }
+
+                          const laHour = hourData.laHour;
+                          const isCurrentTime = dayData.day === currentLADayLocal && laHour === currentLAHourLocal;
+
+                          return (
+                            <div
+                              key={hourData.hour}
+                              className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
+                              style={{
+                                backgroundColor: bgColor,
+                                border: isCurrentTime ? '2px solid white' : 'none',
+                                boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
+                              }}
+                            >
+                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                                {dayData.dayName} {formatHour12(laHour)} LA<br />
+                                <span className="text-cyan-400">Reversion: {hourData.meanReversion}</span> |{' '}
+                                <span className="text-orange-400">Trend: {hourData.trend}</span><br />
+                                Rate: {(rate * 100).toFixed(0)}% mean reversion
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
+              <div className="flex items-center gap-2">
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(6, 182, 212, 0.6)' }}></div>
+                <span>Mean Reversion likely</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.15)' }}></div>
+                <span>Balanced (50/50)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(251, 146, 60, 0.6)' }}></div>
+                <span>Trend likely</span>
+              </div>
+            </div>
+
+            <div className="text-xs text-center text-zinc-600 mt-2">
+              <strong>Cyan</strong> = Price tends to reverse • <strong>Orange</strong> = Price tends to continue
+            </div>
+          </>
+        ) : (
+          <div className="text-center text-zinc-500">No data available</div>
+        )}
+      </section>
+
+      {/* Liquidation Size Distribution by Time of Day - LAST */}
       {(timeDistribution && timeDistribution.distribution.length > 0) || assetCounts ? (
         <section className="space-y-6">
           <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
@@ -740,431 +1065,92 @@ export default function Stats() {
         </section>
       ) : null}
 
-      {/* Day of Week × Hour Heatmap */}
-      {dayHourDistribution && dayHourDistribution.distribution.length > 0 && (
-        <section className="space-y-6">
-          <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
-            Liquidations by Day of Week × Hour (LA Time)
-          </h2>
-
-          <div className="text-xs text-center text-zinc-600 mb-4">
-            {dayHourDistribution.count.toLocaleString()} liquidations analyzed
-            {selectedAssets.length > 0 && ` • ${selectedAssets.join(', ')}`}
-          </div>
-
-          {/* Heatmap grid */}
-          {(() => {
-            // Reorganize data by LA time (Pacific)
-            // Convert UTC day/hour data to LA day/hour grid
-            const laData = dayHourDistribution.distribution;
-            const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-            // Helper to get UTC day/hour from LA day/hour
-            const getUTCFromLA = (laDay: number, laHour: number) => {
-              const utcHour = (laHour + 8) % 24; // PST offset
-              const utcDay = laHour >= 16 ? (laDay + 1) % 7 : laDay; // Day shifts after 4pm LA
-              return { utcDay, utcHour };
-            };
-
-            // Build LA-organized grid
-            const laGrid = dayNames.map((name, laDay) => {
-              const hours = Array.from({ length: 24 }, (_, laHour) => {
-                const { utcDay, utcHour } = getUTCFromLA(laDay, laHour);
-                const utcData = laData[utcDay]?.hours[utcHour] || { long: 0, short: 0, total: 0, hour: laHour };
-                return { ...utcData, laHour };
-              });
-              return { day: laDay, dayName: name, hours };
-            });
-
-            // Calculate total liquidations per day for day-level brightness
-            const dayTotals = laGrid.map(dayData =>
-              dayData.hours.reduce((sum, h) => sum + h.total, 0)
-            );
-            const maxDayTotal = Math.max(...dayTotals);
-            const minDayTotal = Math.min(...dayTotals);
-            const dayRange = maxDayTotal - minDayTotal;
-
-            // Apply power curve to exaggerate differences
-            const getDayIntensity = (total: number) => {
-              if (dayRange === 0) return 0.5;
-              const normalized = (total - minDayTotal) / dayRange;
-              return 0.1 + Math.pow(normalized, 1.5) * 0.9;
-            };
-
-            // Get current LA day and hour for highlighting
-            const now = new Date();
-            const laTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
-            const currentLADay = laTime.getDay();
-            const currentLAHour = laTime.getHours();
-
-            return (
-              <div className="space-y-1">
-                {/* Hour labels header - in LA time */}
-                <div className="flex items-center gap-1">
-                  <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day (PT)</div>
-                  <div className="flex-1 flex gap-0.5">
-                    {Array.from({ length: 24 }, (_, laHour) => (
-                      <div key={laHour} className="flex-1 text-[9px] text-zinc-600 text-center">
-                        {laHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
-                      </div>
-                    ))}
-                  </div>
-                  <div className="w-12 text-xs text-zinc-600 text-center">Total</div>
-                </div>
-
-                {/* Day rows - now in LA time */}
-                {laGrid.map((dayData, dayIdx) => {
-                  const dayTotal = dayTotals[dayIdx];
-                  const dayIntensity = getDayIntensity(dayTotal);
-
-                  return (
-                    <div
-                      key={dayData.day}
-                      className="flex items-center gap-1 rounded px-1 -mx-1"
-                      style={{
-                        backgroundColor: `rgba(163, 230, 53, ${dayIntensity * 0.12})`
-                      }}
-                    >
-                      <div
-                        className="w-16 text-xs text-right pr-2 font-mono"
-                        style={{
-                          color: `rgba(163, 230, 53, ${dayIntensity})`,
-                          fontWeight: dayIntensity > 0.7 ? 600 : 400
-                        }}
-                      >
-                        {dayData.dayName.slice(0, 3)}
-                      </div>
-                      <div className="flex-1 flex gap-0.5">
-                        {dayData.hours.map((hourData) => {
-                          // Combine cell intensity with day intensity for overall brightness
-                          const cellIntensity = dayHourDistribution.maxTotal > 0
-                            ? hourData.total / dayHourDistribution.maxTotal
-                            : 0;
-                          // Multiply by day intensity so active days are brighter overall
-                          const boostedIntensity = cellIntensity * dayIntensity;
-
-                          // Calculate long/short ratio for color
-                          const longRatio = hourData.total > 0
-                            ? hourData.long / hourData.total
-                            : 0.5;
-
-                          // Color based on long/short bias, intensity based on activity
-                          let bgColor = `rgba(39, 39, 42, ${0.05 + dayIntensity * 0.15})`;
-                          let borderColor = 'transparent';
-
-                          if (hourData.total > 0) {
-                            if (longRatio > 0.55) {
-                              // More longs liquidated - red tint
-                              bgColor = `rgba(239, 68, 68, ${boostedIntensity})`;
-                              borderColor = `rgba(239, 68, 68, ${0.15})`;
-                            } else if (longRatio < 0.45) {
-                              // More shorts liquidated - blue tint
-                              bgColor = `rgba(59, 130, 246, ${boostedIntensity})`;
-                              borderColor = `rgba(59, 130, 246, ${0.15})`;
-                            } else {
-                              // Balanced - green
-                              bgColor = `rgba(163, 230, 53, ${boostedIntensity})`;
-                            }
-                          }
-
-                          const laHour = hourData.laHour;
-
-                          // Check if this is the current day/hour (now fully LA-based)
-                          const isCurrentTime = dayData.day === currentLADay && laHour === currentLAHour;
-
-                          return (
-                            <div
-                              key={hourData.hour}
-                              className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
-                              style={{
-                                backgroundColor: bgColor,
-                                border: isCurrentTime ? '2px solid white' : `1px solid ${borderColor}`,
-                                boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
-                              }}
-                            >
-                              {/* Tooltip */}
-                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
-                                {dayData.dayName} {formatHour12(laHour)} LA<br />
-                                <span className="text-red-400">Long: {hourData.long}</span> |{' '}
-                                <span className="text-blue-400">Short: {hourData.short}</span><br />
-                                Total: {hourData.total}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                      {/* Day total indicator */}
-                      <div
-                        className="w-12 text-[10px] text-center font-mono"
-                        style={{
-                          color: `rgba(163, 230, 53, ${dayIntensity})`
-                        }}
-                      >
-                        {dayTotal.toLocaleString()}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
-
-          {/* Legend */}
-          <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
-            <div className="flex items-center gap-2">
-              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(239, 68, 68, 0.6)' }}></div>
-              <span>More longs liquidated</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}></div>
-              <span>Balanced</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(59, 130, 246, 0.6)' }}></div>
-              <span>More shorts liquidated</span>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Mean Reversion vs Trend Predictor */}
-      <section className="space-y-6">
-        <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase text-center">
-          Mean Reversion vs Trend Predictor
-        </h2>
-
-        {/* Controls */}
-        <div className="flex items-center justify-center gap-4">
-          <Select value={meanReversionSymbol} onValueChange={setMeanReversionSymbol}>
-            <SelectTrigger className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="max-h-64">
-              <SelectItem value="ALL">ALL ASSETS</SelectItem>
-              {enabledAssets && enabledAssets.length > 0 ? (
-                enabledAssets
-                  .sort((a, b) => a.localeCompare(b))
-                  .map((asset) => (
-                    <SelectItem key={asset} value={asset}>
-                      {asset.replace('USDT', '')}
-                    </SelectItem>
-                  ))
-              ) : (
-                <>
-                  <SelectItem value="BTCUSDT">BTC</SelectItem>
-                  <SelectItem value="ETHUSDT">ETH</SelectItem>
-                  <SelectItem value="SOLUSDT">SOL</SelectItem>
-                </>
-              )}
-            </SelectContent>
-          </Select>
-
-          <Select value={meanReversionInterval} onValueChange={setMeanReversionInterval}>
-            <SelectTrigger className="w-24">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="1m">1m</SelectItem>
-              <SelectItem value="3m">3m</SelectItem>
-              <SelectItem value="5m">5m</SelectItem>
-              <SelectItem value="15m">15m</SelectItem>
-              <SelectItem value="1h">1h</SelectItem>
-              <SelectItem value="4h">4h</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {isLoadingMeanReversion ? (
-          <div className="text-center text-zinc-500">Loading analysis...</div>
-        ) : meanReversionData && meanReversionData.distribution.length > 0 ? (
-          <>
-            <div className="text-xs text-center text-zinc-600 mb-4">
-              {meanReversionData.count.toLocaleString()} candles analyzed •{' '}
-              Overall: {(meanReversionData.overallMeanReversionRate * 100).toFixed(1)}% mean reversion
-            </div>
-
-            {/* Heatmap grid */}
-            {(() => {
-              // Reorganize data by LA time (Pacific)
-              const utcData = meanReversionData.distribution;
-              const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-              // Helper to get UTC day/hour from LA day/hour
-              const getUTCFromLA = (laDay: number, laHour: number) => {
-                const utcHour = (laHour + 8) % 24; // PST offset
-                const utcDay = laHour >= 16 ? (laDay + 1) % 7 : laDay; // Day shifts after 4pm LA
-                return { utcDay, utcHour };
-              };
-
-              // Build LA-organized grid
-              const laGrid = dayNames.map((name, laDay) => {
-                const hours = Array.from({ length: 24 }, (_, laHour) => {
-                  const { utcDay, utcHour } = getUTCFromLA(laDay, laHour);
-                  const hourData = utcData[utcDay]?.hours[utcHour] || { meanReversion: 0, trend: 0, total: 0, meanReversionRate: 0.5, hour: laHour };
-                  return { ...hourData, laHour };
-                });
-                return { day: laDay, dayName: name, hours };
-              });
-
-              // Get current LA day and hour for highlighting
-              const now = new Date();
-              const laTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
-              const currentLADay = laTime.getDay();
-              const currentLAHour = laTime.getHours();
-
-              return (
-            <div className="space-y-1">
-              {/* Hour labels header */}
-              <div className="flex items-center gap-1">
-                <div className="w-16 text-xs text-zinc-600 text-right pr-2">Day (PT)</div>
-                <div className="flex-1 flex gap-0.5">
-                  {Array.from({ length: 24 }, (_, laHour) => (
-                    <div key={laHour} className="flex-1 text-[9px] text-zinc-600 text-center">
-                      {laHour % 3 === 0 ? formatHour12(laHour).replace(' ', '') : ''}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Day rows - now in LA time */}
-              {laGrid.map((dayData) => (
-                <div key={dayData.day} className="flex items-center gap-1">
-                  <div className="w-16 text-xs text-zinc-500 text-right pr-2 font-mono">
-                    {dayData.dayName.slice(0, 3)}
-                  </div>
-                  <div className="flex-1 flex gap-0.5">
-                    {dayData.hours.map((hourData) => {
-                      const rate = hourData.meanReversionRate;
-                      const hasData = hourData.total > 0;
-
-                      // Color: cyan for mean reversion, orange for trend
-                      // Rate > 0.5 = more mean reversion, Rate < 0.5 = more trend
-                      let bgColor = 'rgba(39, 39, 42, 0.3)';
-
-                      if (hasData) {
-                        if (rate > 0.55) {
-                          // Mean reversion dominant - cyan
-                          const intensity = Math.min((rate - 0.5) * 4, 1);
-                          bgColor = `rgba(6, 182, 212, ${0.2 + intensity * 0.6})`;
-                        } else if (rate < 0.45) {
-                          // Trend dominant - orange
-                          const intensity = Math.min((0.5 - rate) * 4, 1);
-                          bgColor = `rgba(251, 146, 60, ${0.2 + intensity * 0.6})`;
-                        } else {
-                          // Balanced - dim
-                          bgColor = 'rgba(163, 230, 53, 0.15)';
-                        }
-                      }
-
-                      const laHour = hourData.laHour;
-
-                      // Check if this is the current day/hour (now fully LA-based)
-                      const isCurrentTime = dayData.day === currentLADay && laHour === currentLAHour;
-
-                      return (
-                        <div
-                          key={hourData.hour}
-                          className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
-                          style={{
-                            backgroundColor: bgColor,
-                            border: isCurrentTime ? '2px solid white' : 'none',
-                            boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
-                          }}
-                        >
-                          {/* Tooltip */}
-                          <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
-                            {dayData.dayName} {formatHour12(laHour)} LA<br />
-                            <span className="text-cyan-400">Reversion: {hourData.meanReversion}</span> |{' '}
-                            <span className="text-orange-400">Trend: {hourData.trend}</span><br />
-                            Rate: {(rate * 100).toFixed(0)}% mean reversion
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-              );
-            })()}
-
-            {/* Legend */}
-            <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
-              <div className="flex items-center gap-2">
-                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(6, 182, 212, 0.6)' }}></div>
-                <span>Mean Reversion likely</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.15)' }}></div>
-                <span>Balanced (50/50)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(251, 146, 60, 0.6)' }}></div>
-                <span>Trend likely</span>
-              </div>
-            </div>
-
-            <div className="text-xs text-center text-zinc-600 mt-2">
-              <strong>Cyan</strong> = Price tends to reverse • <strong>Orange</strong> = Price tends to continue
-            </div>
-          </>
-        ) : (
-          <div className="text-center text-zinc-500">No data available</div>
-        )}
-      </section>
-
-      {/* Liquidation Momentum Analysis */}
-      <section className="space-y-6">
-        <div>
-          <h3 className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
-            Post-Liquidation Price Behavior
-          </h3>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Historical analysis of price movement after liquidations (15-minute window)
-          </p>
-        </div>
-
-        <MomentumAnalysisTable />
-      </section>
     </div>
   );
 }
 
 function MomentumAnalysisTable() {
+  const { selectedCredentialId } = useCredentialContext();
   const [threshold, setThreshold] = useState(() => {
     return parseFloat(localStorage.getItem('momentumThreshold') || '0.2');
   });
-  const [selectedAsset, setSelectedAsset] = useState<string>(() => {
-    return localStorage.getItem('momentumSelectedAsset') || 'ALL';
+  const [selectedAssets, setSelectedAssets] = useState<string[]>(() => {
+    const saved = localStorage.getItem('momentumSelectedAssets');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch {
+        return [];
+      }
+    }
+    return []; // Empty means ALL
   });
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [assetSearch, setAssetSearch] = useState("");
   const [minPercentile, setMinPercentile] = useState<number>(() => {
     return parseFloat(localStorage.getItem('momentumMinPercentile') || '0');
   });
   const [maxPercentile, setMaxPercentile] = useState<number>(() => {
     return parseFloat(localStorage.getItem('momentumMaxPercentile') || '100');
   });
+  const [daysBack, setDaysBack] = useState<number>(() => {
+    return parseInt(localStorage.getItem('momentumDaysBack') || '0'); // 0 = all time
+  });
 
-  // Fetch all enabled trading assets for dropdown
-  const { data: assetsData } = useQuery({
-    queryKey: ["trading-assets-enabled"],
+  // Fetch all assets with liquidations for dropdown (with counts, sorted by activity)
+  const { data: assetLiquidationCounts } = useQuery<Record<string, number>>({
+    queryKey: ["liquidation-counts-by-asset"],
     queryFn: async () => {
-      const res = await fetch("/api/trading-assets/enabled");
-      if (!res.ok) throw new Error("Failed to fetch trading assets");
+      const res = await fetch("/api/liquidations/counts-by-asset");
+      if (!res.ok) throw new Error("Failed to fetch liquidation counts");
       return res.json();
     },
     staleTime: 60 * 1000, // Cache for 1 minute
   });
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["liquidation-momentum-analysis", threshold, selectedAsset, minPercentile, maxPercentile],
+  // Sort assets by liquidation count (highest first) and filter by search
+  const sortedAssets = assetLiquidationCounts
+    ? Object.entries(assetLiquidationCounts)
+        .sort((a, b) => b[1] - a[1]) // Sort by count descending
+        .filter(([symbol]) =>
+          assetSearch === "" || symbol.toLowerCase().includes(assetSearch.toLowerCase())
+        )
+    : [];
+
+  // Fetch enabled trading strategies to highlight them (same source as Settings page)
+  // Filter by selected credential to show only active strategies for current account
+  const { data: enabledTradingStrategies } = useQuery<Array<{ symbol: string; enabled: boolean }>>({
+    queryKey: ["trading-strategies", selectedCredentialId],
     queryFn: async () => {
-      console.log('Fetching momentum analysis for:', selectedAsset, 'percentile:', minPercentile, '-', maxPercentile);
+      const params = selectedCredentialId ? `?credentialId=${selectedCredentialId}` : '';
+      const res = await fetch(`/api/trading/strategies${params}`);
+      if (!res.ok) throw new Error("Failed to fetch trading strategies");
+      return res.json();
+    },
+    staleTime: 60 * 1000, // Cache for 1 minute
+    enabled: !!selectedCredentialId, // Only fetch when we have a credential selected
+  });
+
+  // Create a Set for quick lookup of enabled assets (from strategies with enabled=true)
+  const enabledAssetsSet = new Set(
+    (enabledTradingStrategies || [])
+      .filter(s => s.enabled)
+      .map(s => s.symbol)
+  );
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["liquidation-momentum-analysis", threshold, selectedAssets, minPercentile, maxPercentile, daysBack],
+    queryFn: async () => {
+      console.log('Fetching momentum analysis for:', selectedAssets.length === 0 ? 'ALL' : selectedAssets.join(','), 'percentile:', minPercentile, '-', maxPercentile, 'daysBack:', daysBack);
       const params = new URLSearchParams({ threshold: threshold.toString() });
-      if (selectedAsset !== 'ALL') {
-        params.append('symbol', selectedAsset);
+      if (selectedAssets.length > 0) {
+        params.append('symbols', selectedAssets.join(','));
       }
       params.append('minPercentile', minPercentile.toString());
       params.append('maxPercentile', maxPercentile.toString());
+      if (daysBack > 0) {
+        params.append('daysBack', daysBack.toString());
+      }
       const res = await fetch(`/api/liquidations/momentum-analysis?${params}`);
       if (!res.ok) {
         const errorText = await res.text();
@@ -1178,17 +1164,16 @@ function MomentumAnalysisTable() {
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes
     retry: 1,
     gcTime: 10 * 60 * 1000, // Keep in cache for 10 minutes
-    enabled: selectedAsset === 'ALL' || !!selectedAsset, // Only run if asset is selected
   });
 
-  // Persist threshold, selected asset, and percentile to localStorage
+  // Persist threshold, selected assets, and percentile to localStorage
   useEffect(() => {
     localStorage.setItem('momentumThreshold', threshold.toString());
   }, [threshold]);
 
   useEffect(() => {
-    localStorage.setItem('momentumSelectedAsset', selectedAsset);
-  }, [selectedAsset]);
+    localStorage.setItem('momentumSelectedAssets', JSON.stringify(selectedAssets));
+  }, [selectedAssets]);
 
   useEffect(() => {
     localStorage.setItem('momentumMinPercentile', minPercentile.toString());
@@ -1198,27 +1183,144 @@ function MomentumAnalysisTable() {
     localStorage.setItem('momentumMaxPercentile', maxPercentile.toString());
   }, [maxPercentile]);
 
+  useEffect(() => {
+    localStorage.setItem('momentumDaysBack', daysBack.toString());
+  }, [daysBack]);
+
+  // Toggle asset selection
+  const toggleAsset = (symbol: string) => {
+    setSelectedAssets(prev =>
+      prev.includes(symbol)
+        ? prev.filter(s => s !== symbol)
+        : [...prev, symbol]
+    );
+  };
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('.asset-dropdown')) {
+        setDropdownOpen(false);
+        setAssetSearch(""); // Clear search when closing
+      }
+    };
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, []);
+
   return (
     <div className="space-y-4">
       {/* Controls - always visible */}
       <div className="flex items-center gap-4 flex-wrap">
         <div className="flex items-center gap-2">
-          <label htmlFor="asset-selector" className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
-            Asset:
+          <label className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+            Assets:
           </label>
-          <Select value={selectedAsset} onValueChange={setSelectedAsset}>
-            <SelectTrigger id="asset-selector" className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All Assets (Top 10)</SelectItem>
-              {assetsData?.map((symbol: string) => (
-                <SelectItem key={symbol} value={symbol}>
-                  {symbol}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="relative asset-dropdown">
+            <button
+              onClick={() => setDropdownOpen(!dropdownOpen)}
+              className="flex items-center justify-between w-56 px-3 py-2 text-sm border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+            >
+              <span className="truncate">
+                {selectedAssets.length === 0
+                  ? 'All Assets'
+                  : selectedAssets.length === 1
+                    ? selectedAssets[0]
+                    : `${selectedAssets.length} selected`}
+              </span>
+              <svg className={`w-4 h-4 ml-2 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+            {dropdownOpen && (
+              <div className="absolute top-full left-0 mt-1 w-72 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded shadow-lg z-50">
+                {/* Search input */}
+                <div className="p-2 border-b border-zinc-200 dark:border-zinc-700">
+                  <input
+                    type="text"
+                    placeholder="Search assets..."
+                    value={assetSearch}
+                    onChange={(e) => setAssetSearch(e.target.value)}
+                    className="w-full px-2 py-1.5 text-sm border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 placeholder-zinc-400"
+                    onClick={(e) => e.stopPropagation()}
+                    autoFocus
+                  />
+                </div>
+                <div className="max-h-72 overflow-y-auto">
+                  {/* All Assets option */}
+                  {assetSearch === "" && (
+                    <>
+                      <div
+                        onClick={() => setSelectedAssets([])}
+                        className={`flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
+                          selectedAssets.length === 0 ? 'bg-lime-50 dark:bg-lime-900/20' : ''
+                        }`}
+                      >
+                        <div className={`w-4 h-4 border rounded flex items-center justify-center ${
+                          selectedAssets.length === 0
+                            ? 'bg-lime-500 border-lime-500'
+                            : 'border-zinc-400'
+                        }`}>
+                          {selectedAssets.length === 0 && (
+                            <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                            </svg>
+                          )}
+                        </div>
+                        <span className="text-sm font-medium">All Assets</span>
+                        <span className="ml-auto text-xs text-zinc-500">
+                          {assetLiquidationCounts ? Object.values(assetLiquidationCounts).reduce((a, b) => a + b, 0).toLocaleString() : 0}
+                        </span>
+                      </div>
+                      <div className="border-t border-zinc-200 dark:border-zinc-700" />
+                    </>
+                  )}
+                  {/* Individual assets - sorted by liquidation count, with search filter */}
+                  {sortedAssets.map(([symbol, count]) => {
+                    const isActiveStrategy = enabledAssetsSet.has(symbol);
+                    return (
+                      <div
+                        key={symbol}
+                        onClick={() => toggleAsset(symbol)}
+                        className={`flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
+                          selectedAssets.includes(symbol) ? 'bg-lime-50 dark:bg-lime-900/20' : ''
+                        }`}
+                      >
+                        <div className={`w-4 h-4 border rounded flex items-center justify-center flex-shrink-0 ${
+                          selectedAssets.includes(symbol)
+                            ? 'bg-lime-500 border-lime-500'
+                            : 'border-zinc-400'
+                        }`}>
+                          {selectedAssets.includes(symbol) && (
+                            <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                            </svg>
+                          )}
+                        </div>
+                        <span className={`text-sm ${isActiveStrategy ? 'text-lime-400 font-medium' : ''}`}>
+                          {symbol}
+                        </span>
+                        {isActiveStrategy && (
+                          <span className="text-[10px] px-1 py-0.5 bg-lime-500/20 text-lime-400 rounded flex-shrink-0">
+                            active
+                          </span>
+                        )}
+                        <span className="ml-auto text-xs text-zinc-500 font-mono">
+                          {count.toLocaleString()}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {sortedAssets.length === 0 && assetSearch !== "" && (
+                    <div className="px-3 py-4 text-sm text-zinc-500 text-center">
+                      No assets match "{assetSearch}"
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <label className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
@@ -1261,11 +1363,31 @@ function MomentumAnalysisTable() {
           />
           <span className="text-sm text-zinc-600 dark:text-zinc-400">%</span>
         </div>
+        <div className="flex items-center gap-2">
+          <label className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+            Time Range:
+          </label>
+          <select
+            value={daysBack}
+            onChange={(e) => setDaysBack(parseInt(e.target.value))}
+            className="px-2 py-1 text-sm border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50"
+          >
+            <option value={0}>All Time</option>
+            <option value={1}>Last 24 hours</option>
+            <option value={3}>Last 3 days</option>
+            <option value={7}>Last 7 days</option>
+            <option value={14}>Last 14 days</option>
+            <option value={30}>Last 30 days</option>
+            <option value={60}>Last 60 days</option>
+            <option value={90}>Last 90 days</option>
+          </select>
+        </div>
         {data && (
           <div className="text-xs text-zinc-600 dark:text-zinc-400">
             <p>
               <strong>Analyzing {data.totalAnalyzed} liquidations</strong> • Looking {data.lookAheadMinutes} minutes ahead
               {(minPercentile > 0 || maxPercentile < 100) && ` • ${minPercentile}%-${maxPercentile}% size range`}
+              {daysBack > 0 && ` • Last ${daysBack === 1 ? '24 hours' : `${daysBack} days`}`}
             </p>
           </div>
         )}
@@ -1274,9 +1396,9 @@ function MomentumAnalysisTable() {
       {/* Loading State */}
       {isLoading && (
         <div className="text-center text-zinc-500">
-          {selectedAsset === 'ALL'
-            ? 'Loading analysis... (Analyzing top 10 assets with 100 samples each, this may take 1-2 minutes)'
-            : `Loading analysis for ${selectedAsset}... (Analyzing all liquidations, this may take a moment)`}
+          {selectedAssets.length === 0
+            ? 'Loading analysis... (Analyzing top 30 assets, this may take a moment)'
+            : `Loading analysis for ${selectedAssets.join(', ')}...`}
         </div>
       )}
 
@@ -1290,119 +1412,140 @@ function MomentumAnalysisTable() {
         <div className="text-center text-zinc-500">Not enough liquidation data for analysis</div>
       )}
 
-      {/* Results Table - only show when we have data */}
+      {/* Visual Results Grid */}
       {!isLoading && !error && data && data.assets && data.assets.length > 0 && (
         <>
+          {/* Legend */}
+          <div className="flex items-center justify-center gap-6 text-xs text-zinc-500 mb-4">
+            <div className="flex items-center gap-2">
+              <div className="w-3 h-3 rounded bg-amber-500"></div>
+              <span>Continuation (momentum)</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-3 h-3 rounded bg-cyan-500"></div>
+              <span>Reversal (mean revert)</span>
+            </div>
+          </div>
 
-      <div className="text-xs text-zinc-600 dark:text-zinc-400">
-        <p>
-          <strong>Continuation:</strong> Price moved &gt;{threshold}% in same direction •
-          <strong> Reversal:</strong> Price moved &gt;{threshold}% in opposite direction
-        </p>
-      </div>
+          {/* Asset Cards Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+            {data.assets.map((asset: any) => {
+              const shortCont = parseFloat(asset.shortLiquidations.continuationPercent) || 0;
+              const shortRev = parseFloat(asset.shortLiquidations.reversalPercent) || 0;
+              const longCont = parseFloat(asset.longLiquidations.continuationPercent) || 0;
+              const longRev = parseFloat(asset.longLiquidations.reversalPercent) || 0;
+              const shortTotal = asset.shortLiquidations.total || 0;
+              const longTotal = asset.longLiquidations.total || 0;
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-zinc-200 dark:border-zinc-800">
-              <th className="text-left py-3 px-4 font-semibold text-zinc-950 dark:text-zinc-50">Asset</th>
-              <th className="text-center py-3 px-4 font-semibold text-zinc-950 dark:text-zinc-50" colSpan={2}>
-                After SHORT Liquidations
-                <div className="text-xs font-normal text-zinc-500">(price was rising)</div>
-              </th>
-              <th className="text-center py-3 px-4 font-semibold text-zinc-950 dark:text-zinc-50" colSpan={2}>
-                After LONG Liquidations
-                <div className="text-xs font-normal text-zinc-500">(price was falling)</div>
-              </th>
-            </tr>
-            <tr className="border-b border-zinc-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-400">
-              <th className="text-left py-2 px-4">Symbol</th>
-              <th className="text-center py-2 px-4">Continuation ↑</th>
-              <th className="text-center py-2 px-4">Reversal ↓</th>
-              <th className="text-center py-2 px-4">Continuation ↓</th>
-              <th className="text-center py-2 px-4">Reversal ↑</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.assets.map((asset: any, idx: number) => {
-              const shortContinuationPct = parseFloat(asset.shortLiquidations.continuationPercent);
-              const shortReversalPct = parseFloat(asset.shortLiquidations.reversalPercent);
-              const longContinuationPct = parseFloat(asset.longLiquidations.continuationPercent);
-              const longReversalPct = parseFloat(asset.longLiquidations.reversalPercent);
-
-              // Color coding for continuation column: green = high continuation (momentum)
-              const getContinuationColor = (continuation: number, reversal: number) => {
-                if (continuation + reversal === 0) return 'text-zinc-400';
-                const ratio = continuation / (continuation + reversal);
-                if (ratio > 0.6) return 'text-green-600 dark:text-green-400 font-semibold';
-                if (ratio < 0.4) return 'text-zinc-600 dark:text-zinc-400';
-                return 'text-zinc-600 dark:text-zinc-400';
-              };
-
-              // Color coding for reversal column: red = high reversal (counter)
-              const getReversalColor = (continuation: number, reversal: number) => {
-                if (continuation + reversal === 0) return 'text-zinc-400';
-                const ratio = reversal / (continuation + reversal);
-                if (ratio > 0.6) return 'text-red-600 dark:text-red-400 font-semibold';
-                if (ratio < 0.4) return 'text-zinc-600 dark:text-zinc-400';
-                return 'text-zinc-600 dark:text-zinc-400';
-              };
+              // Determine dominant behavior for border color
+              const avgReversal = (shortRev + longRev) / 2;
+              const avgContinuation = (shortCont + longCont) / 2;
+              const isStrongReversal = avgReversal > 65;
+              const isStrongContinuation = avgContinuation > 45;
 
               return (
-                <tr key={asset.symbol} className="border-b border-zinc-100 dark:border-zinc-800/50 hover:bg-zinc-50 dark:hover:bg-zinc-800/30">
-                  <td className="py-3 px-4 font-medium text-zinc-950 dark:text-zinc-50">{asset.symbol}</td>
+                <div
+                  key={asset.symbol}
+                  className={`relative p-3 rounded-lg border transition-all hover:scale-105 cursor-pointer group ${
+                    isStrongReversal
+                      ? 'border-cyan-500/50 bg-cyan-500/5'
+                      : isStrongContinuation
+                        ? 'border-amber-500/50 bg-amber-500/5'
+                        : 'border-zinc-700 bg-zinc-900/50'
+                  }`}
+                  title={`${asset.symbol}\nShort Liqs: ${shortTotal} (${shortCont.toFixed(0)}% cont / ${shortRev.toFixed(0)}% rev)\nLong Liqs: ${longTotal} (${longCont.toFixed(0)}% cont / ${longRev.toFixed(0)}% rev)`}
+                >
+                  {/* Asset Symbol */}
+                  <div className="text-sm font-bold text-zinc-100 mb-2 flex items-center justify-between">
+                    <span>{asset.symbol.replace('USDT', '')}</span>
+                    {asset.isTraded && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-lime-400" title="Trading enabled"></span>
+                    )}
+                  </div>
 
-                  {/* SHORT liquidations - Continuation */}
-                  <td className={`text-center py-3 px-4 ${getContinuationColor(asset.shortLiquidations.continuation, asset.shortLiquidations.reversal)}`}>
-                    {asset.shortLiquidations.total > 0 ? (
-                      <>
-                        {shortContinuationPct.toFixed(0)}%
-                        <div className="text-xs text-zinc-500">({asset.shortLiquidations.continuation}/{asset.shortLiquidations.total})</div>
-                      </>
-                    ) : '-'}
-                  </td>
+                  {/* After SHORT liquidations (price was rising) */}
+                  <div className="mb-2">
+                    <div className="text-[10px] text-zinc-500 mb-1 flex justify-between">
+                      <span>SHORT liq</span>
+                      <span className="text-zinc-600">{shortTotal}</span>
+                    </div>
+                    {shortTotal > 0 ? (
+                      <div className="h-4 rounded overflow-hidden flex bg-zinc-800">
+                        <div
+                          className="h-full bg-amber-500 flex items-center justify-center transition-all"
+                          style={{ width: `${shortCont}%` }}
+                        >
+                          {shortCont >= 20 && (
+                            <span className="text-[9px] font-bold text-zinc-900">{shortCont.toFixed(0)}</span>
+                          )}
+                        </div>
+                        <div
+                          className="h-full bg-cyan-500 flex items-center justify-center transition-all"
+                          style={{ width: `${shortRev}%` }}
+                        >
+                          {shortRev >= 20 && (
+                            <span className="text-[9px] font-bold text-zinc-900">{shortRev.toFixed(0)}</span>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-4 rounded bg-zinc-800 flex items-center justify-center">
+                        <span className="text-[9px] text-zinc-600">—</span>
+                      </div>
+                    )}
+                  </div>
 
-                  {/* SHORT liquidations - Reversal */}
-                  <td className={`text-center py-3 px-4 ${getReversalColor(asset.shortLiquidations.continuation, asset.shortLiquidations.reversal)}`}>
-                    {asset.shortLiquidations.total > 0 ? (
-                      <>
-                        {shortReversalPct.toFixed(0)}%
-                        <div className="text-xs text-zinc-500">({asset.shortLiquidations.reversal}/{asset.shortLiquidations.total})</div>
-                      </>
-                    ) : '-'}
-                  </td>
+                  {/* After LONG liquidations (price was falling) */}
+                  <div>
+                    <div className="text-[10px] text-zinc-500 mb-1 flex justify-between">
+                      <span>LONG liq</span>
+                      <span className="text-zinc-600">{longTotal}</span>
+                    </div>
+                    {longTotal > 0 ? (
+                      <div className="h-4 rounded overflow-hidden flex bg-zinc-800">
+                        <div
+                          className="h-full bg-amber-500 flex items-center justify-center transition-all"
+                          style={{ width: `${longCont}%` }}
+                        >
+                          {longCont >= 20 && (
+                            <span className="text-[9px] font-bold text-zinc-900">{longCont.toFixed(0)}</span>
+                          )}
+                        </div>
+                        <div
+                          className="h-full bg-cyan-500 flex items-center justify-center transition-all"
+                          style={{ width: `${longRev}%` }}
+                        >
+                          {longRev >= 20 && (
+                            <span className="text-[9px] font-bold text-zinc-900">{longRev.toFixed(0)}</span>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-4 rounded bg-zinc-800 flex items-center justify-center">
+                        <span className="text-[9px] text-zinc-600">—</span>
+                      </div>
+                    )}
+                  </div>
 
-                  {/* LONG liquidations - Continuation */}
-                  <td className={`text-center py-3 px-4 ${getContinuationColor(asset.longLiquidations.continuation, asset.longLiquidations.reversal)}`}>
-                    {asset.longLiquidations.total > 0 ? (
-                      <>
-                        {longContinuationPct.toFixed(0)}%
-                        <div className="text-xs text-zinc-500">({asset.longLiquidations.continuation}/{asset.longLiquidations.total})</div>
-                      </>
-                    ) : '-'}
-                  </td>
-
-                  {/* LONG liquidations - Reversal */}
-                  <td className={`text-center py-3 px-4 ${getReversalColor(asset.longLiquidations.continuation, asset.longLiquidations.reversal)}`}>
-                    {asset.longLiquidations.total > 0 ? (
-                      <>
-                        {longReversalPct.toFixed(0)}%
-                        <div className="text-xs text-zinc-500">({asset.longLiquidations.reversal}/{asset.longLiquidations.total})</div>
-                      </>
-                    ) : '-'}
-                  </td>
-                </tr>
+                  {/* Hover tooltip with more details */}
+                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 whitespace-nowrap text-xs">
+                    <div className="font-bold text-zinc-100 mb-1">{asset.symbol}</div>
+                    <div className="text-zinc-400">
+                      <div>After SHORT liq: <span className="text-amber-400">{shortCont.toFixed(0)}%↑</span> / <span className="text-cyan-400">{shortRev.toFixed(0)}%↓</span></div>
+                      <div>After LONG liq: <span className="text-amber-400">{longCont.toFixed(0)}%↓</span> / <span className="text-cyan-400">{longRev.toFixed(0)}%↑</span></div>
+                      <div className="text-zinc-500 mt-1">{asset.samplesAnalyzed?.toLocaleString() || 0} samples</div>
+                    </div>
+                  </div>
+                </div>
               );
             })}
-          </tbody>
-        </table>
-      </div>
+          </div>
 
-      <div className="text-xs text-zinc-600 dark:text-zinc-400 mt-4">
-        <p><strong className="text-green-600 dark:text-green-400">Green</strong> = Strong continuation tendency (momentum behavior)</p>
-        <p><strong className="text-red-600 dark:text-red-400">Red</strong> = Strong reversal tendency (counter behavior)</p>
-        <p className="mt-2">Use this data to choose the right strategy mode for each asset</p>
-      </div>
+          {/* Summary insight */}
+          <div className="mt-4 text-xs text-zinc-500 text-center">
+            <span className="text-cyan-400">Cyan-heavy</span> = price tends to reverse after liquidations •
+            <span className="text-amber-400 ml-2">Amber-heavy</span> = price tends to continue
+          </div>
         </>
       )}
     </div>

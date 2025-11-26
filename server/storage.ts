@@ -7,8 +7,6 @@ import {
   type InsertTrade,
   type Position,
   type InsertPosition,
-  type TradingAsset,
-  type InsertTradingAsset,
   type TradingConfig,
   type InsertTradingConfig,
   type AssetStrategyConfig,
@@ -46,12 +44,6 @@ export interface IStorage {
   getPosition(id: string, credentialId?: string): Promise<Position | undefined>;
   createPosition(position: InsertPosition, credentialId?: string): Promise<Position>;
   updatePosition(id: string, position: Partial<InsertPosition>): Promise<Position | undefined>;
-
-  getTradingAssets(): Promise<TradingAsset[]>;
-  getTradingAsset(symbol: string): Promise<TradingAsset | undefined>;
-  upsertTradingAsset(asset: InsertTradingAsset): Promise<TradingAsset>;
-  updateTradingAsset(symbol: string, asset: Partial<InsertTradingAsset>): Promise<TradingAsset | undefined>;
-  getEnabledAssets(): Promise<string[]>;
 
   // Trading Config
   getTradingConfig(credentialId?: string): Promise<TradingConfig | undefined>;

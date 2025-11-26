@@ -18,7 +18,6 @@ export class SignalGenerator {
     strategyConfig: AssetStrategyConfig,
     availableBalance: number,
     totalBalance: number,
-    strategyMode: string = "counter",
     percentileData?: { p50: number }
   ): Promise<TradingSignal | null> {
     const symbol = liquidation.pair;
@@ -26,18 +25,20 @@ export class SignalGenerator {
     const liquidationAmount = parseFloat(liquidation.amount);
     const liquidationSizeUsd = liquidationAmount * liquidationPrice;
 
-    // Determine trading side based on strategy mode
-    const tradingSide = this.determineTradingSide(liquidation.side, strategyMode);
+    // Determine trading side based on per-side strategy from asset config
+    const tradingSide = this.determineTradingSide(liquidation.side, strategyConfig);
 
     // Calculate percentile
     const percentile = await this.calculatePercentile(liquidationSizeUsd, percentileData);
 
     // Calculate position size using DCA strategy with total balance
+    // Use per-side position size if configured, otherwise fall back to default
     const positionSizeUsd = this.calculatePositionSize(
       liquidationSizeUsd,
       percentile,
       totalBalance,
-      strategyConfig
+      strategyConfig,
+      tradingSide
     );
 
     if (positionSizeUsd <= 0) {
@@ -71,45 +72,68 @@ export class SignalGenerator {
 
   /**
    * =========================================================================
-   * Determine trading side based on liquidation and strategy mode
+   * Determine trading side based on liquidation and per-side strategy
    * =========================================================================
    * The liquidation side stored in DB represents the POSITION TYPE that was liquidated:
-   * - "long" = LONG position was liquidated (from SELL order)
-   * - "short" = SHORT position was liquidated (from BUY order)
+   * - "long" = LONG position was liquidated (price was falling)
+   * - "short" = SHORT position was liquidated (price was rising)
    *
-   * Strategy modes:
-   * - COUNTER (default): Trade in the same direction as liquidation
-   *   - Short liquidated → we go SHORT
-   *   - Long liquidated → we go LONG
-   * - MOMENTUM: Trade in the opposite direction of liquidation
-   *   - Short liquidated → we go LONG (momentum up)
-   *   - Long liquidated → we go SHORT (momentum down)
+   * Per-side strategy modes (from asset config):
+   * - longLiquidationStrategy: what to do after LONG liquidation (price falling)
+   *   - "reversal": go LONG (bet price bounces up)
+   *   - "continuation": go SHORT (bet price keeps falling)
+   * - shortLiquidationStrategy: what to do after SHORT liquidation (price rising)
+   *   - "reversal": go SHORT (bet price reverses down)
+   *   - "continuation": go LONG (bet price keeps rising)
+   *
+   * Default: "reversal" if not configured
    * =========================================================================
    */
-  private determineTradingSide(liquidationSide: string, strategyMode: string = "counter"): "LONG" | "SHORT" {
+  private determineTradingSide(
+    liquidationSide: string,
+    strategyConfig: AssetStrategyConfig
+  ): "LONG" | "SHORT" {
     const normalizedSide = liquidationSide.toUpperCase();
-    const isCounter = strategyMode === "counter";
 
     if (normalizedSide === "SHORT") {
-      // Short position was liquidated
-      return isCounter ? "SHORT" : "LONG"; // Counter: SHORT, Momentum: LONG
+      // Short position was liquidated (price was rising)
+      // Use shortLiquidationStrategy from config, default to "reversal"
+      const strategy = strategyConfig.shortLiquidationStrategy || "reversal";
+      return strategy === "reversal" ? "SHORT" : "LONG";
     } else {
-      // Long position was liquidated
-      return isCounter ? "LONG" : "SHORT"; // Counter: LONG, Momentum: SHORT
+      // Long position was liquidated (price was falling)
+      // Use longLiquidationStrategy from config, default to "reversal"
+      const strategy = strategyConfig.longLiquidationStrategy || "reversal";
+      return strategy === "reversal" ? "LONG" : "SHORT";
     }
   }
 
   /**
    * Calculate position size as a simple percentage of account margin
    * Example: 5% of $12,000 account = $600 margin, which at 5x leverage = $3,000 notional
+   *
+   * Supports per-side position sizing:
+   * - longBasePositionSizePercent: override for LONG positions
+   * - shortBasePositionSizePercent: override for SHORT positions
+   * - Falls back to basePositionSizePercent if per-side not set
    */
   private calculatePositionSize(
     liquidationSizeUsd: number,
     percentile: number,
     totalBalance: number,
-    config: AssetStrategyConfig
+    config: AssetStrategyConfig,
+    tradingSide: "LONG" | "SHORT"
   ): number {
-    const basePercent = parseFloat(config.basePositionSizePercent);
+    // Use per-side position size if configured, otherwise fall back to default
+    let basePercent: number;
+    if (tradingSide === "LONG" && config.longBasePositionSizePercent) {
+      basePercent = parseFloat(config.longBasePositionSizePercent);
+    } else if (tradingSide === "SHORT" && config.shortBasePositionSizePercent) {
+      basePercent = parseFloat(config.shortBasePositionSizePercent);
+    } else {
+      basePercent = parseFloat(config.basePositionSizePercent);
+    }
+
     const leverage = config.leverage || 1;
 
     // Simple calculation: position size = account balance * percentage
@@ -188,7 +212,8 @@ export class SignalGenerator {
     percentile: number,
     availableBalance: number,
     config: AssetStrategyConfig,
-    totalBalance: number
+    totalBalance: number,
+    tradingSide: "LONG" | "SHORT"
   ): Promise<number> {
     const currentTotalCost = parseFloat(existingPosition.totalCostUsd);
     const maxPercent = parseFloat(config.maxPositionSizePercent);
@@ -229,7 +254,7 @@ export class SignalGenerator {
     }
 
     // Calculate new position size using total balance for consistent sizing
-    const baseSize = this.calculatePositionSize(liquidationSizeUsd, percentile, totalBalance, config);
+    const baseSize = this.calculatePositionSize(liquidationSizeUsd, percentile, totalBalance, config, tradingSide);
 
     // Apply DCA multiplier for averaging down
     const dcaMultiplier = parseFloat(config.dcaMultiplier);

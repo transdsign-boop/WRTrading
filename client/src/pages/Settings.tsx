@@ -851,6 +851,83 @@ export default function Settings() {
                             />
                           </div>
                         </div>
+                        {/* Per-side strategy configuration */}
+                        <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-zinc-700">
+                          <Label className="text-xs text-zinc-500 mb-2 block">Strategy Mode</Label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <Label className="text-[10px] text-zinc-400">After LONG liq (price ↓)</Label>
+                              <Select
+                                value={strategy.longLiquidationStrategy || "reversal"}
+                                onValueChange={(value) => {
+                                  const updated = [...editedStrategies];
+                                  updated[idx] = {...strategy, longLiquidationStrategy: value};
+                                  setEditedStrategies(updated);
+                                }}
+                              >
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="reversal">Reversal (go LONG ↑)</SelectItem>
+                                  <SelectItem value="continuation">Continuation (go SHORT ↓)</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[10px] text-zinc-400">After SHORT liq (price ↑)</Label>
+                              <Select
+                                value={strategy.shortLiquidationStrategy || "reversal"}
+                                onValueChange={(value) => {
+                                  const updated = [...editedStrategies];
+                                  updated[idx] = {...strategy, shortLiquidationStrategy: value};
+                                  setEditedStrategies(updated);
+                                }}
+                              >
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="reversal">Reversal (go SHORT ↓)</SelectItem>
+                                  <SelectItem value="continuation">Continuation (go LONG ↑)</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          {/* Per-side position sizing */}
+                          <div className="grid grid-cols-2 gap-2 mt-2">
+                            <div className="space-y-1">
+                              <Label className="text-[10px] text-zinc-400">LONG Position % (optional)</Label>
+                              <Input
+                                type="number"
+                                step="0.1"
+                                placeholder={strategy.basePositionSizePercent || "Default"}
+                                value={strategy.longBasePositionSizePercent || ""}
+                                onChange={(e) => {
+                                  const updated = [...editedStrategies];
+                                  updated[idx] = {...strategy, longBasePositionSizePercent: e.target.value || null};
+                                  setEditedStrategies(updated);
+                                }}
+                                className="h-7 text-xs"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[10px] text-zinc-400">SHORT Position % (optional)</Label>
+                              <Input
+                                type="number"
+                                step="0.1"
+                                placeholder={strategy.basePositionSizePercent || "Default"}
+                                value={strategy.shortBasePositionSizePercent || ""}
+                                onChange={(e) => {
+                                  const updated = [...editedStrategies];
+                                  updated[idx] = {...strategy, shortBasePositionSizePercent: e.target.value || null};
+                                  setEditedStrategies(updated);
+                                }}
+                                className="h-7 text-xs"
+                              />
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     ))}
                   </div>

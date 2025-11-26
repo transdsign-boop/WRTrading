@@ -25,7 +25,6 @@ interface TradingConfig {
   id: string;
   enabled: boolean;
   hedgeModeEnabled: boolean;
-  strategyMode: string;
   maxConcurrentPositions: number;
   maxCapitalPerAssetPercent: string;
   globalTakeProfitPercent?: string;
@@ -46,6 +45,10 @@ interface AssetStrategy {
   dcaMultiplier: string;
   maxPositionSizePercent: string;
   cooldownSeconds: number;
+  longLiquidationStrategy: string;
+  shortLiquidationStrategy: string;
+  longBasePositionSizePercent?: string | null;
+  shortBasePositionSizePercent?: string | null;
 }
 
 interface SavedConfig {
@@ -212,6 +215,10 @@ export function StrategyConfig({
     dcaMultiplier: "1.5",
     maxPositionSizePercent: "20",
     cooldownSeconds: 60,
+    longLiquidationStrategy: "reversal",
+    shortLiquidationStrategy: "reversal",
+    longBasePositionSizePercent: null,
+    shortBasePositionSizePercent: null,
   } : null);
 
   // Update local state when global config changes
@@ -269,6 +276,10 @@ export function StrategyConfig({
             dcaMultiplier: localStrategy.dcaMultiplier,
             maxPositionSizePercent: localStrategy.maxPositionSizePercent,
             cooldownSeconds: localStrategy.cooldownSeconds,
+            longLiquidationStrategy: localStrategy.longLiquidationStrategy,
+            shortLiquidationStrategy: localStrategy.shortLiquidationStrategy,
+            longBasePositionSizePercent: localStrategy.longBasePositionSizePercent,
+            shortBasePositionSizePercent: localStrategy.shortBasePositionSizePercent,
             credentialId: selectedCredentialId,
           }),
         }).then((res) => {
@@ -433,29 +444,6 @@ export function StrategyConfig({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="strategy-mode">Strategy Mode</Label>
-              <p className="text-xs text-muted-foreground">
-                Counter: Short when shorts liquidate, Long when longs liquidate<br />
-                Momentum: Long when shorts liquidate, Short when longs liquidate
-              </p>
-              <Select
-                value={localGlobalConfig?.strategyMode ?? globalConfig?.strategyMode ?? "counter"}
-                onValueChange={(strategyMode) => {
-                  setLocalGlobalConfig((prev) => ({ ...prev, strategyMode }));
-                  updateGlobalMutation.mutate({ strategyMode });
-                }}
-              >
-                <SelectTrigger id="strategy-mode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="counter">Counter</SelectItem>
-                  <SelectItem value="momentum">Momentum</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
               <Label htmlFor="max-positions">Max Concurrent Positions</Label>
               <Input
                 id="max-positions"
@@ -499,109 +487,6 @@ export function StrategyConfig({
               </Select>
             </div>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* Saved Configurations */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Saved Configurations</CardTitle>
-          <CardDescription>
-            Save and load trading configurations
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Button
-            onClick={onSaveClick}
-            disabled={!selectedCredentialId}
-            className="w-full"
-          >
-            <Save className="h-4 w-4 mr-2" />
-            Save Current Configuration
-          </Button>
-          {!selectedCredentialId && (
-            <p className="text-xs text-zinc-500">
-              Please select a credential from the dropdown to save its configuration
-            </p>
-          )}
-
-          {savedConfigs.length > 0 && (
-            <>
-              <Separator />
-              <div className="space-y-2">
-                {savedConfigs.map((config) => (
-                  <div
-                    key={config.id}
-                    className="flex items-center justify-between p-2 border border-zinc-300 dark:border-zinc-800 rounded-lg"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-sm text-zinc-950 dark:text-zinc-200 truncate">
-                          {config.name}
-                        </span>
-                        <span className="text-xs text-zinc-500 flex-shrink-0">
-                          {new Date(config.createdAt).toLocaleDateString()}
-                        </span>
-                      </div>
-                      {config.description && (
-                        <div className="text-xs text-zinc-600 dark:text-zinc-500 truncate">
-                          {config.description}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 ml-2">
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => onViewClick?.(config)}
-                              className="h-7 w-7 text-zinc-400 hover:text-zinc-200"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent><p className="text-xs">View</p></TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => onLoadClick?.(config)}
-                              disabled={!selectedCredentialId}
-                              className="h-7 w-7 text-zinc-400 hover:text-zinc-200"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent><p className="text-xs">Load</p></TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => onDeleteClick?.(config.id, config.name)}
-                              className="h-7 w-7 text-zinc-400 hover:text-red-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent><p className="text-xs">Delete</p></TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
         </CardContent>
       </Card>
 
@@ -671,10 +556,26 @@ export function StrategyConfig({
                               )}
                             </div>
                           </div>
-                          <div className="text-sm text-muted-foreground space-y-1">
-                            <div>TP: {strategy.takeProfitPercent}% / SL: {strategy.stopLossPercent}%</div>
-                            <div>Base: {strategy.basePositionSizePercent}% of wallet balance</div>
-                            <div>Max: {strategy.maxPositionSizePercent}% of wallet balance</div>
+                          {/* Strategy indicator */}
+                          <div className="text-xs text-muted-foreground flex items-center gap-2 mb-2">
+                            <span className="text-zinc-500">Strategy:</span>
+                            <span className={`${(strategy.longLiquidationStrategy || 'reversal') === 'reversal' ? 'text-cyan-400' : 'text-amber-400'}`}>
+                              L→{(strategy.longLiquidationStrategy || 'reversal') === 'reversal' ? 'Rev' : 'Cont'}
+                            </span>
+                            <span className="text-zinc-600">|</span>
+                            <span className={`${(strategy.shortLiquidationStrategy || 'reversal') === 'reversal' ? 'text-cyan-400' : 'text-amber-400'}`}>
+                              S→{(strategy.shortLiquidationStrategy || 'reversal') === 'reversal' ? 'Rev' : 'Cont'}
+                            </span>
+                          </div>
+                          {/* Historical Behavior Stats */}
+                          <div className="bg-zinc-900/50 rounded-lg p-2 border border-zinc-800">
+                            <AssetBehaviorStats
+                              symbol={strategy.symbol}
+                              minPercentile={strategy.minLiquidationPercentile}
+                              threshold={strategy.takeProfitPercent}
+                              longStrategy={strategy.longLiquidationStrategy || "reversal"}
+                              shortStrategy={strategy.shortLiquidationStrategy || "reversal"}
+                            />
                           </div>
                         </CardContent>
                       </CollapsibleTrigger>
@@ -905,6 +806,115 @@ export function StrategyConfig({
 
                             <Separator />
 
+                            {/* Per-side strategy configuration */}
+                            <div className="space-y-3">
+                              <Label className="text-sm font-medium">Strategy Mode</Label>
+                              <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center gap-1">
+                                    <Label className="text-xs text-muted-foreground">After LONG liq</Label>
+                                    <ApplyFieldButton
+                                      field="longLiquidationStrategy"
+                                      value={strategy.longLiquidationStrategy || "reversal"}
+                                      label="Long Liq Strategy"
+                                    />
+                                  </div>
+                                  <Select
+                                    value={isSelected ? (localStrategy.longLiquidationStrategy || strategy.longLiquidationStrategy || "reversal") : (strategy.longLiquidationStrategy || "reversal")}
+                                    onValueChange={(value) => {
+                                      updateField("longLiquidationStrategy", value);
+                                      saveField("longLiquidationStrategy", value);
+                                    }}
+                                  >
+                                    <SelectTrigger className="h-8 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="reversal">Reversal (go LONG ↑)</SelectItem>
+                                      <SelectItem value="continuation">Continuation (SHORT ↓)</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                  <p className="text-[10px] text-muted-foreground">When price falling</p>
+                                </div>
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center gap-1">
+                                    <Label className="text-xs text-muted-foreground">After SHORT liq</Label>
+                                    <ApplyFieldButton
+                                      field="shortLiquidationStrategy"
+                                      value={strategy.shortLiquidationStrategy || "reversal"}
+                                      label="Short Liq Strategy"
+                                    />
+                                  </div>
+                                  <Select
+                                    value={isSelected ? (localStrategy.shortLiquidationStrategy || strategy.shortLiquidationStrategy || "reversal") : (strategy.shortLiquidationStrategy || "reversal")}
+                                    onValueChange={(value) => {
+                                      updateField("shortLiquidationStrategy", value);
+                                      saveField("shortLiquidationStrategy", value);
+                                    }}
+                                  >
+                                    <SelectTrigger className="h-8 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="reversal">Reversal (go SHORT ↓)</SelectItem>
+                                      <SelectItem value="continuation">Continuation (LONG ↑)</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                  <p className="text-[10px] text-muted-foreground">When price rising</p>
+                                </div>
+                              </div>
+
+                              {/* Per-side position sizing */}
+                              <div className="mt-3 pt-3 border-t border-muted">
+                                <Label className="text-xs text-muted-foreground mb-2 block">Position Size Override (optional)</Label>
+                                <div className="grid grid-cols-2 gap-3">
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-1">
+                                      <Label className="text-xs text-muted-foreground">LONG Position %</Label>
+                                      <ApplyFieldButton
+                                        field="longBasePositionSizePercent"
+                                        value={strategy.longBasePositionSizePercent || ""}
+                                        label="Long Position Size"
+                                      />
+                                    </div>
+                                    <Input
+                                      type="number"
+                                      step="0.1"
+                                      min="0"
+                                      placeholder={strategy.basePositionSizePercent || "Use default"}
+                                      value={isSelected ? (localStrategy.longBasePositionSizePercent || "") : (strategy.longBasePositionSizePercent || "")}
+                                      onChange={(e) => updateField("longBasePositionSizePercent", e.target.value || null)}
+                                      onBlur={(e) => saveField("longBasePositionSizePercent", e.target.value || null)}
+                                      className="h-8 text-sm"
+                                    />
+                                  </div>
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-1">
+                                      <Label className="text-xs text-muted-foreground">SHORT Position %</Label>
+                                      <ApplyFieldButton
+                                        field="shortBasePositionSizePercent"
+                                        value={strategy.shortBasePositionSizePercent || ""}
+                                        label="Short Position Size"
+                                      />
+                                    </div>
+                                    <Input
+                                      type="number"
+                                      step="0.1"
+                                      min="0"
+                                      placeholder={strategy.basePositionSizePercent || "Use default"}
+                                      value={isSelected ? (localStrategy.shortBasePositionSizePercent || "") : (strategy.shortBasePositionSizePercent || "")}
+                                      onChange={(e) => updateField("shortBasePositionSizePercent", e.target.value || null)}
+                                      onBlur={(e) => saveField("shortBasePositionSizePercent", e.target.value || null)}
+                                      className="h-8 text-sm"
+                                    />
+                                  </div>
+                                </div>
+                                <p className="text-[10px] text-muted-foreground mt-1">Leave empty to use default Base Position %</p>
+                              </div>
+                            </div>
+
+                            <Separator />
+
                             <Button
                               onClick={() => applyToAllMutation.mutate()}
                               disabled={applyToAllMutation.isPending || enabledAssets.length === 0 || !isSelected}
@@ -939,6 +949,312 @@ export function StrategyConfig({
           )}
         </CardContent>
       </Card>
+
+      {/* Saved Configurations - Collapsible */}
+      <Collapsible>
+        <Card>
+          <CollapsibleTrigger asChild>
+            <CardHeader className="cursor-pointer hover:bg-zinc-800/30 transition-colors">
+              <CardTitle className="flex items-center justify-between">
+                <span>Saved Configurations</span>
+                <div className="flex items-center gap-2">
+                  {savedConfigs.length > 0 && (
+                    <Badge variant="secondary" className="text-xs">
+                      {savedConfigs.length}
+                    </Badge>
+                  )}
+                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                </div>
+              </CardTitle>
+              <CardDescription>
+                Save and load trading configurations
+              </CardDescription>
+            </CardHeader>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <CardContent className="space-y-4 pt-0">
+              <Button
+                onClick={onSaveClick}
+                disabled={!selectedCredentialId}
+                className="w-full"
+              >
+                <Save className="h-4 w-4 mr-2" />
+                Save Current Configuration
+              </Button>
+              {!selectedCredentialId && (
+                <p className="text-xs text-zinc-500">
+                  Please select a credential from the dropdown to save its configuration
+                </p>
+              )}
+
+              {savedConfigs.length > 0 && (
+                <>
+                  <Separator />
+                  <div className="space-y-2">
+                    {savedConfigs.map((config) => (
+                      <div
+                        key={config.id}
+                        className="flex items-center justify-between p-2 border border-zinc-300 dark:border-zinc-800 rounded-lg"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-sm text-zinc-950 dark:text-zinc-200 truncate">
+                              {config.name}
+                            </span>
+                            <span className="text-xs text-zinc-500 flex-shrink-0">
+                              {new Date(config.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                          {config.description && (
+                            <div className="text-xs text-zinc-600 dark:text-zinc-500 truncate">
+                              {config.description}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 ml-2">
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => onViewClick?.(config)}
+                                  className="h-7 w-7 text-zinc-400 hover:text-zinc-200"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent><p className="text-xs">View</p></TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => onLoadClick?.(config)}
+                                  disabled={!selectedCredentialId}
+                                  className="h-7 w-7 text-zinc-400 hover:text-zinc-200"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent><p className="text-xs">Load</p></TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => onDeleteClick?.(config.id, config.name)}
+                                  className="h-7 w-7 text-zinc-400 hover:text-red-400"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent><p className="text-xs">Delete</p></TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </CollapsibleContent>
+        </Card>
+      </Collapsible>
+    </div>
+  );
+}
+
+// Component to display historical behavior for a single asset
+function AssetBehaviorStats({
+  symbol,
+  minPercentile,
+  threshold,
+  longStrategy,
+  shortStrategy
+}: {
+  symbol: string;
+  minPercentile: number;
+  threshold: string;
+  longStrategy: string;
+  shortStrategy: string;
+}) {
+  // Read the time filter from localStorage (synced with Stats page)
+  const daysBack = parseInt(localStorage.getItem('momentumDaysBack') || '0');
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["asset-behavior", symbol, minPercentile, threshold, daysBack],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        minPercentile: minPercentile.toString(),
+        threshold: threshold
+      });
+      if (daysBack > 0) {
+        params.append('daysBack', daysBack.toString());
+      }
+      const res = await fetch(`/api/liquidations/asset-behavior/${symbol}?${params}`);
+      if (!res.ok) throw new Error("Failed to fetch behavior data");
+      return res.json();
+    },
+    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+    gcTime: 10 * 60 * 1000,
+  });
+
+  if (isLoading) {
+    return (
+      <div className="text-xs text-muted-foreground text-center py-2">
+        Loading historical data...
+      </div>
+    );
+  }
+
+  if (!data || data.samplesAnalyzed === 0) {
+    return (
+      <div className="text-xs text-muted-foreground text-center py-2">
+        No historical data available for these settings
+      </div>
+    );
+  }
+
+  const shortRevPct = parseFloat(data.shortLiquidations.reversalPercent) || 0;
+  const shortContPct = parseFloat(data.shortLiquidations.continuationPercent) || 0;
+  const longRevPct = parseFloat(data.longLiquidations.reversalPercent) || 0;
+  const longContPct = parseFloat(data.longLiquidations.continuationPercent) || 0;
+
+  // Determine if user's strategy matches the dominant historical behavior
+  const longDominant = longRevPct > longContPct ? "reversal" : "continuation";
+  const shortDominant = shortRevPct > shortContPct ? "reversal" : "continuation";
+  const longMatches = longStrategy === longDominant;
+  const shortMatches = shortStrategy === shortDominant;
+
+  // Format time range for display
+  const timeRangeText = daysBack > 0
+    ? daysBack === 1 ? '24h' : `${daysBack}d`
+    : 'all time';
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-muted-foreground">
+          Historical (top {100 - minPercentile}%, ≥{threshold}% moves, {timeRangeText})
+        </span>
+        <span className="text-[10px] text-muted-foreground">
+          {data.samplesAnalyzed} samples
+        </span>
+      </div>
+
+      {/* After LONG liquidation */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="text-muted-foreground">After LONG liq:</span>
+          <span className="text-muted-foreground">({data.longLiquidations.total})</span>
+        </div>
+        {data.longLiquidations.total > 0 ? (
+          <div className="flex items-center gap-1">
+            <div className="flex-1 h-5 rounded overflow-hidden flex bg-zinc-800">
+              <div
+                className={`h-full flex items-center justify-center transition-all ${
+                  longStrategy === "reversal" ? "bg-cyan-500" : "bg-cyan-500/40"
+                }`}
+                style={{ width: `${longRevPct}%` }}
+              >
+                {longRevPct >= 15 && (
+                  <span className={`text-[9px] font-bold ${longStrategy === "reversal" ? "text-zinc-900" : "text-zinc-300"}`}>
+                    {longRevPct.toFixed(0)}%
+                  </span>
+                )}
+              </div>
+              <div
+                className={`h-full flex items-center justify-center transition-all ${
+                  longStrategy === "continuation" ? "bg-amber-500" : "bg-amber-500/40"
+                }`}
+                style={{ width: `${longContPct}%` }}
+              >
+                {longContPct >= 15 && (
+                  <span className={`text-[9px] font-bold ${longStrategy === "continuation" ? "text-zinc-900" : "text-zinc-300"}`}>
+                    {longContPct.toFixed(0)}%
+                  </span>
+                )}
+              </div>
+            </div>
+            {longMatches ? (
+              <span className="text-green-500 text-xs" title="Your strategy matches historical tendency">✓</span>
+            ) : (
+              <span className="text-amber-500 text-xs" title="Your strategy differs from historical tendency">!</span>
+            )}
+          </div>
+        ) : (
+          <div className="h-5 rounded bg-zinc-800 flex items-center justify-center">
+            <span className="text-[9px] text-zinc-600">—</span>
+          </div>
+        )}
+      </div>
+
+      {/* After SHORT liquidation */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="text-muted-foreground">After SHORT liq:</span>
+          <span className="text-muted-foreground">({data.shortLiquidations.total})</span>
+        </div>
+        {data.shortLiquidations.total > 0 ? (
+          <div className="flex items-center gap-1">
+            <div className="flex-1 h-5 rounded overflow-hidden flex bg-zinc-800">
+              <div
+                className={`h-full flex items-center justify-center transition-all ${
+                  shortStrategy === "reversal" ? "bg-cyan-500" : "bg-cyan-500/40"
+                }`}
+                style={{ width: `${shortRevPct}%` }}
+              >
+                {shortRevPct >= 15 && (
+                  <span className={`text-[9px] font-bold ${shortStrategy === "reversal" ? "text-zinc-900" : "text-zinc-300"}`}>
+                    {shortRevPct.toFixed(0)}%
+                  </span>
+                )}
+              </div>
+              <div
+                className={`h-full flex items-center justify-center transition-all ${
+                  shortStrategy === "continuation" ? "bg-amber-500" : "bg-amber-500/40"
+                }`}
+                style={{ width: `${shortContPct}%` }}
+              >
+                {shortContPct >= 15 && (
+                  <span className={`text-[9px] font-bold ${shortStrategy === "continuation" ? "text-zinc-900" : "text-zinc-300"}`}>
+                    {shortContPct.toFixed(0)}%
+                  </span>
+                )}
+              </div>
+            </div>
+            {shortMatches ? (
+              <span className="text-green-500 text-xs" title="Your strategy matches historical tendency">✓</span>
+            ) : (
+              <span className="text-amber-500 text-xs" title="Your strategy differs from historical tendency">!</span>
+            )}
+          </div>
+        ) : (
+          <div className="h-5 rounded bg-zinc-800 flex items-center justify-center">
+            <span className="text-[9px] text-zinc-600">—</span>
+          </div>
+        )}
+      </div>
+
+      {/* Legend */}
+      <div className="flex items-center justify-center gap-4 text-[9px] text-muted-foreground pt-1">
+        <div className="flex items-center gap-1">
+          <div className="w-2 h-2 rounded bg-cyan-500"></div>
+          <span>Reversal</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <div className="w-2 h-2 rounded bg-amber-500"></div>
+          <span>Continuation</span>
+        </div>
+      </div>
     </div>
   );
 }

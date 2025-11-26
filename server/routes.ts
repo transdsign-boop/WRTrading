@@ -696,8 +696,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Handle "ALL" composite - aggregate multiple symbols
       let symbolsToAnalyze: string[] = [symbol];
       if (symbol === "ALL") {
-        // Get enabled trading assets
-        const enabledSymbols = await storage.getEnabledAssets();
+        // Get enabled trading strategies
+        const enabledStrategies = await storage.getEnabledStrategyConfigs();
+        const enabledSymbols = enabledStrategies.map(s => s.symbol);
         symbolsToAnalyze = enabledSymbols.length > 0 ? enabledSymbols : ["BTCUSDT"];
       }
 
@@ -999,71 +1000,124 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       // Get parameters from query
       const threshold = parseFloat(req.query.threshold as string) || 0.2;
-      const selectedSymbol = req.query.symbol as string | undefined;
+      const selectedSymbol = req.query.symbol as string | undefined; // Single symbol (legacy)
+      const selectedSymbols = req.query.symbols as string | undefined; // Comma-separated symbols (new)
       const minPercentile = parseFloat(req.query.minPercentile as string) || 0;
       const maxPercentile = parseFloat(req.query.maxPercentile as string) || 100;
+      const daysBackRaw = req.query.daysBack as string | undefined;
+      const daysBack = daysBackRaw ? parseInt(daysBackRaw) : 0; // 0 = all time
+
+      // Parse symbols - support both single symbol and comma-separated list
+      let symbolFilter: string[] = [];
+      if (selectedSymbols) {
+        symbolFilter = selectedSymbols.split(',').map(s => s.trim()).filter(s => s);
+      } else if (selectedSymbol && selectedSymbol !== 'ALL') {
+        symbolFilter = [selectedSymbol];
+      }
 
       // Fetch all liquidations from database
       let allLiquidations = await storage.getLiquidationEvents();
 
-      // Filter by percentile range
-      if (minPercentile > 0 || maxPercentile < 100) {
-        allLiquidations = allLiquidations.filter(liq => {
-          const pct = liq.percentile ?? 50;
-          return pct >= minPercentile && pct <= maxPercentile;
-        });
+      // Apply time filter if specified
+      if (daysBack > 0) {
+        const cutoffTime = Date.now() - (daysBack * 24 * 60 * 60 * 1000);
+        allLiquidations = allLiquidations.filter(liq => new Date(liq.timestamp).getTime() >= cutoffTime);
+        console.log(`Filtered to ${allLiquidations.length} liquidations from last ${daysBack} days`);
       }
 
       if (allLiquidations.length < 10) {
         return res.json({ assets: [], totalAnalyzed: 0, threshold });
       }
 
+      // Add USD value to each liquidation
+      const liquidationsWithUsd = allLiquidations.map(liq => ({
+        ...liq,
+        usdValue: parseFloat(liq.amount) * parseFloat(liq.price)
+      }));
+
       // Get active credential for API access to fetch price data
       const activeCredential = await getActiveCredential();
       const asterClient = new AsterClient(activeCredential);
 
-      // Group by asset (pair) - keep full liquidation objects for cache lookup
+      // Group by asset (pair) FIRST, then calculate percentiles per-asset
+      // This matches the per-asset behavior endpoint calculation
+      const assetDataRaw: Record<string, {
+        symbol: string;
+        liquidations: Array<LiquidationEvent & { usdValue: number }>;
+      }> = {};
+
+      // Organize liquidations by asset
+      liquidationsWithUsd.forEach(liq => {
+        if (!assetDataRaw[liq.pair]) {
+          assetDataRaw[liq.pair] = {
+            symbol: liq.pair,
+            liquidations: []
+          };
+        }
+        assetDataRaw[liq.pair].liquidations.push(liq);
+      });
+
+      // Now calculate percentiles PER ASSET and filter
       const assetData: Record<string, {
         symbol: string;
         liquidations: Array<LiquidationEvent>;
       }> = {};
 
-      // Organize liquidations by asset
-      allLiquidations.forEach(liq => {
-        if (!assetData[liq.pair]) {
-          assetData[liq.pair] = {
-            symbol: liq.pair,
-            liquidations: []
+      for (const [pair, data] of Object.entries(assetDataRaw)) {
+        // Sort this asset's liquidations by USD value to calculate percentiles within this asset
+        const sortedByUsd = [...data.liquidations].sort((a, b) => a.usdValue - b.usdValue);
+        const totalCount = sortedByUsd.length;
+
+        // Assign percentile to each liquidation based on its position within this asset
+        const usdToPercentile = new Map<string, number>();
+        sortedByUsd.forEach((liq, idx) => {
+          const percentile = (idx / totalCount) * 100;
+          usdToPercentile.set(liq.id, percentile);
+        });
+
+        // Filter by percentile range (per-asset percentiles)
+        const filteredLiquidations = data.liquidations.filter(liq => {
+          const pct = usdToPercentile.get(liq.id) ?? 50;
+          return pct >= minPercentile && pct <= maxPercentile;
+        });
+
+        if (filteredLiquidations.length > 0) {
+          assetData[pair] = {
+            symbol: pair,
+            liquidations: filteredLiquidations
           };
         }
+      }
 
-        assetData[liq.pair].liquidations.push(liq);
-      });
+      const totalFiltered = Object.values(assetData).reduce((sum, d) => sum + d.liquidations.length, 0);
+      console.log(`Filtered to ${totalFiltered} liquidations using per-asset percentile range ${minPercentile}-${maxPercentile}`);
 
       // Analyze each asset
       const analysisResults = [];
       const lookAheadMinutes = 15;
 
       // Get list of traded assets for grouping
-      const tradedAssets = await storage.getEnabledAssets();
-      const tradedAssetsSet = new Set(tradedAssets);
+      const enabledStrategies = await storage.getEnabledStrategyConfigs();
+      const tradedAssetsSet = new Set(enabledStrategies.map(s => s.symbol));
 
       // Determine which assets to analyze
       let assetsToAnalyze: Array<[string, typeof assetData[string]]>;
-      if (selectedSymbol && selectedSymbol !== 'ALL') {
-        // Single asset mode: analyze ALL liquidations for the selected asset
-        if (!assetData[selectedSymbol]) {
+      if (symbolFilter.length > 0) {
+        // Specific assets mode: analyze ALL liquidations for selected assets
+        const validSymbols = symbolFilter.filter(s => assetData[s]);
+        if (validSymbols.length === 0) {
           return res.json({
             assets: [],
             totalAnalyzed: 0,
             threshold,
-            message: `No liquidations found for ${selectedSymbol}`
+            message: `No liquidations found for ${symbolFilter.join(', ')}`
           });
         }
-        assetsToAnalyze = [[selectedSymbol, assetData[selectedSymbol]]];
-        console.log(`Analyzing ALL liquidations for ${selectedSymbol} (${assetData[selectedSymbol].liquidations.length} total)...`);
+        assetsToAnalyze = validSymbols.map(s => [s, assetData[s]] as [string, typeof assetData[string]]);
+        const totalLiqs = assetsToAnalyze.reduce((sum, [_, data]) => sum + data.liquidations.length, 0);
+        console.log(`Analyzing ALL liquidations for ${validSymbols.join(', ')} (${totalLiqs} total)...`);
       } else {
-        // Multi-asset mode: top 30 with sampling
+        // All assets mode: top 30 with sampling
         assetsToAnalyze = Object.entries(assetData)
           .sort((a, b) => b[1].liquidations.length - a[1].liquidations.length)
           .slice(0, 30);
@@ -1094,8 +1148,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         // If we have sufficient cache, process ALL cached entries (no sampling)
         // Otherwise, sample to avoid long API wait times
-        const singleAssetMode = selectedSymbol && selectedSymbol !== 'ALL';
-        const shouldProcessAll = singleAssetMode || hasSufficientCache;
+        // Process all when specific assets are selected (symbolFilter) or when we have sufficient cache
+        const specificAssetsMode = symbolFilter.length > 0;
+        const shouldProcessAll = specificAssetsMode || hasSufficientCache;
         const sampleRate = shouldProcessAll ? 1 : Math.max(1, Math.floor(data.liquidations.length / 100));
 
         for (let i = 0; i < data.liquidations.length; i += sampleRate) {
@@ -1156,6 +1211,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 minChangePercent: minChangePercent.toFixed(4),
                 lookAheadMinutes
               });
+
+              // Small delay to avoid rate limiting (only for API calls)
+              await new Promise(resolve => setTimeout(resolve, 50));
             }
 
             if (currentSide === 'SHORT') {
@@ -1185,9 +1243,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
             console.warn(`Failed to fetch candles for ${pair}:`, err.message);
             continue;
           }
-
-          // Small delay to avoid rate limiting
-          await new Promise(resolve => setTimeout(resolve, 50));
         }
 
         const shortTotal = data.liquidations.filter(l => l.side === 'SHORT').length;
@@ -1230,10 +1285,149 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lookAheadMinutes,
         threshold,
         minPercentile,
-        maxPercentile
+        maxPercentile,
+        daysBack
       });
     } catch (error: any) {
       console.error("❌ Error analyzing momentum:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/liquidations/asset-behavior/:symbol - Get behavior stats for a single asset
+  // Uses cached momentum data, filtered by minPercentile and threshold (TP%)
+  app.get("/api/liquidations/asset-behavior/:symbol", async (req, res) => {
+    try {
+      const symbol = req.params.symbol.toUpperCase();
+      const minPercentile = parseFloat(req.query.minPercentile as string) || 0;
+      const threshold = parseFloat(req.query.threshold as string) || 0.2;
+      const daysBack = parseInt(req.query.daysBack as string) || 0; // 0 = all time
+
+      // Get all liquidations for this symbol
+      let allLiquidations = await storage.getLiquidationEvents();
+
+      // Apply time filter if specified
+      if (daysBack > 0) {
+        const cutoffTime = Date.now() - (daysBack * 24 * 60 * 60 * 1000);
+        allLiquidations = allLiquidations.filter(liq => new Date(liq.timestamp).getTime() >= cutoffTime);
+      }
+
+      const symbolLiquidations = allLiquidations.filter(l => l.pair === symbol);
+
+      if (symbolLiquidations.length === 0) {
+        return res.json({
+          symbol,
+          shortLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
+          longLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
+          samplesAnalyzed: 0,
+          totalLiquidations: 0,
+          minPercentile,
+          threshold
+        });
+      }
+
+      // Calculate percentile for each liquidation based on USD size (within this symbol)
+      const liquidationsWithUsd = symbolLiquidations.map(liq => ({
+        ...liq,
+        usdValue: parseFloat(liq.amount) * parseFloat(liq.price)
+      }));
+
+      const sortedByUsd = [...liquidationsWithUsd].sort((a, b) => a.usdValue - b.usdValue);
+      const totalCount = sortedByUsd.length;
+
+      const usdToPercentile = new Map<string, number>();
+      sortedByUsd.forEach((liq, idx) => {
+        const percentile = (idx / totalCount) * 100;
+        usdToPercentile.set(liq.id, percentile);
+      });
+
+      // Filter by percentile
+      const filteredLiquidations = minPercentile > 0
+        ? liquidationsWithUsd.filter(liq => (usdToPercentile.get(liq.id) ?? 0) >= minPercentile)
+        : liquidationsWithUsd;
+
+      if (filteredLiquidations.length === 0) {
+        return res.json({
+          symbol,
+          shortLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
+          longLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
+          samplesAnalyzed: 0,
+          totalLiquidations: symbolLiquidations.length,
+          minPercentile,
+          threshold
+        });
+      }
+
+      // Get cached momentum data for these liquidations
+      const liquidationIds = filteredLiquidations.map(l => l.id);
+      const cacheMap = await storage.getMomentumAnalysisCacheBatch(liquidationIds);
+
+      let shortContinuation = 0, shortReversal = 0;
+      let longContinuation = 0, longReversal = 0;
+      let analyzed = 0;
+
+      for (const liq of filteredLiquidations) {
+        const cached = cacheMap.get(liq.id);
+        if (!cached) continue;
+
+        const maxChangePercent = parseFloat(cached.maxChangePercent);
+        const minChangePercent = parseFloat(cached.minChangePercent);
+        const side = liq.side.toUpperCase();
+
+        if (side === 'SHORT') {
+          // SHORT liquidated means price was going UP
+          // Continuation = price went UP >threshold%
+          // Reversal = price went DOWN >threshold%
+          if (maxChangePercent > threshold) {
+            shortContinuation++;
+            analyzed++;
+          } else if (minChangePercent < -threshold) {
+            shortReversal++;
+            analyzed++;
+          }
+        } else {
+          // LONG liquidated means price was going DOWN
+          // Continuation = price went DOWN >threshold%
+          // Reversal = price went UP >threshold%
+          if (minChangePercent < -threshold) {
+            longContinuation++;
+            analyzed++;
+          } else if (maxChangePercent > threshold) {
+            longReversal++;
+            analyzed++;
+          }
+        }
+      }
+
+      const totalShort = shortContinuation + shortReversal;
+      const totalLong = longContinuation + longReversal;
+
+      res.json({
+        symbol,
+        shortLiquidations: {
+          continuation: shortContinuation,
+          reversal: shortReversal,
+          total: totalShort,
+          continuationPercent: totalShort > 0 ? (shortContinuation / totalShort * 100).toFixed(1) : '0',
+          reversalPercent: totalShort > 0 ? (shortReversal / totalShort * 100).toFixed(1) : '0'
+        },
+        longLiquidations: {
+          continuation: longContinuation,
+          reversal: longReversal,
+          total: totalLong,
+          continuationPercent: totalLong > 0 ? (longContinuation / totalLong * 100).toFixed(1) : '0',
+          reversalPercent: totalLong > 0 ? (longReversal / totalLong * 100).toFixed(1) : '0'
+        },
+        samplesAnalyzed: analyzed,
+        totalLiquidations: symbolLiquidations.length,
+        filteredLiquidations: filteredLiquidations.length,
+        cachedLiquidations: cacheMap.size,
+        minPercentile,
+        threshold,
+        daysBack
+      });
+    } catch (error: any) {
+      console.error("❌ Error fetching asset behavior:", error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -1412,70 +1606,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({
         message: error.message || "Failed to seed liquidations",
       });
-    }
-  });
-
-  // GET /api/trading-assets - Get all trading assets
-  app.get("/api/trading-assets", async (req, res) => {
-    try {
-      const assets = await storage.getTradingAssets();
-      res.json(assets);
-    } catch (error: any) {
-      console.error("Error fetching trading assets:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // GET /api/trading-assets/enabled - Get enabled assets only
-  app.get("/api/trading-assets/enabled", async (req, res) => {
-    try {
-      const enabledSymbols = await storage.getEnabledAssets();
-      res.json(enabledSymbols);
-    } catch (error: any) {
-      console.error("Error fetching enabled assets:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // POST /api/trading-assets - Upsert trading asset
-  app.post("/api/trading-assets", async (req, res) => {
-    try {
-      const { symbol, isEnabled } = req.body;
-
-      if (!symbol) {
-        return res.status(400).json({ message: "Symbol is required" });
-      }
-
-      const asset = await storage.upsertTradingAsset({
-        symbol: symbol.toUpperCase(),
-        isEnabled: isEnabled ?? true,
-      });
-
-      res.json(asset);
-    } catch (error: any) {
-      console.error("Error upserting trading asset:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // PATCH /api/trading-assets/:symbol - Update trading asset
-  app.patch("/api/trading-assets/:symbol", async (req, res) => {
-    try {
-      const { symbol } = req.params;
-      const { isEnabled } = req.body;
-
-      const asset = await storage.updateTradingAsset(symbol.toUpperCase(), {
-        isEnabled,
-      });
-
-      if (!asset) {
-        return res.status(404).json({ message: "Asset not found" });
-      }
-
-      res.json(asset);
-    } catch (error: any) {
-      console.error("Error updating trading asset:", error);
-      res.status(500).json({ message: error.message });
     }
   });
 

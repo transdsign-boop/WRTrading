@@ -298,9 +298,8 @@ export class TradingEngine {
         return;
       }
 
-      // 2. Get trading config for strategy mode
+      // 2. Get trading config
       const tradingConfig = await storage.getTradingConfig(this.credentialId!);
-      const strategyMode = tradingConfig?.strategyMode ?? "counter";
 
       // 3. Get available balance from account
       if (!this.asterClient) {
@@ -323,8 +322,7 @@ export class TradingEngine {
         liquidation,
         strategyConfig,
         availableBalance,
-        totalBalance,
-        strategyMode
+        totalBalance
       );
 
       if (!signal) {
@@ -461,8 +459,15 @@ export class TradingEngine {
             await new Promise(resolve => setTimeout(resolve, entryDelayMinutes * 60 * 1000));
           }
 
-          // Wait for 1-minute candle close (only in counter mode, momentum enters immediately)
-          if (strategyMode === "counter") {
+          // Wait for 1-minute candle close (only in reversal mode, continuation enters immediately)
+          // Determine the strategy mode for this specific liquidation side
+          const liqSide = liquidation.side.toUpperCase();
+          const perSideStrategy = liqSide === "SHORT"
+            ? (strategyConfig.shortLiquidationStrategy || "reversal")
+            : (strategyConfig.longLiquidationStrategy || "reversal");
+          const isReversalMode = perSideStrategy === "reversal";
+
+          if (isReversalMode) {
             const now = Date.now();
             const msUntilCandleClose = 60000 - (now % 60000);
             if (msUntilCandleClose > 1000) { // Only wait if more than 1 second until close
@@ -623,14 +628,16 @@ export class TradingEngine {
    */
   private async executeDca(existingPosition: any, signal: any, availableBalance: number, totalBalance: number): Promise<void> {
     try {
-      // Calculate DCA size
+      // Calculate DCA size - use existing position's side for per-side position sizing
+      // (should match signal.side since we only DCA when sides match)
       const dcaSize = await signalGenerator.calculateDcaSize(
         existingPosition,
         signal.liquidationSizeUsd,
         signal.percentile,
         availableBalance,
         signal.strategyConfig,
-        totalBalance
+        totalBalance,
+        existingPosition.side as "LONG" | "SHORT"
       );
 
       if (dcaSize <= 0) {

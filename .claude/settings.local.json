@@ -78,7 +78,11 @@
       "Bash(node /tmp/analyze-trades.js:*)",
       "Bash(node /tmp/check-eth.js:*)",
       "Bash(node /tmp/find-big-pnl.js:*)",
-      "Bash(psql:*)"
+      "Bash(psql:*)",
+      "Bash(time curl -s \"http://localhost:5000/api/liquidations/momentum-analysis?symbol=BTCUSDT\")",
+      "Bash(timeout 60 curl:*)",
+      "Bash(time curl:*)",
+      "Bash(jq:*)"
     ],
     "deny": [],
     "ask": []

@@ -86,6 +86,14 @@ export const assetStrategyConfig = pgTable("asset_strategy_config", {
   dcaMultiplier: decimal("dca_multiplier", { precision: 5, scale: 2 }).notNull().default("1.5"),
   maxPositionSizePercent: decimal("max_position_size_percent", { precision: 5, scale: 2 }).notNull().default("20"), // 20% of available balance
   cooldownSeconds: integer("cooldown_seconds").notNull().default(60),
+  // Per-side strategy: "reversal" or "continuation"
+  // After LONG liquidation (price falling): reversal=go LONG, continuation=go SHORT
+  longLiquidationStrategy: text("long_liquidation_strategy").notNull().default("reversal"),
+  // After SHORT liquidation (price rising): reversal=go SHORT, continuation=go LONG
+  shortLiquidationStrategy: text("short_liquidation_strategy").notNull().default("reversal"),
+  // Per-side position sizing (optional, falls back to basePositionSizePercent if not set)
+  longBasePositionSizePercent: decimal("long_base_position_size_percent", { precision: 5, scale: 2 }),
+  shortBasePositionSizePercent: decimal("short_base_position_size_percent", { precision: 5, scale: 2 }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -135,14 +143,6 @@ export const trades = pgTable("trades", {
   errorMessage: text("error_message"),
   closeReason: text("close_reason"), // Optional reason for closing a position
   executedAt: timestamp("executed_at").notNull().defaultNow(),
-});
-
-export const tradingAssets = pgTable("trading_assets", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  symbol: text("symbol").notNull().unique(),
-  isEnabled: boolean("is_enabled").notNull().default(true),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
 export const errorLogs = pgTable("error_logs", {
@@ -250,12 +250,6 @@ export const insertTradeSchema = createInsertSchema(trades).omit({
   executedAt: true,
 });
 
-export const insertTradingAssetSchema = createInsertSchema(tradingAssets).omit({
-  id: true,
-  createdAt: true,
-  updatedAt: true,
-});
-
 export const insertErrorLogSchema = createInsertSchema(errorLogs).omit({
   id: true,
 }).partial({
@@ -304,9 +298,6 @@ export type Position = typeof positions.$inferSelect;
 
 export type InsertTrade = z.infer<typeof insertTradeSchema>;
 export type Trade = typeof trades.$inferSelect;
-
-export type InsertTradingAsset = z.infer<typeof insertTradingAssetSchema>;
-export type TradingAsset = typeof tradingAssets.$inferSelect;
 
 export type InsertBalanceSnapshot = z.infer<typeof insertBalanceSnapshotSchema>;
 export type BalanceSnapshot = typeof balanceSnapshots.$inferSelect;

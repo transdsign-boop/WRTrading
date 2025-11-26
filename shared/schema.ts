@@ -202,6 +202,16 @@ export const incomeHistory = pgTable("income_history", {
   timestamp: timestamp("timestamp").notNull(),
 });
 
+// User preferences - store UI settings that sync across dev/published versions
+export const userPreferences = pgTable("user_preferences", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  key: text("key").notNull(), // Preference key (e.g., 'selectedCredentialId', 'momentumThreshold')
+  value: text("value").notNull(), // JSON-encoded value
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [
+  { unique: uniqueIndex("user_preferences_key_idx").on(table.key) }
+]);
+
 // Saved configurations - save/load trading configs and strategies
 export const savedConfigurations = pgTable("saved_configurations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -281,6 +291,11 @@ export const insertIncomeHistorySchema = createInsertSchema(incomeHistory).omit(
   id: true,
 });
 
+export const insertUserPreferenceSchema = createInsertSchema(userPreferences).omit({
+  id: true,
+  updatedAt: true,
+});
+
 export type InsertApiCredential = z.infer<typeof insertApiCredentialSchema>;
 export type ApiCredential = typeof apiCredentials.$inferSelect;
 
@@ -313,6 +328,9 @@ export type InvestorAllocation = typeof investorAllocations.$inferSelect;
 
 export type InsertIncomeHistory = z.infer<typeof insertIncomeHistorySchema>;
 export type IncomeHistory = typeof incomeHistory.$inferSelect;
+
+export type InsertUserPreference = z.infer<typeof insertUserPreferenceSchema>;
+export type UserPreference = typeof userPreferences.$inferSelect;
 
 export const insertSavedConfigurationSchema = createInsertSchema(savedConfigurations).omit({
   id: true,

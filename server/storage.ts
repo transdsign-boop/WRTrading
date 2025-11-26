@@ -23,6 +23,7 @@ import {
   type InsertMomentumAnalysisCache,
   type IncomeHistory,
   type InsertIncomeHistory,
+  type UserPreference,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -113,6 +114,12 @@ export interface IStorage {
   getIncomeHistoryByTranId(credentialId: string, tranId: string): Promise<IncomeHistory | undefined>;
   createIncomeHistory(income: InsertIncomeHistory): Promise<IncomeHistory>;
   getLatestIncomeTimestamp(credentialId: string): Promise<Date | null>;
+
+  // User Preferences (syncs across dev/published)
+  getUserPreference(key: string): Promise<string | null>;
+  getUserPreferences(): Promise<Record<string, string>>;
+  setUserPreference(key: string, value: string): Promise<UserPreference>;
+  deleteUserPreference(key: string): Promise<boolean>;
 }
 
 import { DbStorage } from "./db-storage";

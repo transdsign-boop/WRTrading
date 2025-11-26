@@ -4,7 +4,7 @@ import { ConnectionStatus } from "@/components/ConnectionStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { InsertApiCredential } from "@shared/schema";
@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useCredentialContext } from "@/lib/credential-context";
+import { useSyncedPreference } from "@/hooks/use-synced-preference";
 
 interface Credential {
   id: string;
@@ -63,30 +64,9 @@ export default function Settings() {
   const { toast } = useToast();
   const { selectedCredentialId } = useCredentialContext();
 
-  // Load config name from localStorage based on selected credential
-  const [loadedConfigName, setLoadedConfigNameState] = useState<string | null>(null);
-
-  // Update loadedConfigName when credential changes
-  useEffect(() => {
-    if (selectedCredentialId) {
-      const stored = localStorage.getItem(`loadedConfigName_${selectedCredentialId}`);
-      setLoadedConfigNameState(stored);
-    } else {
-      setLoadedConfigNameState(null);
-    }
-  }, [selectedCredentialId]);
-
-  // Wrapper to persist to localStorage when setting
-  const setLoadedConfigName = (name: string | null) => {
-    setLoadedConfigNameState(name);
-    if (selectedCredentialId) {
-      if (name) {
-        localStorage.setItem(`loadedConfigName_${selectedCredentialId}`, name);
-      } else {
-        localStorage.removeItem(`loadedConfigName_${selectedCredentialId}`);
-      }
-    }
-  };
+  // Load config name from synced preferences (per credential)
+  const prefKey = selectedCredentialId ? `loadedConfigName_${selectedCredentialId}` : 'loadedConfigName';
+  const [loadedConfigName, setLoadedConfigName] = useSyncedPreference<string | null>(prefKey, null);
 
   const sections = [
     { id: "strategy" as const, label: "Strategy Config" },

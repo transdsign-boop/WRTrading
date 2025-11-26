@@ -26,6 +26,7 @@ import {
   type InsertMomentumAnalysisCache,
   type IncomeHistory,
   type InsertIncomeHistory,
+  type UserPreference,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -39,6 +40,7 @@ import {
   savedConfigurations,
   momentumAnalysisCache,
   incomeHistory,
+  userPreferences,
 } from "@shared/schema";
 import { eq, desc, sql, and, gte, lte, inArray } from "drizzle-orm";
 import type { IStorage } from "./storage";
@@ -693,5 +695,44 @@ export class DbStorage implements IStorage {
       .orderBy(desc(incomeHistory.timestamp))
       .limit(1);
     return results[0]?.timestamp || null;
+  }
+
+  // User Preferences (syncs across dev/published)
+  async getUserPreference(key: string): Promise<string | null> {
+    const result = await db
+      .select()
+      .from(userPreferences)
+      .where(eq(userPreferences.key, key))
+      .limit(1);
+    return result[0]?.value || null;
+  }
+
+  async getUserPreferences(): Promise<Record<string, string>> {
+    const results = await db.select().from(userPreferences);
+    const prefs: Record<string, string> = {};
+    for (const row of results) {
+      prefs[row.key] = row.value;
+    }
+    return prefs;
+  }
+
+  async setUserPreference(key: string, value: string): Promise<UserPreference> {
+    const result = await db
+      .insert(userPreferences)
+      .values({ key, value, updatedAt: sql`NOW()` })
+      .onConflictDoUpdate({
+        target: userPreferences.key,
+        set: { value, updatedAt: sql`NOW()` },
+      })
+      .returning();
+    return result[0];
+  }
+
+  async deleteUserPreference(key: string): Promise<boolean> {
+    const result = await db
+      .delete(userPreferences)
+      .where(eq(userPreferences.key, key))
+      .returning();
+    return result.length > 0;
   }
 }

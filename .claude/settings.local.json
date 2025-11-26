@@ -82,7 +82,8 @@
       "Bash(time curl -s \"http://localhost:5000/api/liquidations/momentum-analysis?symbol=BTCUSDT\")",
       "Bash(timeout 60 curl:*)",
       "Bash(time curl:*)",
-      "Bash(jq:*)"
+      "Bash(jq:*)",
+      "Bash(npx drizzle-kit push:*)"
     ],
     "deny": [],
     "ask": []

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 interface Credential {
   id: string;
@@ -21,10 +21,12 @@ interface CredentialContextType {
 const CredentialContext = createContext<CredentialContextType | undefined>(undefined);
 
 const STORAGE_KEY = "selectedCredentialId";
+const PREF_KEY = "selectedCredentialId";
 
 export function CredentialProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [selectedCredentialId, setSelectedCredentialId] = useState<string | null>(() => {
-    // Load from localStorage on initial render
+    // Load from localStorage on initial render for immediate response
     if (typeof window !== "undefined") {
       return localStorage.getItem(STORAGE_KEY) || null;
     }
@@ -32,7 +34,7 @@ export function CredentialProvider({ children }: { children: ReactNode }) {
   });
 
   // Fetch all credentials
-  const { data: credentials = [], isLoading } = useQuery<Credential[]>({
+  const { data: credentials = [], isLoading: credentialsLoading } = useQuery<Credential[]>({
     queryKey: ["credentials"],
     queryFn: async () => {
       const res = await fetch("/api/credentials");
@@ -42,7 +44,54 @@ export function CredentialProvider({ children }: { children: ReactNode }) {
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 
-  // Set initial selected credential (from localStorage, active one, or first one)
+  // Fetch saved preference from server (syncs across dev/published)
+  const { data: serverPreference, isLoading: prefLoading } = useQuery({
+    queryKey: ["preference", PREF_KEY],
+    queryFn: async () => {
+      const res = await fetch(`/api/preferences/${PREF_KEY}`);
+      if (!res.ok) throw new Error("Failed to fetch preference");
+      const data = await res.json();
+      if (data.value) {
+        try {
+          return JSON.parse(data.value) as string;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    },
+    staleTime: 30 * 1000,
+  });
+
+  // Mutation to save preference to server
+  const savePreference = useMutation({
+    mutationFn: async (value: string) => {
+      const res = await fetch(`/api/preferences/${PREF_KEY}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+      if (!res.ok) throw new Error("Failed to save preference");
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["preference", PREF_KEY] });
+    },
+  });
+
+  // Sync server preference to local state when loaded
+  useEffect(() => {
+    if (serverPreference && credentials.length > 0) {
+      // Only use server preference if the credential still exists
+      const credentialExists = credentials.some(c => c.id === serverPreference);
+      if (credentialExists && serverPreference !== selectedCredentialId) {
+        setSelectedCredentialId(serverPreference);
+        localStorage.setItem(STORAGE_KEY, serverPreference);
+      }
+    }
+  }, [serverPreference, credentials]);
+
+  // Set initial selected credential (from localStorage/server, active one, or first one)
   useEffect(() => {
     if (credentials.length > 0) {
       // Validate that the currently selected credential still exists
@@ -54,16 +103,20 @@ export function CredentialProvider({ children }: { children: ReactNode }) {
         const initialId = active?.id || credentials[0].id;
         setSelectedCredentialId(initialId);
         localStorage.setItem(STORAGE_KEY, initialId);
+        // Save to server
+        savePreference.mutate(initialId);
       }
     }
   }, [credentials, selectedCredentialId]);
 
-  // Persist selection to localStorage when it changes
+  // Persist selection to localStorage AND server when it changes
   const handleSetSelectedCredentialId = (id: string) => {
     setSelectedCredentialId(id);
     if (typeof window !== "undefined") {
       localStorage.setItem(STORAGE_KEY, id);
     }
+    // Save to server for cross-environment sync
+    savePreference.mutate(id);
   };
 
   const selectedCredential = credentials.find(c => c.id === selectedCredentialId) || null;
@@ -75,7 +128,7 @@ export function CredentialProvider({ children }: { children: ReactNode }) {
         setSelectedCredentialId: handleSetSelectedCredentialId,
         credentials,
         selectedCredential,
-        isLoading,
+        isLoading: credentialsLoading || prefLoading,
       }}
     >
       {children}

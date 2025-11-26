@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useLiquidationTimeDistribution } from "@/hooks/use-liquidation-time-distribution";
 import { useLiquidationDayHourDistribution } from "@/hooks/use-liquidation-day-hour-distribution";
 import { useMeanReversionAnalysis } from "@/hooks/use-mean-reversion-analysis";
+import { useSyncedPreference } from "@/hooks/use-synced-preference";
 
 export default function Stats() {
   const { selectedCredentialId } = useCredentialContext();
@@ -14,32 +15,21 @@ export default function Stats() {
   const [selectedAssets, setSelectedAssets] = useState<string[]>([]);
   const [showAllAssets, setShowAllAssets] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [meanReversionSymbol, setMeanReversionSymbol] = useState(() => {
-    return localStorage.getItem('meanReversionSymbol') || "BTCUSDT";
-  });
-  const [meanReversionInterval, setMeanReversionInterval] = useState(() => {
-    return localStorage.getItem('meanReversionInterval') || "1h";
-  });
+  const [meanReversionSymbol, setMeanReversionSymbol] = useSyncedPreference('meanReversionSymbol', "BTCUSDT");
+  const [meanReversionInterval, setMeanReversionInterval] = useSyncedPreference('meanReversionInterval', "1h");
 
-  // Persist mean reversion filter settings
-  useEffect(() => {
-    localStorage.setItem('meanReversionSymbol', meanReversionSymbol);
-  }, [meanReversionSymbol]);
-
-  useEffect(() => {
-    localStorage.setItem('meanReversionInterval', meanReversionInterval);
-  }, [meanReversionInterval]);
-
-  // Fetch enabled trading assets for mean reversion selector
-  const { data: enabledAssets } = useQuery<string[]>({
-    queryKey: ["enabled-trading-assets"],
+  // Fetch enabled trading strategies for mean reversion selector
+  const { data: enabledStrategies } = useQuery<Array<{ symbol: string; enabled: boolean }>>({
+    queryKey: ["trading-strategies", selectedCredentialId],
     queryFn: async () => {
-      const res = await fetch("/api/trading-assets/enabled");
-      if (!res.ok) throw new Error("Failed to fetch enabled assets");
+      const params = selectedCredentialId ? `?credentialId=${selectedCredentialId}` : '';
+      const res = await fetch(`/api/trading/strategies${params}`);
+      if (!res.ok) throw new Error("Failed to fetch strategies");
       return res.json();
     },
     staleTime: 60000,
   });
+  const enabledAssets = enabledStrategies?.filter(s => s.enabled).map(s => s.symbol) || [];
 
   // Chart colors based on theme
   const tooltipBg = theme === "light" ? "#ffffff" : "#18181b";
@@ -1071,31 +1061,14 @@ export default function Stats() {
 
 function MomentumAnalysisTable() {
   const { selectedCredentialId } = useCredentialContext();
-  const [threshold, setThreshold] = useState(() => {
-    return parseFloat(localStorage.getItem('momentumThreshold') || '0.2');
-  });
-  const [selectedAssets, setSelectedAssets] = useState<string[]>(() => {
-    const saved = localStorage.getItem('momentumSelectedAssets');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        return [];
-      }
-    }
-    return []; // Empty means ALL
-  });
+  // Use synced preferences for cross-environment consistency
+  const [threshold, setThreshold] = useSyncedPreference('momentumThreshold', 0.2);
+  const [selectedAssets, setSelectedAssets] = useSyncedPreference<string[]>('momentumSelectedAssets', []);
+  const [minPercentile, setMinPercentile] = useSyncedPreference('momentumMinPercentile', 0);
+  const [maxPercentile, setMaxPercentile] = useSyncedPreference('momentumMaxPercentile', 100);
+  const [daysBack, setDaysBack] = useSyncedPreference('momentumDaysBack', 0); // 0 = all time
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [assetSearch, setAssetSearch] = useState("");
-  const [minPercentile, setMinPercentile] = useState<number>(() => {
-    return parseFloat(localStorage.getItem('momentumMinPercentile') || '0');
-  });
-  const [maxPercentile, setMaxPercentile] = useState<number>(() => {
-    return parseFloat(localStorage.getItem('momentumMaxPercentile') || '100');
-  });
-  const [daysBack, setDaysBack] = useState<number>(() => {
-    return parseInt(localStorage.getItem('momentumDaysBack') || '0'); // 0 = all time
-  });
 
   // Fetch all assets with liquidations for dropdown (with counts, sorted by activity)
   const { data: assetLiquidationCounts } = useQuery<Record<string, number>>({
@@ -1166,34 +1139,12 @@ function MomentumAnalysisTable() {
     gcTime: 10 * 60 * 1000, // Keep in cache for 10 minutes
   });
 
-  // Persist threshold, selected assets, and percentile to localStorage
-  useEffect(() => {
-    localStorage.setItem('momentumThreshold', threshold.toString());
-  }, [threshold]);
-
-  useEffect(() => {
-    localStorage.setItem('momentumSelectedAssets', JSON.stringify(selectedAssets));
-  }, [selectedAssets]);
-
-  useEffect(() => {
-    localStorage.setItem('momentumMinPercentile', minPercentile.toString());
-  }, [minPercentile]);
-
-  useEffect(() => {
-    localStorage.setItem('momentumMaxPercentile', maxPercentile.toString());
-  }, [maxPercentile]);
-
-  useEffect(() => {
-    localStorage.setItem('momentumDaysBack', daysBack.toString());
-  }, [daysBack]);
-
   // Toggle asset selection
   const toggleAsset = (symbol: string) => {
-    setSelectedAssets(prev =>
-      prev.includes(symbol)
-        ? prev.filter(s => s !== symbol)
-        : [...prev, symbol]
-    );
+    const newAssets = selectedAssets.includes(symbol)
+      ? selectedAssets.filter((s: string) => s !== symbol)
+      : [...selectedAssets, symbol];
+    setSelectedAssets(newAssets);
   };
 
   // Close dropdown when clicking outside

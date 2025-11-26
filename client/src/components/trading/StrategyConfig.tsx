@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useCredentialContext } from "@/lib/credential-context";
 import { AssetSelector } from "@/components/AssetSelector";
+import { useSyncedPreference } from "@/hooks/use-synced-preference";
 
 interface TradingConfig {
   id: string;
@@ -1086,8 +1087,8 @@ function AssetBehaviorStats({
   longStrategy: string;
   shortStrategy: string;
 }) {
-  // Read the time filter from localStorage (synced with Stats page)
-  const daysBack = parseInt(localStorage.getItem('momentumDaysBack') || '0');
+  // Read the time filter from synced preferences (shared with Stats page)
+  const [daysBack] = useSyncedPreference('momentumDaysBack', 0);
 
   const { data, isLoading } = useQuery({
     queryKey: ["asset-behavior", symbol, minPercentile, threshold, daysBack],

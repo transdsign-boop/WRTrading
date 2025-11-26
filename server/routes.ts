@@ -146,6 +146,61 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // ============================================================
+  // USER PREFERENCES (syncs across dev/published)
+  // ============================================================
+
+  // GET /api/preferences - Get all user preferences
+  app.get("/api/preferences", async (req, res) => {
+    try {
+      const prefs = await storage.getUserPreferences();
+      res.json(prefs);
+    } catch (error: any) {
+      console.error("Error fetching preferences:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/preferences/:key - Get a single preference
+  app.get("/api/preferences/:key", async (req, res) => {
+    try {
+      const { key } = req.params;
+      const value = await storage.getUserPreference(key);
+      res.json({ key, value });
+    } catch (error: any) {
+      console.error("Error fetching preference:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // PUT /api/preferences/:key - Set a preference
+  app.put("/api/preferences/:key", async (req, res) => {
+    try {
+      const { key } = req.params;
+      const { value } = req.body;
+      if (value === undefined) {
+        return res.status(400).json({ message: "Value is required" });
+      }
+      const pref = await storage.setUserPreference(key, JSON.stringify(value));
+      res.json(pref);
+    } catch (error: any) {
+      console.error("Error setting preference:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // DELETE /api/preferences/:key - Delete a preference
+  app.delete("/api/preferences/:key", async (req, res) => {
+    try {
+      const { key } = req.params;
+      const deleted = await storage.deleteUserPreference(key);
+      res.json({ deleted });
+    } catch (error: any) {
+      console.error("Error deleting preference:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/credentials - Get stored credentials (without secret)
   app.get("/api/credentials", async (req, res) => {
     try {

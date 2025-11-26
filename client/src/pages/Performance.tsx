@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { TrendingUp, TrendingDown, Edit2, Check, X, RotateCcw, Eye, Plus, Trash2, Users, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useCredentialContext } from "@/lib/credential-context";
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceLine } from "recharts";
@@ -27,6 +27,70 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+
+// Custom hook for low water mark that syncs to database
+function useLowWaterMark(credentialId: string | null, currentValue: number) {
+  const queryClient = useQueryClient();
+  const prefKey = credentialId ? `lowWaterMark_${credentialId}` : null;
+
+  // Fetch from server
+  const { data: serverValue } = useQuery({
+    queryKey: ["preference", prefKey],
+    queryFn: async () => {
+      if (!prefKey) return 0;
+      const res = await fetch(`/api/preferences/${prefKey}`);
+      if (!res.ok) return 0;
+      const data = await res.json();
+      if (data.value) {
+        try {
+          return parseFloat(JSON.parse(data.value)) || 0;
+        } catch {
+          return 0;
+        }
+      }
+      return 0;
+    },
+    enabled: !!prefKey,
+    staleTime: 30 * 1000,
+  });
+
+  // Mutation to save
+  const saveMutation = useMutation({
+    mutationFn: async (value: number) => {
+      if (!prefKey) return;
+      const res = await fetch(`/api/preferences/${prefKey}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+      if (!res.ok) throw new Error("Failed to save");
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["preference", prefKey] });
+    },
+  });
+
+  const storedValue = serverValue ?? 0;
+
+  // Auto-update if current value is lower (more negative)
+  useEffect(() => {
+    if (prefKey && currentValue < storedValue) {
+      saveMutation.mutate(currentValue);
+    }
+  }, [currentValue, storedValue, prefKey]);
+
+  const reset = useCallback(() => {
+    if (prefKey) {
+      saveMutation.mutate(0);
+    }
+  }, [prefKey, saveMutation]);
+
+  return {
+    value: Math.min(storedValue, currentValue),
+    reset,
+  };
+}
 
 interface PositionStats {
   totalOpenPositions: number;
@@ -415,27 +479,12 @@ export default function Performance() {
     return accountBalance > 0 ? (unrealizedPnl / accountBalance) * 100 : 0;
   })();
 
-  // Store the lowest (most negative) unrealized PnL % in localStorage
-  const lowestUnrealizedPnl = (() => {
-    if (!selectedCredentialId) return currentUnrealizedPnlPercent;
-
-    const storageKey = `lowWaterMark_${selectedCredentialId}`;
-    const stored = localStorage.getItem(storageKey);
-    const storedValue = stored ? parseFloat(stored) : 0;
-
-    if (currentUnrealizedPnlPercent < storedValue) {
-      localStorage.setItem(storageKey, currentUnrealizedPnlPercent.toString());
-      return currentUnrealizedPnlPercent;
-    }
-
-    return storedValue;
-  })();
+  // Use synced low water mark hook
+  const lowWaterMark = useLowWaterMark(selectedCredentialId, currentUnrealizedPnlPercent);
+  const lowestUnrealizedPnl = lowWaterMark.value;
 
   const handleResetLowWaterMark = () => {
-    if (!selectedCredentialId) return;
-
-    const storageKey = `lowWaterMark_${selectedCredentialId}`;
-    localStorage.setItem(storageKey, "0");
+    lowWaterMark.reset();
     setLowWaterMarkResetKey(prev => prev + 1);
 
     toast({

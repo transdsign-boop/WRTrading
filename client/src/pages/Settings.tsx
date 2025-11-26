@@ -4,11 +4,12 @@ import { ConnectionStatus } from "@/components/ConnectionStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { InsertApiCredential } from "@shared/schema";
-import { Edit2, Trash2, Save, Download, Eye } from "lucide-react";
+import { Edit2, Trash2, Save, Download, Eye, Fingerprint } from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
 import {
   Dialog,
   DialogContent,
@@ -49,7 +50,7 @@ interface SavedConfig {
 }
 
 export default function Settings() {
-  const [activeSection, setActiveSection] = useState<"strategy" | "settings">("strategy");
+  const [activeSection, setActiveSection] = useState<"strategy" | "settings" | "security">("strategy");
   const [isLoading, setIsLoading] = useState(false);
   const [editingCredential, setEditingCredential] = useState<Credential | null>(null);
   const [editForm, setEditForm] = useState({ name: "", apiKey: "", apiSecret: "" });
@@ -63,6 +64,16 @@ export default function Settings() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { selectedCredentialId } = useCredentialContext();
+  const { changePin, isBiometricAvailable, isBiometricEnabled, setupBiometric, disableBiometric } = useAuth();
+  const [isSettingUpBiometric, setIsSettingUpBiometric] = useState(false);
+
+  // PIN change state
+  const [currentPin, setCurrentPin] = useState(["", "", "", ""]);
+  const [newPin, setNewPin] = useState(["", "", "", ""]);
+  const [confirmPin, setConfirmPin] = useState(["", "", "", ""]);
+  const currentPinRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const newPinRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const confirmPinRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   // Load config name from synced preferences (per credential)
   const prefKey = selectedCredentialId ? `loadedConfigName_${selectedCredentialId}` : 'loadedConfigName';
@@ -71,6 +82,7 @@ export default function Settings() {
   const sections = [
     { id: "strategy" as const, label: "Strategy Config" },
     { id: "settings" as const, label: "API Settings" },
+    { id: "security" as const, label: "Security" },
   ];
 
   // Fetch existing credentials
@@ -361,6 +373,83 @@ export default function Settings() {
     }
   };
 
+  // PIN input handler
+  const handlePinInput = (
+    index: number,
+    value: string,
+    pinState: string[],
+    setPinState: (pin: string[]) => void,
+    refs: React.MutableRefObject<(HTMLInputElement | null)[]>,
+    nextRefs?: React.MutableRefObject<(HTMLInputElement | null)[]>
+  ) => {
+    if (value && !/^\d$/.test(value)) return;
+
+    const newPin = [...pinState];
+    newPin[index] = value;
+    setPinState(newPin);
+
+    if (value && index < 3) {
+      refs.current[index + 1]?.focus();
+    } else if (value && index === 3 && nextRefs) {
+      nextRefs.current[0]?.focus();
+    }
+  };
+
+  const handlePinKeyDown = (
+    index: number,
+    e: React.KeyboardEvent<HTMLInputElement>,
+    pinState: string[],
+    refs: React.MutableRefObject<(HTMLInputElement | null)[]>,
+    prevRefs?: React.MutableRefObject<(HTMLInputElement | null)[]>
+  ) => {
+    if (e.key === "Backspace" && !pinState[index] && index > 0) {
+      refs.current[index - 1]?.focus();
+    } else if (e.key === "Backspace" && !pinState[index] && index === 0 && prevRefs) {
+      prevRefs.current[3]?.focus();
+    }
+  };
+
+  const handleChangePin = () => {
+    const currentPinStr = currentPin.join("");
+    const newPinStr = newPin.join("");
+    const confirmPinStr = confirmPin.join("");
+
+    if (currentPinStr.length !== 4 || newPinStr.length !== 4 || confirmPinStr.length !== 4) {
+      toast({
+        title: "Error",
+        description: "Please fill in all PIN fields",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (newPinStr !== confirmPinStr) {
+      toast({
+        title: "Error",
+        description: "New PIN and confirmation do not match",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const result = changePin(currentPinStr, newPinStr);
+    if (result.success) {
+      toast({
+        title: "Success",
+        description: "PIN changed successfully",
+      });
+      setCurrentPin(["", "", "", ""]);
+      setNewPin(["", "", "", ""]);
+      setConfirmPin(["", "", "", ""]);
+    } else {
+      toast({
+        title: "Error",
+        description: result.error || "Failed to change PIN",
+        variant: "destructive",
+      });
+    }
+  };
+
   return (
     <div className="space-y-16">
       {/* Section Tabs */}
@@ -513,6 +602,158 @@ export default function Settings() {
                 </div>
               </CardContent>
             </Card>
+          </div>
+        )}
+
+        {activeSection === "security" && (
+          <div className="space-y-8">
+            <h2 className="text-sm font-light tracking-widest text-zinc-500 uppercase">
+              Security Settings
+            </h2>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Change PIN</CardTitle>
+                <CardDescription>
+                  Update your 4-digit login PIN
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                {/* Current PIN */}
+                <div className="space-y-2">
+                  <Label className="text-sm text-zinc-500">Current PIN</Label>
+                  <div className="flex gap-3">
+                    {currentPin.map((digit, index) => (
+                      <input
+                        key={`current-${index}`}
+                        ref={(el) => (currentPinRefs.current[index] = el)}
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={1}
+                        value={digit}
+                        onChange={(e) => handlePinInput(index, e.target.value, currentPin, setCurrentPin, currentPinRefs, newPinRefs)}
+                        onKeyDown={(e) => handlePinKeyDown(index, e, currentPin, currentPinRefs)}
+                        className="w-12 h-12 text-center text-xl font-light bg-transparent border border-zinc-700 rounded-md focus:outline-none focus:border-foreground transition-colors duration-200 text-foreground"
+                        autoComplete="off"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* New PIN */}
+                <div className="space-y-2">
+                  <Label className="text-sm text-zinc-500">New PIN</Label>
+                  <div className="flex gap-3">
+                    {newPin.map((digit, index) => (
+                      <input
+                        key={`new-${index}`}
+                        ref={(el) => (newPinRefs.current[index] = el)}
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={1}
+                        value={digit}
+                        onChange={(e) => handlePinInput(index, e.target.value, newPin, setNewPin, newPinRefs, confirmPinRefs)}
+                        onKeyDown={(e) => handlePinKeyDown(index, e, newPin, newPinRefs, currentPinRefs)}
+                        className="w-12 h-12 text-center text-xl font-light bg-transparent border border-zinc-700 rounded-md focus:outline-none focus:border-foreground transition-colors duration-200 text-foreground"
+                        autoComplete="off"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Confirm PIN */}
+                <div className="space-y-2">
+                  <Label className="text-sm text-zinc-500">Confirm New PIN</Label>
+                  <div className="flex gap-3">
+                    {confirmPin.map((digit, index) => (
+                      <input
+                        key={`confirm-${index}`}
+                        ref={(el) => (confirmPinRefs.current[index] = el)}
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={1}
+                        value={digit}
+                        onChange={(e) => handlePinInput(index, e.target.value, confirmPin, setConfirmPin, confirmPinRefs)}
+                        onKeyDown={(e) => handlePinKeyDown(index, e, confirmPin, confirmPinRefs, newPinRefs)}
+                        className="w-12 h-12 text-center text-xl font-light bg-transparent border border-zinc-700 rounded-md focus:outline-none focus:border-foreground transition-colors duration-200 text-foreground"
+                        autoComplete="off"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <Button onClick={handleChangePin} className="mt-4">
+                  Update PIN
+                </Button>
+              </CardContent>
+            </Card>
+
+            {/* Biometric Authentication */}
+            {isBiometricAvailable && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Fingerprint className="w-5 h-5" />
+                    Biometric Login
+                  </CardTitle>
+                  <CardDescription>
+                    Use fingerprint or Face ID for faster login
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm text-foreground">
+                        {isBiometricEnabled ? "Biometric login is enabled" : "Biometric login is disabled"}
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        {isBiometricEnabled
+                          ? "You can use your fingerprint or Face ID to unlock the app"
+                          : "Enable to use fingerprint or Face ID instead of PIN"
+                        }
+                      </p>
+                    </div>
+                    {isBiometricEnabled ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          disableBiometric();
+                          toast({
+                            title: "Biometric Disabled",
+                            description: "Biometric login has been disabled",
+                          });
+                        }}
+                      >
+                        Disable
+                      </Button>
+                    ) : (
+                      <Button
+                        onClick={async () => {
+                          setIsSettingUpBiometric(true);
+                          const result = await setupBiometric();
+                          setIsSettingUpBiometric(false);
+                          if (result.success) {
+                            toast({
+                              title: "Biometric Enabled",
+                              description: "You can now use biometric login",
+                            });
+                          } else {
+                            toast({
+                              title: "Setup Failed",
+                              description: result.error || "Failed to setup biometric",
+                              variant: "destructive",
+                            });
+                          }
+                        }}
+                        disabled={isSettingUpBiometric}
+                      >
+                        {isSettingUpBiometric ? "Setting up..." : "Enable"}
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
           </div>
         )}
 

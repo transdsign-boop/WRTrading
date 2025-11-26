@@ -36,6 +36,40 @@ export default function Stats() {
   const tooltipBorder = theme === "light" ? "#e4e4e7" : "#27272a";
   const tooltipColor = theme === "light" ? "#18181b" : "#fafafa";
 
+  // Light mode uses black/white/gray instead of colors
+  const isLight = theme === "light";
+  const colors = {
+    // Heatmap cells
+    longLiq: isLight ? "rgba(0, 0, 0, 0.8)" : "rgba(239, 68, 68, 1)", // red -> black
+    shortLiq: isLight ? "rgba(100, 100, 100, 0.6)" : "rgba(59, 130, 246, 1)", // blue -> gray
+    balanced: isLight ? "rgba(0, 0, 0, 0.15)" : "rgba(163, 230, 53, 1)", // lime -> light gray
+    // Mean reversion
+    meanReversion: isLight ? "rgba(0, 0, 0, 0.7)" : "rgba(6, 182, 212, 1)", // cyan -> dark
+    trend: isLight ? "rgba(150, 150, 150, 0.7)" : "rgba(251, 146, 60, 1)", // orange -> gray
+    // Risk regime
+    riskOff: isLight ? "rgba(0, 0, 0, 0.8)" : "rgba(168, 85, 247, 1)", // purple -> black
+    riskOn: isLight ? "rgba(120, 120, 120, 0.6)" : "rgba(6, 182, 212, 1)", // cyan -> gray
+    // Activity intensity
+    activity: isLight ? "rgba(0, 0, 0, " : "rgba(163, 230, 53, ", // lime -> black (opacity appended)
+    // Win rate
+    longWins: isLight ? "rgba(0, 0, 0, " : "rgba(163, 230, 53, ", // lime -> black
+    shortWins: isLight ? "rgba(100, 100, 100, " : "rgba(239, 68, 68, ", // red -> gray
+    // Ratio line
+    longRatio: isLight ? "rgb(0, 0, 0)" : "rgb(239, 68, 68)", // red -> black
+    shortRatio: isLight ? "rgb(120, 120, 120)" : "rgb(59, 130, 246)", // blue -> gray
+    // Empty/neutral
+    empty: isLight ? "rgba(200, 200, 200, 0.3)" : "rgba(39, 39, 42, 0.3)",
+    // Divider line
+    dividerLong: isLight ? "rgb(0, 0, 0)" : "rgb(239, 68, 68)",
+    dividerShort: isLight ? "rgb(100, 100, 100)" : "rgb(59, 130, 246)",
+    // Text
+    labelText: isLight ? "rgb(60, 60, 60)" : "rgb(161, 161, 170)",
+    highlightText: isLight ? "rgb(0, 0, 0)" : "rgb(163, 230, 53)",
+    // Current time border
+    currentBorder: isLight ? "rgba(0, 0, 0, 0.8)" : "rgba(255, 255, 255, 1)",
+    currentShadow: isLight ? "rgba(0, 0, 0, 0.3)" : "rgba(255, 255, 255, 0.5)",
+  };
+
   // Fetch available assets for liquidation filtering
   const { data: assetCounts } = useQuery<Record<string, number>>({
     queryKey: ["liquidation-assets"],
@@ -217,11 +251,11 @@ export default function Stats() {
                     <div
                       key={dayData.day}
                       className="flex items-center gap-1 rounded px-1 -mx-1"
-                      style={{ backgroundColor: `rgba(163, 230, 53, ${dayIntensity * 0.12})` }}
+                      style={{ backgroundColor: isLight ? `rgba(0, 0, 0, ${dayIntensity * 0.08})` : `rgba(163, 230, 53, ${dayIntensity * 0.12})` }}
                     >
                       <div
                         className="w-16 text-xs text-right pr-2 font-mono"
-                        style={{ color: `rgba(163, 230, 53, ${dayIntensity})`, fontWeight: dayIntensity > 0.7 ? 600 : 400 }}
+                        style={{ color: isLight ? `rgba(0, 0, 0, ${0.4 + dayIntensity * 0.6})` : `rgba(163, 230, 53, ${dayIntensity})`, fontWeight: dayIntensity > 0.7 ? 600 : 400 }}
                       >
                         {dayData.dayName.slice(0, 3)}
                       </div>
@@ -231,18 +265,18 @@ export default function Stats() {
                           const boostedIntensity = cellIntensity * dayIntensity;
                           const longRatio = hourData.total > 0 ? hourData.long / hourData.total : 0.5;
 
-                          let bgColor = `rgba(39, 39, 42, ${0.05 + dayIntensity * 0.15})`;
+                          let bgColor = isLight ? `rgba(200, 200, 200, ${0.05 + dayIntensity * 0.15})` : `rgba(39, 39, 42, ${0.05 + dayIntensity * 0.15})`;
                           let borderColor = 'transparent';
 
                           if (hourData.total > 0) {
                             if (longRatio > 0.55) {
-                              bgColor = `rgba(239, 68, 68, ${boostedIntensity})`;
-                              borderColor = `rgba(239, 68, 68, ${0.15})`;
+                              bgColor = isLight ? `rgba(0, 0, 0, ${boostedIntensity})` : `rgba(239, 68, 68, ${boostedIntensity})`;
+                              borderColor = isLight ? `rgba(0, 0, 0, ${0.15})` : `rgba(239, 68, 68, ${0.15})`;
                             } else if (longRatio < 0.45) {
-                              bgColor = `rgba(59, 130, 246, ${boostedIntensity})`;
-                              borderColor = `rgba(59, 130, 246, ${0.15})`;
+                              bgColor = isLight ? `rgba(120, 120, 120, ${boostedIntensity})` : `rgba(59, 130, 246, ${boostedIntensity})`;
+                              borderColor = isLight ? `rgba(120, 120, 120, ${0.15})` : `rgba(59, 130, 246, ${0.15})`;
                             } else {
-                              bgColor = `rgba(163, 230, 53, ${boostedIntensity})`;
+                              bgColor = isLight ? `rgba(80, 80, 80, ${boostedIntensity})` : `rgba(163, 230, 53, ${boostedIntensity})`;
                             }
                           }
 
@@ -255,8 +289,8 @@ export default function Stats() {
                               className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
                               style={{
                                 backgroundColor: bgColor,
-                                border: isCurrentTime ? '2px solid white' : `1px solid ${borderColor}`,
-                                boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
+                                border: isCurrentTime ? `2px solid ${isLight ? 'black' : 'white'}` : `1px solid ${borderColor}`,
+                                boxShadow: isCurrentTime ? `0 0 8px ${isLight ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.5)'}` : 'none'
                               }}
                             >
                               <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
@@ -269,7 +303,7 @@ export default function Stats() {
                           );
                         })}
                       </div>
-                      <div className="w-12 text-[10px] text-center font-mono" style={{ color: `rgba(163, 230, 53, ${dayIntensity})` }}>
+                      <div className="w-12 text-[10px] text-center font-mono" style={{ color: isLight ? `rgba(0, 0, 0, ${0.4 + dayIntensity * 0.6})` : `rgba(163, 230, 53, ${dayIntensity})` }}>
                         {dayTotal.toLocaleString()}
                       </div>
                     </div>
@@ -281,15 +315,15 @@ export default function Stats() {
 
           <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
             <div className="flex items-center gap-2">
-              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(239, 68, 68, 0.6)' }}></div>
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: isLight ? 'rgba(0, 0, 0, 0.6)' : 'rgba(239, 68, 68, 0.6)' }}></div>
               <span>More longs liquidated</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}></div>
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: isLight ? 'rgba(80, 80, 80, 0.6)' : 'rgba(163, 230, 53, 0.6)' }}></div>
               <span>Balanced</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(59, 130, 246, 0.6)' }}></div>
+              <div className="w-4 h-4 rounded" style={{ backgroundColor: isLight ? 'rgba(150, 150, 150, 0.6)' : 'rgba(59, 130, 246, 0.6)' }}></div>
               <span>More shorts liquidated</span>
             </div>
           </div>
@@ -396,12 +430,12 @@ export default function Stats() {
                           if (hasData) {
                             if (rate > 0.55) {
                               const intensity = Math.min((rate - 0.5) * 4, 1);
-                              bgColor = `rgba(6, 182, 212, ${0.2 + intensity * 0.6})`;
+                              bgColor = isLight ? `rgba(0, 0, 0, ${0.2 + intensity * 0.6})` : `rgba(6, 182, 212, ${0.2 + intensity * 0.6})`;
                             } else if (rate < 0.45) {
                               const intensity = Math.min((0.5 - rate) * 4, 1);
-                              bgColor = `rgba(251, 146, 60, ${0.2 + intensity * 0.6})`;
+                              bgColor = isLight ? `rgba(150, 150, 150, ${0.2 + intensity * 0.6})` : `rgba(251, 146, 60, ${0.2 + intensity * 0.6})`;
                             } else {
-                              bgColor = 'rgba(163, 230, 53, 0.15)';
+                              bgColor = isLight ? 'rgba(100, 100, 100, 0.15)' : 'rgba(163, 230, 53, 0.15)';
                             }
                           }
 
@@ -414,14 +448,14 @@ export default function Stats() {
                               className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-white cursor-pointer relative group"
                               style={{
                                 backgroundColor: bgColor,
-                                border: isCurrentTime ? '2px solid white' : 'none',
-                                boxShadow: isCurrentTime ? '0 0 8px rgba(255,255,255,0.5)' : 'none'
+                                border: isCurrentTime ? `2px solid ${isLight ? 'black' : 'white'}` : 'none',
+                                boxShadow: isCurrentTime ? `0 0 8px ${isLight ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.5)'}` : 'none'
                               }}
                             >
-                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-zinc-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
+                              <div className={`absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 ${isLight ? 'bg-white border border-zinc-300 text-black' : 'bg-zinc-900 text-white'} text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10`}>
                                 {dayData.dayName} {formatHour12(laHour)} LA<br />
-                                <span className="text-cyan-400">Reversion: {hourData.meanReversion}</span> |{' '}
-                                <span className="text-orange-400">Trend: {hourData.trend}</span><br />
+                                <span className={isLight ? 'font-semibold' : 'text-cyan-400'}>Reversion: {hourData.meanReversion}</span> |{' '}
+                                <span className={isLight ? 'text-zinc-500' : 'text-orange-400'}>Trend: {hourData.trend}</span><br />
                                 Rate: {(rate * 100).toFixed(0)}% mean reversion
                               </div>
                             </div>
@@ -436,21 +470,21 @@ export default function Stats() {
 
             <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-4">
               <div className="flex items-center gap-2">
-                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(6, 182, 212, 0.6)' }}></div>
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: isLight ? 'rgba(0, 0, 0, 0.6)' : 'rgba(6, 182, 212, 0.6)' }}></div>
                 <span>Mean Reversion likely</span>
               </div>
               <div className="flex items-center gap-2">
-                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(163, 230, 53, 0.15)' }}></div>
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: isLight ? 'rgba(100, 100, 100, 0.15)' : 'rgba(163, 230, 53, 0.15)' }}></div>
                 <span>Balanced (50/50)</span>
               </div>
               <div className="flex items-center gap-2">
-                <div className="w-4 h-4 rounded" style={{ backgroundColor: 'rgba(251, 146, 60, 0.6)' }}></div>
+                <div className="w-4 h-4 rounded" style={{ backgroundColor: isLight ? 'rgba(150, 150, 150, 0.6)' : 'rgba(251, 146, 60, 0.6)' }}></div>
                 <span>Trend likely</span>
               </div>
             </div>
 
             <div className="text-xs text-center text-zinc-600 mt-2">
-              <strong>Cyan</strong> = Price tends to reverse • <strong>Orange</strong> = Price tends to continue
+              <strong>{isLight ? 'Dark' : 'Cyan'}</strong> = Price tends to reverse • <strong>{isLight ? 'Gray' : 'Orange'}</strong> = Price tends to continue
             </div>
           </>
         ) : (
@@ -552,18 +586,18 @@ export default function Stats() {
               </div>
 
               {/* Risk regime legend */}
-              <div className="flex items-center justify-center gap-6 text-xs text-zinc-500 mb-4 p-3 bg-zinc-900/30 rounded-lg flex-wrap">
+              <div className={`flex items-center justify-center gap-6 text-xs text-zinc-500 mb-4 p-3 ${isLight ? 'bg-zinc-100' : 'bg-zinc-900/30'} rounded-lg flex-wrap`}>
                 <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 rounded border-2 border-purple-500"></div>
+                  <div className="w-4 h-4 rounded border-2" style={{ borderColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(168, 85, 247)' }}></div>
                   <span>Risk Off Hours (Large Liquidations)</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 rounded border-2 border-cyan-500"></div>
+                  <div className="w-4 h-4 rounded border-2" style={{ borderColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(6, 182, 212)' }}></div>
                   <span>Risk On Hours (Small Liquidations)</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 rounded" style={{ boxShadow: '0 0 0 2px rgba(163, 230, 53, 0.8)' }}></div>
-                  <span className="font-medium text-lime-400">Current Hour: {formatHour12(currentLAHour)} LA</span>
+                  <div className="w-4 h-4 rounded" style={{ boxShadow: isLight ? '0 0 0 2px rgba(0, 0, 0, 0.8)' : '0 0 0 2px rgba(163, 230, 53, 0.8)' }}></div>
+                  <span className={`font-medium ${isLight ? 'text-black' : 'text-lime-400'}`}>Current Hour: {formatHour12(currentLAHour)} LA</span>
                 </div>
               </div>
 
@@ -594,7 +628,7 @@ export default function Stats() {
                       style={{
                         left: `calc(96px + (100% - 96px) * ${currentHourIndex} / 24)`,
                         width: `calc((100% - 96px - 46px) / 24)`,
-                        border: '2px solid rgba(161, 161, 170, 0.6)',
+                        border: isLight ? '2px solid rgba(0, 0, 0, 0.6)' : '2px solid rgba(161, 161, 170, 0.6)',
                         borderRadius: '4px',
                       }}
                     />
@@ -630,16 +664,16 @@ export default function Stats() {
                             if (longTotal >= 3 && shortTotal >= 3) {
                               // Both have enough data to compare
                               if (longWinRate > shortWinRate + 10) {
-                                // Long clearly wins - green
+                                // Long clearly wins - green / black
                                 const intensity = Math.min((longWinRate - shortWinRate) / 50, 1);
-                                bgColor = `rgba(163, 230, 53, ${intensity * 0.4})`;
-                                borderColor = `rgba(163, 230, 53, ${intensity})`;
+                                bgColor = isLight ? `rgba(0, 0, 0, ${intensity * 0.3})` : `rgba(163, 230, 53, ${intensity * 0.4})`;
+                                borderColor = isLight ? `rgba(0, 0, 0, ${intensity})` : `rgba(163, 230, 53, ${intensity})`;
                                 winnerText = `Long: ${longWinRate.toFixed(0)}%`;
                               } else if (shortWinRate > longWinRate + 10) {
-                                // Short clearly wins - red
+                                // Short clearly wins - red / gray
                                 const intensity = Math.min((shortWinRate - longWinRate) / 50, 1);
-                                bgColor = `rgba(239, 68, 68, ${intensity * 0.4})`;
-                                borderColor = `rgba(239, 68, 68, ${intensity})`;
+                                bgColor = isLight ? `rgba(120, 120, 120, ${intensity * 0.3})` : `rgba(239, 68, 68, ${intensity * 0.4})`;
+                                borderColor = isLight ? `rgba(120, 120, 120, ${intensity})` : `rgba(239, 68, 68, ${intensity})`;
                                 winnerText = `Short: ${shortWinRate.toFixed(0)}%`;
                               } else {
                                 // Similar win rates
@@ -647,11 +681,11 @@ export default function Stats() {
                               }
                             } else if (longTotal >= 3) {
                               const intensity = Math.min(longWinRate / 100, 1);
-                              bgColor = `rgba(163, 230, 53, ${intensity * 0.3})`;
+                              bgColor = isLight ? `rgba(0, 0, 0, ${intensity * 0.2})` : `rgba(163, 230, 53, ${intensity * 0.3})`;
                               winnerText = `Long only: ${longWinRate.toFixed(0)}%`;
                             } else if (shortTotal >= 3) {
                               const intensity = Math.min(shortWinRate / 100, 1);
-                              bgColor = `rgba(239, 68, 68, ${intensity * 0.3})`;
+                              bgColor = isLight ? `rgba(120, 120, 120, ${intensity * 0.2})` : `rgba(239, 68, 68, ${intensity * 0.3})`;
                               winnerText = `Short only: ${shortWinRate.toFixed(0)}%`;
                             } else {
                               winnerText = 'Low data';
@@ -684,11 +718,11 @@ export default function Stats() {
                   {/* Legend for win rate */}
                   <div className="flex items-center justify-center gap-6 text-xs text-zinc-600 mt-2">
                     <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded bg-lime-500/40 border border-lime-500"></div>
+                      <div className="w-3 h-3 rounded" style={{ backgroundColor: isLight ? 'rgba(0,0,0,0.3)' : 'rgba(163,230,53,0.4)', border: isLight ? '1px solid black' : '1px solid rgb(163,230,53)' }}></div>
                       <span>Long wins more</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded bg-red-500/40 border border-red-500"></div>
+                      <div className="w-3 h-3 rounded" style={{ backgroundColor: isLight ? 'rgba(120,120,120,0.3)' : 'rgba(239,68,68,0.4)', border: isLight ? '1px solid rgb(120,120,120)' : '1px solid rgb(239,68,68)' }}></div>
                       <span>Short wins more</span>
                     </div>
                     <span className="text-zinc-500">
@@ -727,18 +761,18 @@ export default function Stats() {
 
                         // Determine regime (needs significant bias to qualify)
                         let borderColor = 'transparent';
-                        let bgColor = 'rgba(39, 39, 42, 0.3)';
+                        let bgColor = isLight ? 'rgba(200, 200, 200, 0.3)' : 'rgba(39, 39, 42, 0.3)';
 
                         if (largeBias > 0.4 && largeLiqs > 10) {
-                          // High risk regime - purple
+                          // High risk regime - purple / black
                           const intensity = Math.min(largeBias * 1.5, 1);
-                          borderColor = `rgba(168, 85, 247, ${intensity})`;
-                          bgColor = `rgba(168, 85, 247, ${intensity * 0.3})`;
+                          borderColor = isLight ? `rgba(0, 0, 0, ${intensity})` : `rgba(168, 85, 247, ${intensity})`;
+                          bgColor = isLight ? `rgba(0, 0, 0, ${intensity * 0.2})` : `rgba(168, 85, 247, ${intensity * 0.3})`;
                         } else if (smallBias > 0.65 && smallLiqs > 10) {
-                          // Low risk regime - cyan
+                          // Low risk regime - cyan / gray
                           const intensity = Math.min(smallBias * 1.2, 1);
-                          borderColor = `rgba(6, 182, 212, ${intensity})`;
-                          bgColor = `rgba(6, 182, 212, ${intensity * 0.3})`;
+                          borderColor = isLight ? `rgba(120, 120, 120, ${intensity})` : `rgba(6, 182, 212, ${intensity})`;
+                          bgColor = isLight ? `rgba(120, 120, 120, ${intensity * 0.2})` : `rgba(6, 182, 212, ${intensity * 0.3})`;
                         }
 
                         const laHour = hourData.laHour;
@@ -800,10 +834,10 @@ export default function Stats() {
                             const total = totalLongs + totalShorts;
                             const longRatio = total > 0 ? totalLongs / total : 0.5;
 
-                            // Red if more longs, blue if more shorts
+                            // Red/black if more longs, blue/gray if more shorts
                             const color = longRatio > 0.5
-                              ? `rgb(239, 68, 68)`
-                              : `rgb(59, 130, 246)`;
+                              ? (isLight ? `rgb(0, 0, 0)` : `rgb(239, 68, 68)`)
+                              : (isLight ? `rgb(120, 120, 120)` : `rgb(59, 130, 246)`);
 
                             // Center each stop in its column
                             const position = ((idx + 0.5) / laSortedData.length) * 100;
@@ -863,7 +897,7 @@ export default function Stats() {
                         const laHour = hourData.laHour;
                         const isCurrentHour = laHour === currentLAHour;
 
-                        const color = longRatio > 0.5 ? 'rgb(239, 68, 68)' : 'rgb(59, 130, 246)';
+                        const color = longRatio > 0.5 ? (isLight ? 'rgb(0, 0, 0)' : 'rgb(239, 68, 68)') : (isLight ? 'rgb(120, 120, 120)' : 'rgb(59, 130, 246)');
 
                         return (
                           <circle
@@ -886,8 +920,8 @@ export default function Stats() {
                     </svg>
 
                     {/* Labels */}
-                    <div className="absolute left-0 top-0 text-[10px] text-red-400 -translate-y-full">100% Long</div>
-                    <div className="absolute left-0 bottom-0 text-[10px] text-blue-400 translate-y-full">100% Short</div>
+                    <div className={`absolute left-0 top-0 text-[10px] ${isLight ? 'text-black font-medium' : 'text-red-400'} -translate-y-full`}>100% Long</div>
+                    <div className={`absolute left-0 bottom-0 text-[10px] ${isLight ? 'text-zinc-500' : 'text-blue-400'} translate-y-full`}>100% Short</div>
                     <div className="absolute left-0 top-1/2 text-[10px] text-zinc-600 -translate-y-1/2">50/50</div>
                   </div>
                 </div>
@@ -931,16 +965,18 @@ export default function Stats() {
                           const intensity = maxCount > 0 ? data.total / maxCount : 0;
 
                           // Line color based on which side dominates
-                          const lineColor = longPercent > 50 ? 'rgb(239, 68, 68)' : 'rgb(59, 130, 246)';
+                          const lineColor = longPercent > 50
+                            ? (isLight ? 'rgb(0, 0, 0)' : 'rgb(239, 68, 68)')
+                            : (isLight ? 'rgb(120, 120, 120)' : 'rgb(59, 130, 246)');
 
                           return (
                             <div
                               key={data.hour}
-                              className="flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 hover:ring-lime-400 cursor-pointer relative group"
+                              className={`flex-1 h-6 rounded-sm transition-all duration-300 hover:ring-1 ${isLight ? 'hover:ring-black' : 'hover:ring-lime-400'} cursor-pointer relative group`}
                               style={{
                                 backgroundColor: intensity > 0
-                                  ? `rgba(163, 230, 53, ${0.2 + intensity * 0.8})`
-                                  : 'rgba(39, 39, 42, 0.3)'
+                                  ? (isLight ? `rgba(0, 0, 0, ${0.1 + intensity * 0.5})` : `rgba(163, 230, 53, ${0.2 + intensity * 0.8})`)
+                                  : (isLight ? 'rgba(200, 200, 200, 0.3)' : 'rgba(39, 39, 42, 0.3)')
                               }}
                               title={`${formattedTime}${isCurrentHour ? ' (NOW)' : ''}\nLong: ${data.long} | Short: ${data.short}`}
                             >
@@ -997,16 +1033,16 @@ export default function Stats() {
           <div className="space-y-3 mt-6">
             <div className="flex items-center justify-center gap-6 text-xs text-zinc-600">
               <div className="flex items-center gap-2">
-                <div className="w-6 h-4 rounded relative" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}>
-                  <div className="absolute top-0 bottom-0 w-0.5 bg-red-500" style={{ left: '70%' }}></div>
+                <div className="w-6 h-4 rounded relative" style={{ backgroundColor: isLight ? 'rgba(0, 0, 0, 0.4)' : 'rgba(163, 230, 53, 0.6)' }}>
+                  <div className="absolute top-0 bottom-0 w-0.5" style={{ left: '70%', backgroundColor: isLight ? 'black' : 'rgb(239, 68, 68)' }}></div>
                 </div>
-                <span>Red line = More longs liquidated</span>
+                <span>{isLight ? 'Dark' : 'Red'} line = More longs liquidated</span>
               </div>
               <div className="flex items-center gap-2">
-                <div className="w-6 h-4 rounded relative" style={{ backgroundColor: 'rgba(163, 230, 53, 0.6)' }}>
-                  <div className="absolute top-0 bottom-0 w-0.5 bg-blue-500" style={{ left: '30%' }}></div>
+                <div className="w-6 h-4 rounded relative" style={{ backgroundColor: isLight ? 'rgba(0, 0, 0, 0.4)' : 'rgba(163, 230, 53, 0.6)' }}>
+                  <div className="absolute top-0 bottom-0 w-0.5" style={{ left: '30%', backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(59, 130, 246)' }}></div>
                 </div>
-                <span>Blue line = More shorts liquidated</span>
+                <span>{isLight ? 'Gray' : 'Blue'} line = More shorts liquidated</span>
               </div>
             </div>
             <div className="flex items-center justify-center gap-4 text-xs text-zinc-600">
@@ -1016,7 +1052,7 @@ export default function Stats() {
                   <div
                     key={intensity}
                     className="w-6 h-4 rounded"
-                    style={{ backgroundColor: `rgba(163, 230, 53, ${intensity})` }}
+                    style={{ backgroundColor: isLight ? `rgba(0, 0, 0, ${intensity * 0.6})` : `rgba(163, 230, 53, ${intensity})` }}
                   />
                 ))}
               </div>
@@ -1025,7 +1061,7 @@ export default function Stats() {
           </div>
 
           {/* Percentile thresholds reference */}
-          <div className="mt-6 p-4 bg-zinc-900/30 rounded-lg">
+          <div className={`mt-6 p-4 ${isLight ? 'bg-zinc-100' : 'bg-zinc-900/30'} rounded-lg`}>
             <div className="text-xs text-zinc-500 mb-2 text-center">Size Thresholds (USD)</div>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs font-mono">
               <div className="text-center">
@@ -1061,6 +1097,8 @@ export default function Stats() {
 
 function MomentumAnalysisTable() {
   const { selectedCredentialId } = useCredentialContext();
+  const { theme } = useTheme();
+  const isLight = theme === "light";
   // Use synced preferences for cross-environment consistency
   const [threshold, setThreshold] = useSyncedPreference('momentumThreshold', 0.2);
   const [selectedAssets, setSelectedAssets] = useSyncedPreference<string[]>('momentumSelectedAssets', []);
@@ -1369,11 +1407,11 @@ function MomentumAnalysisTable() {
           {/* Legend */}
           <div className="flex items-center justify-center gap-6 text-xs text-zinc-500 mb-4">
             <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-amber-500"></div>
+              <div className="w-3 h-3 rounded" style={{ backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(245, 158, 11)' }}></div>
               <span>Continuation (momentum)</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-cyan-500"></div>
+              <div className="w-3 h-3 rounded" style={{ backgroundColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(6, 182, 212)' }}></div>
               <span>Reversal (mean revert)</span>
             </div>
           </div>
@@ -1399,18 +1437,18 @@ function MomentumAnalysisTable() {
                   key={asset.symbol}
                   className={`relative p-3 rounded-lg border transition-all hover:scale-105 cursor-pointer group ${
                     isStrongReversal
-                      ? 'border-cyan-500/50 bg-cyan-500/5'
+                      ? (isLight ? 'border-black/50 bg-black/5' : 'border-cyan-500/50 bg-cyan-500/5')
                       : isStrongContinuation
-                        ? 'border-amber-500/50 bg-amber-500/5'
-                        : 'border-zinc-700 bg-zinc-900/50'
+                        ? (isLight ? 'border-zinc-400/50 bg-zinc-200/50' : 'border-amber-500/50 bg-amber-500/5')
+                        : (isLight ? 'border-zinc-300 bg-zinc-50' : 'border-zinc-700 bg-zinc-900/50')
                   }`}
                   title={`${asset.symbol}\nShort Liqs: ${shortTotal} (${shortCont.toFixed(0)}% cont / ${shortRev.toFixed(0)}% rev)\nLong Liqs: ${longTotal} (${longCont.toFixed(0)}% cont / ${longRev.toFixed(0)}% rev)`}
                 >
                   {/* Asset Symbol */}
-                  <div className="text-sm font-bold text-zinc-100 mb-2 flex items-center justify-between">
+                  <div className={`text-sm font-bold ${isLight ? 'text-zinc-900' : 'text-zinc-100'} mb-2 flex items-center justify-between`}>
                     <span>{asset.symbol.replace('USDT', '')}</span>
                     {asset.isTraded && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-lime-400" title="Trading enabled"></span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black' : 'bg-lime-400'}`} title="Trading enabled"></span>
                     )}
                   </div>
 
@@ -1421,26 +1459,26 @@ function MomentumAnalysisTable() {
                       <span className="text-zinc-600">{shortTotal}</span>
                     </div>
                     {shortTotal > 0 ? (
-                      <div className="h-4 rounded overflow-hidden flex bg-zinc-800">
+                      <div className={`h-4 rounded overflow-hidden flex ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'}`}>
                         <div
-                          className="h-full bg-amber-500 flex items-center justify-center transition-all"
-                          style={{ width: `${shortCont}%` }}
+                          className="h-full flex items-center justify-center transition-all"
+                          style={{ width: `${shortCont}%`, backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(245, 158, 11)' }}
                         >
                           {shortCont >= 20 && (
-                            <span className="text-[9px] font-bold text-zinc-900">{shortCont.toFixed(0)}</span>
+                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{shortCont.toFixed(0)}</span>
                           )}
                         </div>
                         <div
-                          className="h-full bg-cyan-500 flex items-center justify-center transition-all"
-                          style={{ width: `${shortRev}%` }}
+                          className="h-full flex items-center justify-center transition-all"
+                          style={{ width: `${shortRev}%`, backgroundColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(6, 182, 212)' }}
                         >
                           {shortRev >= 20 && (
-                            <span className="text-[9px] font-bold text-zinc-900">{shortRev.toFixed(0)}</span>
+                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{shortRev.toFixed(0)}</span>
                           )}
                         </div>
                       </div>
                     ) : (
-                      <div className="h-4 rounded bg-zinc-800 flex items-center justify-center">
+                      <div className={`h-4 rounded ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'} flex items-center justify-center`}>
                         <span className="text-[9px] text-zinc-600">—</span>
                       </div>
                     )}
@@ -1453,37 +1491,37 @@ function MomentumAnalysisTable() {
                       <span className="text-zinc-600">{longTotal}</span>
                     </div>
                     {longTotal > 0 ? (
-                      <div className="h-4 rounded overflow-hidden flex bg-zinc-800">
+                      <div className={`h-4 rounded overflow-hidden flex ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'}`}>
                         <div
-                          className="h-full bg-amber-500 flex items-center justify-center transition-all"
-                          style={{ width: `${longCont}%` }}
+                          className="h-full flex items-center justify-center transition-all"
+                          style={{ width: `${longCont}%`, backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(245, 158, 11)' }}
                         >
                           {longCont >= 20 && (
-                            <span className="text-[9px] font-bold text-zinc-900">{longCont.toFixed(0)}</span>
+                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{longCont.toFixed(0)}</span>
                           )}
                         </div>
                         <div
-                          className="h-full bg-cyan-500 flex items-center justify-center transition-all"
-                          style={{ width: `${longRev}%` }}
+                          className="h-full flex items-center justify-center transition-all"
+                          style={{ width: `${longRev}%`, backgroundColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(6, 182, 212)' }}
                         >
                           {longRev >= 20 && (
-                            <span className="text-[9px] font-bold text-zinc-900">{longRev.toFixed(0)}</span>
+                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{longRev.toFixed(0)}</span>
                           )}
                         </div>
                       </div>
                     ) : (
-                      <div className="h-4 rounded bg-zinc-800 flex items-center justify-center">
+                      <div className={`h-4 rounded ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'} flex items-center justify-center`}>
                         <span className="text-[9px] text-zinc-600">—</span>
                       </div>
                     )}
                   </div>
 
                   {/* Hover tooltip with more details */}
-                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 whitespace-nowrap text-xs">
-                    <div className="font-bold text-zinc-100 mb-1">{asset.symbol}</div>
-                    <div className="text-zinc-400">
-                      <div>After SHORT liq: <span className="text-amber-400">{shortCont.toFixed(0)}%↑</span> / <span className="text-cyan-400">{shortRev.toFixed(0)}%↓</span></div>
-                      <div>After LONG liq: <span className="text-amber-400">{longCont.toFixed(0)}%↓</span> / <span className="text-cyan-400">{longRev.toFixed(0)}%↑</span></div>
+                  <div className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 ${isLight ? 'bg-white border-zinc-300' : 'bg-zinc-900 border-zinc-700'} border rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 whitespace-nowrap text-xs`}>
+                    <div className={`font-bold ${isLight ? 'text-zinc-900' : 'text-zinc-100'} mb-1`}>{asset.symbol}</div>
+                    <div className={isLight ? 'text-zinc-600' : 'text-zinc-400'}>
+                      <div>After SHORT liq: <span className={isLight ? 'text-zinc-500' : 'text-amber-400'}>{shortCont.toFixed(0)}%↑</span> / <span className={isLight ? 'font-semibold' : 'text-cyan-400'}>{shortRev.toFixed(0)}%↓</span></div>
+                      <div>After LONG liq: <span className={isLight ? 'text-zinc-500' : 'text-amber-400'}>{longCont.toFixed(0)}%↓</span> / <span className={isLight ? 'font-semibold' : 'text-cyan-400'}>{longRev.toFixed(0)}%↑</span></div>
                       <div className="text-zinc-500 mt-1">{asset.samplesAnalyzed?.toLocaleString() || 0} samples</div>
                     </div>
                   </div>
@@ -1494,8 +1532,8 @@ function MomentumAnalysisTable() {
 
           {/* Summary insight */}
           <div className="mt-4 text-xs text-zinc-500 text-center">
-            <span className="text-cyan-400">Cyan-heavy</span> = price tends to reverse after liquidations •
-            <span className="text-amber-400 ml-2">Amber-heavy</span> = price tends to continue
+            <span className={isLight ? 'font-semibold' : 'text-cyan-400'}>{isLight ? 'Dark' : 'Cyan'}-heavy</span> = price tends to reverse after liquidations •
+            <span className={`ml-2 ${isLight ? 'text-zinc-400' : 'text-amber-400'}`}>{isLight ? 'Gray' : 'Amber'}-heavy</span> = price tends to continue
           </div>
         </>
       )}

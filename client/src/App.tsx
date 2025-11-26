@@ -6,15 +6,17 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme-provider";
 import { CredentialProvider, useCredentialContext } from "@/lib/credential-context";
+import { AuthProvider, useAuth } from "@/lib/auth-context";
 import Home from "@/pages/Home";
 import Stats from "@/pages/Stats";
 import Performance from "@/pages/Performance";
 import Settings from "@/pages/Settings";
+import Login from "@/pages/Login";
 import NotFound from "@/pages/not-found";
 import { LiveLiquidations } from "@/components/LiveLiquidations";
 import { PositionNotifications } from "@/components/PositionNotifications";
 import { cn } from "@/lib/utils";
-import { Play, Square, Bell, Sun, Moon, ChevronDown } from "lucide-react";
+import { Play, Square, Bell, Sun, Moon, ChevronDown, LogOut } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useTheme } from "@/lib/theme-provider";
 import { useGlobalErrorHandler } from "@/hooks/use-global-error-handler";
@@ -131,6 +133,7 @@ function CompactTradingControls() {
   const { theme, setTheme } = useTheme();
   const [showErrorLog, setShowErrorLog] = useState(false);
   const { selectedCredentialId, selectedCredential } = useCredentialContext();
+  const { logout } = useAuth();
 
   const { data: engineStatuses = [] } = useQuery<EngineStatus[]>({
     queryKey: ["trading-status"],
@@ -296,6 +299,21 @@ function CompactTradingControls() {
         </TooltipContent>
       </Tooltip>
 
+      {/* Logout */}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            onClick={logout}
+            className="flex items-center gap-1 text-xs text-zinc-700 hover:text-zinc-300 transition-colors dark:text-zinc-700 dark:hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
+          >
+            <LogOut className="w-3 h-3" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>
+          <p>Lock App</p>
+        </TooltipContent>
+      </Tooltip>
+
       <ErrorLogDialog open={showErrorLog} onOpenChange={setShowErrorLog} />
     </div>
   );
@@ -304,6 +322,12 @@ function CompactTradingControls() {
 function AppContent() {
   // Set up global error handler to report client errors to backend
   useGlobalErrorHandler();
+  const { isAuthenticated } = useAuth();
+
+  // Show login page if not authenticated
+  if (!isAuthenticated) {
+    return <Login />;
+  }
 
   return (
     <div className="min-h-screen bg-background text-foreground overflow-hidden">
@@ -327,12 +351,14 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="dark">
-        <CredentialProvider>
-          <TooltipProvider>
-            <AppContent />
-            <Toaster />
-          </TooltipProvider>
-        </CredentialProvider>
+        <AuthProvider>
+          <CredentialProvider>
+            <TooltipProvider>
+              <AppContent />
+              <Toaster />
+            </TooltipProvider>
+          </CredentialProvider>
+        </AuthProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

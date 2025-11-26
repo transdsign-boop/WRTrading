@@ -23,6 +23,8 @@ import {
   type InsertSavedConfiguration,
   type MomentumAnalysisCache,
   type InsertMomentumAnalysisCache,
+  type IncomeHistory,
+  type InsertIncomeHistory,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -111,6 +113,12 @@ export interface IStorage {
   getMomentumAnalysisCache(liquidationId: string): Promise<MomentumAnalysisCache | undefined>;
   getMomentumAnalysisCacheBySymbol(symbol: string): Promise<MomentumAnalysisCache[]>;
   createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache>;
+
+  // Income History
+  getIncomeHistory(credentialId: string, options?: { incomeType?: string; startTime?: Date; endTime?: Date; limit?: number }): Promise<IncomeHistory[]>;
+  getIncomeHistoryByTranId(credentialId: string, tranId: string): Promise<IncomeHistory | undefined>;
+  createIncomeHistory(income: InsertIncomeHistory): Promise<IncomeHistory>;
+  getLatestIncomeTimestamp(credentialId: string): Promise<Date | null>;
 }
 
 import { DbStorage } from "./db-storage";

@@ -188,6 +188,20 @@ export const investorAllocations = pgTable("investor_allocations", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+// Income history - synced from exchange for PNL tracking
+export const incomeHistory = pgTable("income_history", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  credentialId: varchar("credential_id").notNull().references(() => apiCredentials.id, { onDelete: "cascade" }),
+  tranId: text("tran_id").notNull(), // Transaction ID from exchange
+  symbol: text("symbol").notNull(),
+  incomeType: text("income_type").notNull(), // 'REALIZED_PNL', 'COMMISSION', 'FUNDING_FEE', etc.
+  income: decimal("income", { precision: 20, scale: 8 }).notNull(),
+  asset: text("asset").notNull().default("USDT"),
+  info: text("info"), // Additional info from exchange
+  tradeId: text("trade_id"), // Associated trade ID if applicable
+  timestamp: timestamp("timestamp").notNull(),
+});
+
 // Saved configurations - save/load trading configs and strategies
 export const savedConfigurations = pgTable("saved_configurations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -269,6 +283,10 @@ export const insertInvestorAllocationSchema = createInsertSchema(investorAllocat
   endDate: true,
 });
 
+export const insertIncomeHistorySchema = createInsertSchema(incomeHistory).omit({
+  id: true,
+});
+
 export type InsertApiCredential = z.infer<typeof insertApiCredentialSchema>;
 export type ApiCredential = typeof apiCredentials.$inferSelect;
 
@@ -301,6 +319,9 @@ export type Investor = typeof investors.$inferSelect;
 
 export type InsertInvestorAllocation = z.infer<typeof insertInvestorAllocationSchema>;
 export type InvestorAllocation = typeof investorAllocations.$inferSelect;
+
+export type InsertIncomeHistory = z.infer<typeof insertIncomeHistorySchema>;
+export type IncomeHistory = typeof incomeHistory.$inferSelect;
 
 export const insertSavedConfigurationSchema = createInsertSchema(savedConfigurations).omit({
   id: true,

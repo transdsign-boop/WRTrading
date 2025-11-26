@@ -1034,6 +1034,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const analysisResults = [];
       const lookAheadMinutes = 15;
 
+      // Get list of traded assets for grouping
+      const tradedAssets = await storage.getEnabledAssets();
+      const tradedAssetsSet = new Set(tradedAssets);
+
       // Determine which assets to analyze
       let assetsToAnalyze: Array<[string, typeof assetData[string]]>;
       if (selectedSymbol && selectedSymbol !== 'ALL') {
@@ -1049,10 +1053,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         assetsToAnalyze = [[selectedSymbol, assetData[selectedSymbol]]];
         console.log(`Analyzing ALL liquidations for ${selectedSymbol} (${assetData[selectedSymbol].liquidations.length} total)...`);
       } else {
-        // Multi-asset mode: top 10 with sampling
+        // Multi-asset mode: top 30 with sampling
         assetsToAnalyze = Object.entries(assetData)
           .sort((a, b) => b[1].liquidations.length - a[1].liquidations.length)
-          .slice(0, 10);
+          .slice(0, 30);
         console.log(`Analyzing ${assetsToAnalyze.length} most active assets (sampling up to 100 each)...`);
       }
 
@@ -1175,6 +1179,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         analysisResults.push({
           symbol: pair,
+          isTraded: tradedAssetsSet.has(pair),
           shortLiquidations: {
             continuation: shortContinuation,
             reversal: shortReversal,
@@ -2710,6 +2715,145 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ distribution, totalPositions, totalLongs, totalShorts });
     } catch (error: any) {
       console.error("Error fetching performance by hour:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/trading/performance/by-day - Get daily PNL for calendar view
+  // Uses income history from exchange for accurate realized PnL data
+  app.get("/api/trading/performance/by-day", async (req, res) => {
+    try {
+      const { credentialId } = req.query;
+
+      if (!credentialId) {
+        return res.status(400).json({ message: "credentialId is required" });
+      }
+
+      // Get REALIZED_PNL entries from income history
+      const incomeEntries = await storage.getIncomeHistory(credentialId as string, {
+        incomeType: "REALIZED_PNL"
+      });
+
+      // Group by day (in LA timezone for consistency)
+      const dailyPnl: Record<string, { pnl: number; trades: number }> = {};
+
+      for (const entry of incomeEntries) {
+        const income = parseFloat(entry.income as unknown as string);
+
+        // Get date in LA time
+        const entryDate = new Date(entry.timestamp);
+        const laDate = new Date(entryDate.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));
+        const dateKey = `${laDate.getFullYear()}-${String(laDate.getMonth() + 1).padStart(2, '0')}-${String(laDate.getDate()).padStart(2, '0')}`;
+
+        if (!dailyPnl[dateKey]) {
+          dailyPnl[dateKey] = { pnl: 0, trades: 0 };
+        }
+        dailyPnl[dateKey].pnl += income;
+        dailyPnl[dateKey].trades += 1;
+      }
+
+      // Convert to array sorted by date
+      const result = Object.entries(dailyPnl)
+        .map(([date, data]) => ({ date, pnl: data.pnl, trades: data.trades }))
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error fetching daily performance:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/trading/sync-income-history - Sync income history from exchange
+  app.post("/api/trading/sync-income-history", async (req, res) => {
+    try {
+      const { credentialId } = req.query;
+
+      if (!credentialId) {
+        return res.status(400).json({ message: "credentialId is required" });
+      }
+
+      const credential = await storage.getApiCredential(credentialId as string);
+      if (!credential) {
+        return res.status(404).json({ message: "Credential not found" });
+      }
+
+      const client = new AsterClient({
+        apiKey: credential.apiKey,
+        apiSecret: credential.apiSecret,
+      });
+
+      // Get the latest income timestamp we have stored
+      const latestTimestamp = await storage.getLatestIncomeTimestamp(credentialId as string);
+
+      // Fetch income history from exchange
+      // If we have existing data, start from the latest timestamp
+      // Otherwise, fetch as far back as possible (max 7 days per API call, we'll paginate)
+      let allIncomeEntries: any[] = [];
+      let startTime = latestTimestamp ? latestTimestamp.getTime() + 1 : Date.now() - 90 * 24 * 60 * 60 * 1000; // 90 days back if no data
+      const now = Date.now();
+
+      // Fetch in chunks of 7 days (API limitation)
+      while (startTime < now) {
+        const endTime = Math.min(startTime + 7 * 24 * 60 * 60 * 1000, now);
+
+        try {
+          const incomeData = await client.getIncomeHistory({
+            startTime,
+            endTime,
+            limit: 1000,
+          });
+
+          allIncomeEntries.push(...incomeData);
+
+          // If we got less than 1000 entries, we've got all data for this period
+          if (incomeData.length < 1000) {
+            startTime = endTime;
+          } else {
+            // Use the last entry's time as the new start time
+            const lastEntry = incomeData[incomeData.length - 1];
+            startTime = lastEntry.time + 1;
+          }
+        } catch (apiError: any) {
+          console.warn(`Failed to fetch income history chunk: ${apiError.message}`);
+          break;
+        }
+
+        // Small delay to avoid rate limits
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+
+      // Store new entries
+      let newEntries = 0;
+      for (const entry of allIncomeEntries) {
+        // Check if we already have this transaction
+        const existing = await storage.getIncomeHistoryByTranId(credentialId as string, entry.tranId);
+        if (!existing) {
+          await storage.createIncomeHistory({
+            credentialId: credentialId as string,
+            tranId: entry.tranId,
+            symbol: entry.symbol,
+            incomeType: entry.incomeType,
+            income: entry.income,
+            asset: entry.asset,
+            info: entry.info,
+            tradeId: entry.tradeId,
+            timestamp: new Date(entry.time),
+          });
+          newEntries++;
+        }
+      }
+
+      console.log(`Synced income history: ${newEntries} new entries out of ${allIncomeEntries.length} fetched`);
+
+      res.json({
+        success: true,
+        message: `Synced ${newEntries} new income entries`,
+        totalFetched: allIncomeEntries.length,
+        newEntries,
+      });
+    } catch (error: any) {
+      console.error("Error syncing income history:", error);
       res.status(500).json({ message: error.message });
     }
   });

@@ -26,6 +26,8 @@ import {
   type InsertSavedConfiguration,
   type MomentumAnalysisCache,
   type InsertMomentumAnalysisCache,
+  type IncomeHistory,
+  type InsertIncomeHistory,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -39,8 +41,9 @@ import {
   investorAllocations,
   savedConfigurations,
   momentumAnalysisCache,
+  incomeHistory,
 } from "@shared/schema";
-import { eq, desc, sql, and, gte } from "drizzle-orm";
+import { eq, desc, sql, and, gte, lte } from "drizzle-orm";
 import type { IStorage } from "./storage";
 
 export class DbStorage implements IStorage {
@@ -643,5 +646,59 @@ export class DbStorage implements IStorage {
   async createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache> {
     const result = await db.insert(momentumAnalysisCache).values(cache).returning();
     return result[0];
+  }
+
+  // Income History
+  async getIncomeHistory(credentialId: string, options?: { incomeType?: string; startTime?: Date; endTime?: Date; limit?: number }): Promise<IncomeHistory[]> {
+    const conditions = [eq(incomeHistory.credentialId, credentialId)];
+
+    if (options?.incomeType) {
+      conditions.push(eq(incomeHistory.incomeType, options.incomeType));
+    }
+    if (options?.startTime) {
+      conditions.push(gte(incomeHistory.timestamp, options.startTime));
+    }
+    if (options?.endTime) {
+      conditions.push(lte(incomeHistory.timestamp, options.endTime));
+    }
+
+    let query = db
+      .select()
+      .from(incomeHistory)
+      .where(and(...conditions))
+      .orderBy(desc(incomeHistory.timestamp));
+
+    if (options?.limit) {
+      query = query.limit(options.limit) as typeof query;
+    }
+
+    return query;
+  }
+
+  async getIncomeHistoryByTranId(credentialId: string, tranId: string): Promise<IncomeHistory | undefined> {
+    const results = await db
+      .select()
+      .from(incomeHistory)
+      .where(and(
+        eq(incomeHistory.credentialId, credentialId),
+        eq(incomeHistory.tranId, tranId)
+      ))
+      .limit(1);
+    return results[0];
+  }
+
+  async createIncomeHistory(income: InsertIncomeHistory): Promise<IncomeHistory> {
+    const result = await db.insert(incomeHistory).values(income).returning();
+    return result[0];
+  }
+
+  async getLatestIncomeTimestamp(credentialId: string): Promise<Date | null> {
+    const results = await db
+      .select({ timestamp: incomeHistory.timestamp })
+      .from(incomeHistory)
+      .where(eq(incomeHistory.credentialId, credentialId))
+      .orderBy(desc(incomeHistory.timestamp))
+      .limit(1);
+    return results[0]?.timestamp || null;
   }
 }

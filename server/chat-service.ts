@@ -14,47 +14,24 @@ import { AsterClient } from "./aster-client";
 const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY;
 const DEEPSEEK_API_URL = "https://api.deepseek.com/v1/chat/completions";
 
-// Get active API credential for exchange queries
-async function getActiveCredential() {
-  const creds = await db.select().from(apiCredentials);
-  if (creds.length === 0) return null;
-  return creds.find(c => c.isActive) || creds[0];
+// Get all API credentials
+async function getAllCredentials() {
+  return await db.select().from(apiCredentials);
 }
 
-// Fetch live data from the exchange (read-only operations only)
-async function getLiveExchangeData() {
+// Fetch live data from a single account (read-only operations only)
+async function getAccountLiveData(credential: typeof apiCredentials.$inferSelect) {
   try {
-    const credential = await getActiveCredential();
-    if (!credential) {
-      return { error: "No API credentials configured" };
-    }
-
     const client = new AsterClient({
       apiKey: credential.apiKey,
       apiSecret: credential.apiSecret
     });
 
     // Only use READ-ONLY methods - no trading, no modifications
-    const [accountInfo, livePositions, exchangeInfo] = await Promise.all([
+    const [accountInfo, livePositions] = await Promise.all([
       client.getAccountInfo().catch(e => ({ error: e.message })),
-      client.getPositions().catch(e => ({ error: e.message })),
-      client.getExchangeInfo().catch(e => ({ error: e.message }))
+      client.getPositions().catch(e => ({ error: e.message }))
     ]);
-
-    // Get current prices for top traded symbols
-    const topSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT"];
-    const prices: Record<string, string> = {};
-
-    await Promise.all(
-      topSymbols.map(async (symbol) => {
-        try {
-          const priceData = await client.getCurrentPrice(symbol);
-          prices[symbol] = priceData.price;
-        } catch (e) {
-          // Skip if symbol not available
-        }
-      })
-    );
 
     // Filter to only positions with actual holdings
     const activePositions = Array.isArray(livePositions)
@@ -62,6 +39,8 @@ async function getLiveExchangeData() {
       : [];
 
     return {
+      name: credential.name,
+      isActive: credential.isActive,
       account: 'error' in accountInfo ? null : {
         walletBalance: accountInfo.totalWalletBalance,
         unrealizedPnl: accountInfo.totalUnrealizedProfit,
@@ -76,13 +55,91 @@ async function getLiveExchangeData() {
         unrealizedPnl: p.unRealizedProfit,
         liquidationPrice: p.liquidationPrice,
         leverage: p.leverage
-      })),
+      }))
+    };
+  } catch (error: any) {
+    return {
+      name: credential.name,
+      isActive: credential.isActive,
+      error: error.message
+    };
+  }
+}
+
+// Fetch live data from the exchange (read-only operations only)
+async function getLiveExchangeData() {
+  try {
+    const credentials = await getAllCredentials();
+    if (credentials.length === 0) {
+      return { error: "No API credentials configured", accounts: [] };
+    }
+
+    // Fetch data from all accounts in parallel
+    const accountsData = await Promise.all(
+      credentials.map(cred => getAccountLiveData(cred))
+    );
+
+    // Get current prices using first available credential
+    const firstCred = credentials[0];
+    const client = new AsterClient({
+      apiKey: firstCred.apiKey,
+      apiSecret: firstCred.apiSecret
+    });
+
+    const topSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT"];
+    const prices: Record<string, string> = {};
+
+    await Promise.all(
+      topSymbols.map(async (symbol) => {
+        try {
+          const priceData = await client.getCurrentPrice(symbol);
+          prices[symbol] = priceData.price;
+        } catch (e) {
+          // Skip if symbol not available
+        }
+      })
+    );
+
+    // Get exchange info once
+    let availableSymbols = 0;
+    try {
+      const exchangeInfo = await client.getExchangeInfo();
+      availableSymbols = exchangeInfo.symbols?.length || 0;
+    } catch (e) {
+      // Ignore
+    }
+
+    // Calculate totals across all accounts
+    const totals = accountsData.reduce((acc, acct) => {
+      if (acct.account) {
+        acc.totalWalletBalance += parseFloat(acct.account.walletBalance || "0");
+        acc.totalUnrealizedPnl += parseFloat(acct.account.unrealizedPnl || "0");
+        acc.totalMarginBalance += parseFloat(acct.account.marginBalance || "0");
+        acc.totalAvailableBalance += parseFloat(acct.account.availableBalance || "0");
+      }
+      return acc;
+    }, {
+      totalWalletBalance: 0,
+      totalUnrealizedPnl: 0,
+      totalMarginBalance: 0,
+      totalAvailableBalance: 0
+    });
+
+    return {
+      accountCount: credentials.length,
+      accounts: accountsData,
+      totals: {
+        walletBalance: totals.totalWalletBalance.toFixed(2),
+        unrealizedPnl: totals.totalUnrealizedPnl.toFixed(2),
+        marginBalance: totals.totalMarginBalance.toFixed(2),
+        availableBalance: totals.totalAvailableBalance.toFixed(2)
+      },
       currentPrices: prices,
-      availableSymbols: 'error' in exchangeInfo ? 0 : exchangeInfo.symbols?.length || 0
+      availableSymbols
     };
   } catch (error: any) {
     console.error("Failed to fetch live exchange data:", error.message);
-    return { error: error.message };
+    return { error: error.message, accounts: [] };
   }
 }
 
@@ -294,12 +351,19 @@ Whiterok AI monitors real-time liquidation events on Aster DEX and executes stra
 ## DATA ACCESS
 You have access to TWO types of data:
 1. **Database data**: Historical trades, liquidations, balance snapshots, bot configuration
-2. **Live exchange data**: Real-time account balance, current positions on exchange, live prices for BTC/ETH/SOL/XRP/DOGE
+2. **Live exchange data**: Real-time account balances, current positions on exchange, live prices for BTC/ETH/SOL/XRP/DOGE
 
 The "liveExchange" section in the data shows real-time information directly from Aster DEX:
-- account: Current wallet balance, margin, unrealized PnL, available balance
-- livePositions: Actual positions on the exchange with mark price and liquidation price
+- accountCount: Total number of trading accounts configured
+- accounts: Array of all trading accounts, each containing:
+  - name: Account name/label
+  - isActive: Whether this account is currently active for trading
+  - account: { walletBalance, unrealizedPnl, marginBalance, availableBalance }
+  - livePositions: Array of positions on that account with mark price and liquidation price
+- totals: Aggregated totals across ALL accounts (walletBalance, unrealizedPnl, marginBalance, availableBalance)
 - currentPrices: Live market prices for major trading pairs
+
+When users ask about balances or positions, you can show them per-account breakdowns OR the totals across all accounts.
 
 IMPORTANT: You are READ-ONLY. You cannot execute trades, change settings, or modify anything. You can only view and report on data.
 
@@ -309,12 +373,12 @@ Answer questions about:
 - Recent liquidation activity
 - Open positions and their status (both from database and live from exchange)
 - Live market prices
-- Current account balance and margin status
+- Current account balances and margin status (per-account and totals)
 - How the bot works and its strategies
 - Configuration and settings
 - Market analysis based on liquidation data
 
-Be helpful, accurate, and use the real data provided. When answering about balances or positions, prefer the live exchange data as it's the most current. If asked about something not in the data, explain what you do know. Keep responses concise but informative.`;
+Be helpful, accurate, and use the real data provided. When answering about balances or positions, prefer the live exchange data as it's the most current. You can show individual account details or aggregated totals depending on what the user asks. If asked about something not in the data, explain what you do know. Keep responses concise but informative.`;
 
 export async function chat(
   messages: Array<{ role: "user" | "assistant"; content: string }>,

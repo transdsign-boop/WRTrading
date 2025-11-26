@@ -1,23 +1,60 @@
-import { useState, useRef, useEffect } from "react";
-import { MessageCircle, X, Send, Bot, Loader2 } from "lucide-react";
+import { useState, useRef, useEffect, useCallback } from "react";
+import { MessageCircle, X, Send, Bot, Loader2, RotateCcw } from "lucide-react";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
 }
 
+const STORAGE_KEY = "whiterok-chat-messages";
+const INITIAL_MESSAGE: Message = {
+  role: "assistant",
+  content: "Hi! I'm the Whiterok AI assistant. I have access to real-time data about the bot's performance, current liquidations, and trading activity. Ask me anything about how the bot works, current stats, or market conditions!"
+};
+
+// Load messages from localStorage
+function loadMessages(): Message[] {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch (e) {
+    console.error("Failed to load chat messages:", e);
+  }
+  return [INITIAL_MESSAGE];
+}
+
+// Save messages to localStorage
+function saveMessages(messages: Message[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
+  } catch (e) {
+    console.error("Failed to save chat messages:", e);
+  }
+}
+
 export function AIChatbot() {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: "assistant",
-      content: "Hi! I'm the Whiterok AI assistant. I have access to real-time data about the bot's performance, current liquidations, and trading activity. Ask me anything about how the bot works, current stats, or market conditions!"
-    }
-  ]);
+  const [messages, setMessages] = useState<Message[]>(loadMessages);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Save messages whenever they change
+  useEffect(() => {
+    saveMessages(messages);
+  }, [messages]);
+
+  // Clear conversation and start fresh
+  const clearConversation = useCallback(() => {
+    setMessages([INITIAL_MESSAGE]);
+    localStorage.removeItem(STORAGE_KEY);
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -154,12 +191,22 @@ export function AIChatbot() {
                 <span className="ml-2 text-xs text-emerald-500">● Live Data</span>
               </div>
             </div>
-            <button
-              onClick={() => setIsOpen(false)}
-              className="p-1 hover:bg-zinc-700 rounded transition-colors"
-            >
-              <X className="w-5 h-5 text-zinc-400" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={clearConversation}
+                className="p-1.5 hover:bg-zinc-700 rounded transition-colors"
+                title="New conversation"
+              >
+                <RotateCcw className="w-4 h-4 text-zinc-400" />
+              </button>
+              <button
+                onClick={() => setIsOpen(false)}
+                className="p-1.5 hover:bg-zinc-700 rounded transition-colors"
+                title="Minimize"
+              >
+                <X className="w-5 h-5 text-zinc-400" />
+              </button>
+            </div>
           </div>
 
           {/* Messages */}

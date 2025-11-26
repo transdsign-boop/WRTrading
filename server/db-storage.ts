@@ -635,6 +635,25 @@ export class DbStorage implements IStorage {
     return results[0];
   }
 
+  async getMomentumAnalysisCacheBatch(liquidationIds: string[]): Promise<Map<string, MomentumAnalysisCache>> {
+    if (liquidationIds.length === 0) {
+      return new Map();
+    }
+
+    // Query all cache entries for the given liquidation IDs in one query
+    const results = await db
+      .select()
+      .from(momentumAnalysisCache)
+      .where(sql`${momentumAnalysisCache.liquidationId} = ANY(${liquidationIds})`);
+
+    // Build a map for O(1) lookup
+    const cacheMap = new Map<string, MomentumAnalysisCache>();
+    for (const entry of results) {
+      cacheMap.set(entry.liquidationId, entry);
+    }
+    return cacheMap;
+  }
+
   async getMomentumAnalysisCacheBySymbol(symbol: string): Promise<MomentumAnalysisCache[]> {
     return db
       .select()

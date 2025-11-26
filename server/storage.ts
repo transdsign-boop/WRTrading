@@ -111,6 +111,7 @@ export interface IStorage {
 
   // Momentum Analysis Cache
   getMomentumAnalysisCache(liquidationId: string): Promise<MomentumAnalysisCache | undefined>;
+  getMomentumAnalysisCacheBatch(liquidationIds: string[]): Promise<Map<string, MomentumAnalysisCache>>;
   getMomentumAnalysisCacheBySymbol(symbol: string): Promise<MomentumAnalysisCache[]>;
   getMomentumAnalysisCacheCount(symbol: string): Promise<number>;
   createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache>;

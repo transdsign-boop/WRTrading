@@ -1070,10 +1070,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.log(`Analyzing ${assetsToAnalyze.length} most active assets (sampling up to 100 each)...`);
       }
 
+      // Batch load all cache entries upfront for all assets we're analyzing
+      const allLiquidationIds = assetsToAnalyze.flatMap(([_, data]) => data.liquidations.map(l => l.id));
+      console.log(`Batch loading cache for ${allLiquidationIds.length} liquidations...`);
+      const cacheMap = await storage.getMomentumAnalysisCacheBatch(allLiquidationIds);
+      console.log(`Found ${cacheMap.size} cached entries`);
+
       for (const [pair, data] of assetsToAnalyze) {
         if (data.liquidations.length < 5) continue;
-
-        console.log(`Processing ${pair} (${data.liquidations.length} liquidations)...`);
 
         // Sort by timestamp
         data.liquidations.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
@@ -1084,9 +1088,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         let longReversal = 0;
         let analyzed = 0;
 
-        // Check how many liquidations are already cached for this asset
-        const cachedCount = await storage.getMomentumAnalysisCacheCount(pair);
-        const hasSufficientCache = cachedCount >= Math.min(data.liquidations.length, 100);
+        // Check how many of this asset's liquidations are cached
+        const cachedForAsset = data.liquidations.filter(l => cacheMap.has(l.id)).length;
+        const hasSufficientCache = cachedForAsset >= Math.min(data.liquidations.length, 100);
 
         // If we have sufficient cache, process ALL cached entries (no sampling)
         // Otherwise, sample to avoid long API wait times
@@ -1101,13 +1105,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const currentSide = currentLiq.side.toUpperCase();
 
           try {
-            // Check if we have cached analysis for this liquidation
+            // Check if we have cached analysis for this liquidation (from batch-loaded map)
             let maxPrice: number;
             let minPrice: number;
             let maxChangePercent: number;
             let minChangePercent: number;
 
-            const cachedAnalysis = await storage.getMomentumAnalysisCache(currentLiq.id);
+            const cachedAnalysis = cacheMap.get(currentLiq.id);
 
             if (cachedAnalysis) {
               // Use cached data

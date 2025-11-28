@@ -754,6 +754,55 @@ export default function Settings() {
                 </CardContent>
               </Card>
             )}
+
+            {/* Auto-Logout Settings */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Clock className="w-5 h-5" />
+                  Auto-Logout
+                </CardTitle>
+                <CardDescription>
+                  Automatically log out after a period of inactivity
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm text-foreground">
+                        {autoLogoutMinutes === 0 ? "Auto-logout is disabled" : `Log out after ${autoLogoutMinutes} minutes of inactivity`}
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        Protects your account when you step away
+                      </p>
+                    </div>
+                  </div>
+                  <Select
+                    value={autoLogoutMinutes.toString()}
+                    onValueChange={(value) => {
+                      setAutoLogoutMinutes(parseInt(value, 10));
+                      toast({
+                        title: "Auto-Logout Updated",
+                        description: value === "0" ? "Auto-logout disabled" : `Will log out after ${value} minutes of inactivity`,
+                      });
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">Disabled</SelectItem>
+                      <SelectItem value="5">5 minutes</SelectItem>
+                      <SelectItem value="10">10 minutes</SelectItem>
+                      <SelectItem value="15">15 minutes</SelectItem>
+                      <SelectItem value="30">30 minutes</SelectItem>
+                      <SelectItem value="60">1 hour</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         )}
 

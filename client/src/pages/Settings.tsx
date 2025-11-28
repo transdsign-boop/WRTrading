@@ -8,7 +8,7 @@ import { useState, useRef } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { InsertApiCredential } from "@shared/schema";
-import { Edit2, Trash2, Save, Download, Eye, Fingerprint } from "lucide-react";
+import { Edit2, Trash2, Save, Download, Eye, Fingerprint, Clock } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import {
   Dialog,
@@ -64,7 +64,7 @@ export default function Settings() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { selectedCredentialId } = useCredentialContext();
-  const { changePin, isBiometricAvailable, isBiometricEnabled, setupBiometric, disableBiometric } = useAuth();
+  const { changePin, isBiometricAvailable, isBiometricEnabled, setupBiometric, disableBiometric, autoLogoutMinutes, setAutoLogoutMinutes } = useAuth();
   const [isSettingUpBiometric, setIsSettingUpBiometric] = useState(false);
 
   // PIN change state

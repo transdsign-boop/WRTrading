@@ -346,6 +346,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isBiometricEnabled,
       setupBiometric,
       disableBiometric,
+      autoLogoutMinutes,
+      setAutoLogoutMinutes,
     }}>
       {children}
     </AuthContext.Provider>

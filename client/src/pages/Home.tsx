@@ -61,7 +61,7 @@ interface AccountInfo {
 }
 
 export default function Home() {
-  const { selectedCredentialId } = useCredentialContext();
+  const { selectedCredentialId, selectedCredential } = useCredentialContext();
   const { data: account } = useAccount(selectedCredentialId);
   const queryClient = useQueryClient();
   const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
@@ -405,6 +405,13 @@ export default function Home() {
         {/* Left: Bot Face + PnL Display */}
         <div className="text-center space-y-3 md:space-y-4">
           <div className="flex items-center justify-center gap-4 md:gap-8">
+            {/* Account Name */}
+            {selectedCredential && (
+              <div className="text-sm md:text-base font-light text-zinc-400 tracking-wide max-w-[80px] md:max-w-[120px] text-right truncate">
+                {selectedCredential.name}
+              </div>
+            )}
+
             {/* Bot Face */}
             <TradingBotFace
               closedPositionsCount={closedPositions.length}

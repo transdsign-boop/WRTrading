@@ -1,10 +1,15 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
 
 const DEFAULT_PIN = "2233";
 const PIN_STORAGE_KEY = "whiterok_pin";
 const AUTH_STORAGE_KEY = "whiterok_authenticated";
 const BIOMETRIC_ENABLED_KEY = "whiterok_biometric_enabled";
 const BIOMETRIC_CREDENTIAL_KEY = "whiterok_biometric_credential";
+const AUTO_LOGOUT_KEY = "whiterok_auto_logout_minutes";
+const LAST_ACTIVITY_KEY = "whiterok_last_activity";
+
+// Default auto-logout timeout in minutes (0 = disabled)
+const DEFAULT_AUTO_LOGOUT_MINUTES = 15;
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -16,6 +21,8 @@ interface AuthContextType {
   isBiometricEnabled: boolean;
   setupBiometric: () => Promise<{ success: boolean; error?: string }>;
   disableBiometric: () => void;
+  autoLogoutMinutes: number;
+  setAutoLogoutMinutes: (minutes: number) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -70,6 +77,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isBiometricEnabled, setIsBiometricEnabled] = useState(() => {
     return localStorage.getItem(BIOMETRIC_ENABLED_KEY) === "true";
   });
+  const [autoLogoutMinutes, setAutoLogoutMinutesState] = useState(() => {
+    const stored = localStorage.getItem(AUTO_LOGOUT_KEY);
+    return stored ? parseInt(stored, 10) : DEFAULT_AUTO_LOGOUT_MINUTES;
+  });
+
+  const activityTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  // Update last activity timestamp
+  const updateActivity = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    sessionStorage.setItem(LAST_ACTIVITY_KEY, lastActivityRef.current.toString());
+  }, []);
+
+  // Set auto-logout minutes
+  const setAutoLogoutMinutes = useCallback((minutes: number) => {
+    setAutoLogoutMinutesState(minutes);
+    localStorage.setItem(AUTO_LOGOUT_KEY, minutes.toString());
+  }, []);
 
   // Check biometric availability on mount
   useEffect(() => {
@@ -83,6 +109,84 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(PIN_STORAGE_KEY, DEFAULT_PIN);
     }
   }, []);
+
+  // Auto-logout on inactivity
+  useEffect(() => {
+    if (!isAuthenticated || autoLogoutMinutes === 0) {
+      // Clear any existing timeout if not authenticated or auto-logout is disabled
+      if (activityTimeoutRef.current) {
+        clearTimeout(activityTimeoutRef.current);
+        activityTimeoutRef.current = null;
+      }
+      return;
+    }
+
+    const timeoutMs = autoLogoutMinutes * 60 * 1000;
+
+    // Check for inactivity on page load (in case user was away)
+    const storedLastActivity = sessionStorage.getItem(LAST_ACTIVITY_KEY);
+    if (storedLastActivity) {
+      const elapsed = Date.now() - parseInt(storedLastActivity, 10);
+      if (elapsed >= timeoutMs) {
+        // User was inactive for too long, log them out
+        console.log("Auto-logout: Session expired due to inactivity");
+        setIsAuthenticated(false);
+        sessionStorage.removeItem(AUTH_STORAGE_KEY);
+        sessionStorage.removeItem(LAST_ACTIVITY_KEY);
+        return;
+      }
+    }
+
+    const resetTimer = () => {
+      updateActivity();
+
+      if (activityTimeoutRef.current) {
+        clearTimeout(activityTimeoutRef.current);
+      }
+
+      activityTimeoutRef.current = setTimeout(() => {
+        console.log(`Auto-logout: No activity for ${autoLogoutMinutes} minutes`);
+        setIsAuthenticated(false);
+        sessionStorage.removeItem(AUTH_STORAGE_KEY);
+        sessionStorage.removeItem(LAST_ACTIVITY_KEY);
+      }, timeoutMs);
+    };
+
+    // Activity events to track
+    const events = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'click'];
+
+    // Throttle activity updates to avoid excessive calls
+    let throttleTimeout: NodeJS.Timeout | null = null;
+    const throttledResetTimer = () => {
+      if (!throttleTimeout) {
+        throttleTimeout = setTimeout(() => {
+          resetTimer();
+          throttleTimeout = null;
+        }, 1000); // Throttle to once per second
+      }
+    };
+
+    // Add event listeners
+    events.forEach(event => {
+      document.addEventListener(event, throttledResetTimer, { passive: true });
+    });
+
+    // Initialize timer
+    resetTimer();
+
+    // Cleanup
+    return () => {
+      events.forEach(event => {
+        document.removeEventListener(event, throttledResetTimer);
+      });
+      if (activityTimeoutRef.current) {
+        clearTimeout(activityTimeoutRef.current);
+      }
+      if (throttleTimeout) {
+        clearTimeout(throttleTimeout);
+      }
+    };
+  }, [isAuthenticated, autoLogoutMinutes, updateActivity]);
 
   const login = (pin: string): boolean => {
     const storedPin = localStorage.getItem(PIN_STORAGE_KEY) || DEFAULT_PIN;

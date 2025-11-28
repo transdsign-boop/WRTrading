@@ -948,35 +948,23 @@ export default function Settings() {
                 </div>
 
                 {/* Asset Strategies */}
-                <div className="space-y-3">
-                  <h4 className="font-medium text-sm text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
+                <div className="space-y-2">
+                  <h4 className="font-medium text-xs text-zinc-950 dark:text-zinc-200 uppercase tracking-wide">
                     Asset Strategies ({editedStrategies.length})
                   </h4>
-                  <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {editedStrategies.map((strategy: any, idx: number) => (
                       <div
                         key={idx}
-                        className="bg-zinc-50 dark:bg-zinc-900 rounded-lg p-3 border border-zinc-300 dark:border-zinc-800"
+                        className="bg-zinc-50 dark:bg-zinc-900 rounded p-2 border border-zinc-300 dark:border-zinc-800"
                       >
-                        <div className="flex items-center justify-between mb-2">
-                          <h5 className="font-medium text-sm text-zinc-950 dark:text-zinc-200">{strategy.symbol}</h5>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <h5 className="font-medium text-xs text-zinc-950 dark:text-zinc-200">{strategy.symbol}</h5>
+                          <span className="text-[10px] text-zinc-500">{strategy.leverage}x</span>
                         </div>
-                        <div className="grid grid-cols-3 gap-2 text-sm">
-                          <div className="space-y-1">
-                            <Label className="text-xs">Leverage</Label>
-                            <Input
-                              type="number"
-                              value={strategy.leverage || ""}
-                              onChange={(e) => {
-                                const updated = [...editedStrategies];
-                                updated[idx] = {...strategy, leverage: parseInt(e.target.value)};
-                                setEditedStrategies(updated);
-                              }}
-                              className="h-7 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Take Profit (%)</Label>
+                        <div className="grid grid-cols-4 gap-1.5 text-xs">
+                          <div className="space-y-0.5">
+                            <Label className="text-[9px] text-zinc-500">TP%</Label>
                             <Input
                               type="number"
                               step="0.1"
@@ -986,11 +974,11 @@ export default function Settings() {
                                 updated[idx] = {...strategy, takeProfitPercent: e.target.value};
                                 setEditedStrategies(updated);
                               }}
-                              className="h-7 text-xs"
+                              className="h-6 text-[10px] px-1"
                             />
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Stop Loss (%)</Label>
+                          <div className="space-y-0.5">
+                            <Label className="text-[9px] text-zinc-500">SL%</Label>
                             <Input
                               type="number"
                               step="0.1"
@@ -1000,11 +988,11 @@ export default function Settings() {
                                 updated[idx] = {...strategy, stopLossPercent: e.target.value};
                                 setEditedStrategies(updated);
                               }}
-                              className="h-7 text-xs"
+                              className="h-6 text-[10px] px-1"
                             />
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Base Position (%)</Label>
+                          <div className="space-y-0.5">
+                            <Label className="text-[9px] text-zinc-500">Base%</Label>
                             <Input
                               type="number"
                               step="0.1"
@@ -1014,140 +1002,59 @@ export default function Settings() {
                                 updated[idx] = {...strategy, basePositionSizePercent: e.target.value};
                                 setEditedStrategies(updated);
                               }}
-                              className="h-7 text-xs"
+                              className="h-6 text-[10px] px-1"
                             />
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Max Position (%)</Label>
+                          <div className="space-y-0.5">
+                            <Label className="text-[9px] text-zinc-500">Lev</Label>
                             <Input
                               type="number"
-                              step="0.1"
-                              value={strategy.maxPositionSizePercent || ""}
+                              value={strategy.leverage || ""}
                               onChange={(e) => {
                                 const updated = [...editedStrategies];
-                                updated[idx] = {...strategy, maxPositionSizePercent: e.target.value};
+                                updated[idx] = {...strategy, leverage: parseInt(e.target.value)};
                                 setEditedStrategies(updated);
                               }}
-                              className="h-7 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">DCA Multiplier</Label>
-                            <Input
-                              type="number"
-                              step="0.1"
-                              value={strategy.dcaMultiplier || ""}
-                              onChange={(e) => {
-                                const updated = [...editedStrategies];
-                                updated[idx] = {...strategy, dcaMultiplier: e.target.value};
-                                setEditedStrategies(updated);
-                              }}
-                              className="h-7 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Min Percentile</Label>
-                            <Input
-                              type="number"
-                              value={strategy.minLiquidationPercentile || ""}
-                              onChange={(e) => {
-                                const updated = [...editedStrategies];
-                                updated[idx] = {...strategy, minLiquidationPercentile: parseInt(e.target.value)};
-                                setEditedStrategies(updated);
-                              }}
-                              className="h-7 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Cooldown (s)</Label>
-                            <Input
-                              type="number"
-                              value={strategy.cooldownSeconds || ""}
-                              onChange={(e) => {
-                                const updated = [...editedStrategies];
-                                updated[idx] = {...strategy, cooldownSeconds: parseInt(e.target.value)};
-                                setEditedStrategies(updated);
-                              }}
-                              className="h-7 text-xs"
+                              className="h-6 text-[10px] px-1"
                             />
                           </div>
                         </div>
-                        {/* Per-side strategy configuration */}
-                        <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-zinc-700">
-                          <Label className="text-xs text-zinc-500 mb-2 block">Strategy Mode</Label>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="space-y-1">
-                              <Label className="text-[10px] text-zinc-400">After LONG liq (price ↓)</Label>
-                              <Select
-                                value={strategy.longLiquidationStrategy || "reversal"}
-                                onValueChange={(value) => {
-                                  const updated = [...editedStrategies];
-                                  updated[idx] = {...strategy, longLiquidationStrategy: value};
-                                  setEditedStrategies(updated);
-                                }}
-                              >
-                                <SelectTrigger className="h-7 text-xs">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="reversal">Reversal (go LONG ↑)</SelectItem>
-                                  <SelectItem value="continuation">Continuation (go SHORT ↓)</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-                            <div className="space-y-1">
-                              <Label className="text-[10px] text-zinc-400">After SHORT liq (price ↑)</Label>
-                              <Select
-                                value={strategy.shortLiquidationStrategy || "reversal"}
-                                onValueChange={(value) => {
-                                  const updated = [...editedStrategies];
-                                  updated[idx] = {...strategy, shortLiquidationStrategy: value};
-                                  setEditedStrategies(updated);
-                                }}
-                              >
-                                <SelectTrigger className="h-7 text-xs">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="reversal">Reversal (go SHORT ↓)</SelectItem>
-                                  <SelectItem value="continuation">Continuation (go LONG ↑)</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          </div>
-                          {/* Per-side position sizing */}
-                          <div className="grid grid-cols-2 gap-2 mt-2">
-                            <div className="space-y-1">
-                              <Label className="text-[10px] text-zinc-400">LONG Position % (optional)</Label>
-                              <Input
-                                type="number"
-                                step="0.1"
-                                placeholder={strategy.basePositionSizePercent || "Default"}
-                                value={strategy.longBasePositionSizePercent || ""}
-                                onChange={(e) => {
-                                  const updated = [...editedStrategies];
-                                  updated[idx] = {...strategy, longBasePositionSizePercent: e.target.value || null};
-                                  setEditedStrategies(updated);
-                                }}
-                                className="h-7 text-xs"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <Label className="text-[10px] text-zinc-400">SHORT Position % (optional)</Label>
-                              <Input
-                                type="number"
-                                step="0.1"
-                                placeholder={strategy.basePositionSizePercent || "Default"}
-                                value={strategy.shortBasePositionSizePercent || ""}
-                                onChange={(e) => {
-                                  const updated = [...editedStrategies];
-                                  updated[idx] = {...strategy, shortBasePositionSizePercent: e.target.value || null};
-                                  setEditedStrategies(updated);
-                                }}
-                                className="h-7 text-xs"
-                              />
-                            </div>
-                          </div>
+                        {/* Strategy mode - compact inline */}
+                        <div className="flex items-center gap-2 mt-1.5 text-[9px]">
+                          <span className="text-zinc-500">L:</span>
+                          <Select
+                            value={strategy.longLiquidationStrategy || "reversal"}
+                            onValueChange={(value) => {
+                              const updated = [...editedStrategies];
+                              updated[idx] = {...strategy, longLiquidationStrategy: value};
+                              setEditedStrategies(updated);
+                            }}
+                          >
+                            <SelectTrigger className="h-5 text-[9px] w-16 px-1">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="reversal">Rev</SelectItem>
+                              <SelectItem value="continuation">Cont</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <span className="text-zinc-500">S:</span>
+                          <Select
+                            value={strategy.shortLiquidationStrategy || "reversal"}
+                            onValueChange={(value) => {
+                              const updated = [...editedStrategies];
+                              updated[idx] = {...strategy, shortLiquidationStrategy: value};
+                              setEditedStrategies(updated);
+                            }}
+                          >
+                            <SelectTrigger className="h-5 text-[9px] w-16 px-1">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="reversal">Rev</SelectItem>
+                              <SelectItem value="continuation">Cont</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
                     ))}

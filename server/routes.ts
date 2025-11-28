@@ -2155,6 +2155,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { credentialId, ...strategyData } = req.body;
       const symbol = strategyData.symbol.toUpperCase();
 
+      // Cap leverage at max available if specified
+      if (strategyData.leverage && credentialId) {
+        try {
+          const credentials = await storage.getApiCredentials();
+          const targetCredential = credentials.find(c => c.id === credentialId) || credentials[0];
+          if (targetCredential) {
+            const { AsterClient } = await import("./aster-client");
+            const client = new AsterClient(targetCredential);
+            const brackets = await client.getLeverageBrackets();
+            const symbolBracket = brackets.find(b => b.symbol === symbol);
+            if (symbolBracket && symbolBracket.brackets.length > 0) {
+              const maxLeverage = symbolBracket.brackets[0].initialLeverage;
+              if (strategyData.leverage > maxLeverage) {
+                console.log(`⚠️ Capping ${symbol} leverage from ${strategyData.leverage}x to ${maxLeverage}x (max available)`);
+                strategyData.leverage = maxLeverage;
+              }
+            }
+          }
+        } catch (e) {
+          // If we can't fetch brackets, just use the provided leverage
+          console.warn("Could not fetch leverage brackets for validation:", e);
+        }
+      }
+
       // Get existing strategy to check if TP/SL changed
       const existingStrategy = await storage.getAssetStrategyConfig(symbol, credentialId);
 

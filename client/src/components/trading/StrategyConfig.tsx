@@ -134,6 +134,34 @@ export function StrategyConfig({
   // Derive enabled assets from strategies for this credential
   const enabledAssets = strategies.filter(s => s.enabled).map(s => s.symbol);
 
+  // Auto-adjust leverage if it exceeds max available for any asset
+  useEffect(() => {
+    if (Object.keys(leverageBrackets).length === 0 || strategies.length === 0) return;
+
+    strategies.forEach((strategy) => {
+      if (!strategy.enabled) return;
+      const maxLeverage = leverageBrackets[strategy.symbol];
+      if (maxLeverage && strategy.leverage > maxLeverage) {
+        // Silently update to max leverage
+        fetch("/api/trading/strategies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            symbol: strategy.symbol,
+            leverage: maxLeverage,
+            credentialId: selectedCredentialId,
+          }),
+        }).then(() => {
+          queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
+          toast({
+            title: "Leverage Adjusted",
+            description: `${strategy.symbol} leverage capped to ${maxLeverage}x (max available)`,
+          });
+        });
+      }
+    });
+  }, [leverageBrackets, strategies, selectedCredentialId]);
+
   const updateGlobalMutation = useMutation({
     mutationFn: async (config: Partial<TradingConfig>) => {
       const res = await fetch("/api/trading/config", {
@@ -513,7 +541,7 @@ export function StrategyConfig({
 
           <Separator />
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-2 grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
             {strategies
               .filter((s) => s.enabled)
               .map((strategy) => {
@@ -533,14 +561,14 @@ export function StrategyConfig({
                   >
                     <Card className="border-primary/20">
                       <CollapsibleTrigger asChild>
-                        <CardContent className="pt-4 space-y-2 cursor-pointer hover:bg-zinc-800/30 transition-colors">
+                        <CardContent className="p-2.5 space-y-1.5 cursor-pointer hover:bg-zinc-800/30 transition-colors">
                           <div className="flex items-center justify-between">
-                            <span className="font-semibold">{strategy.symbol}</span>
-                            <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm">{strategy.symbol}</span>
+                            <div className="flex items-center gap-1.5">
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                className="h-6 w-6 p-0 hover:bg-red-500/20 hover:text-red-500"
+                                className="h-5 w-5 p-0 hover:bg-red-500/20 hover:text-red-500"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   deleteStrategyMutation.mutate(strategy.symbol);
@@ -549,27 +577,31 @@ export function StrategyConfig({
                               >
                                 <Trash2 className="h-3 w-3" />
                               </Button>
-                              <Badge>{strategy.leverage}x</Badge>
+                              <Badge className="text-[10px] px-1.5 py-0">{strategy.leverage}x</Badge>
                               {isExpanded ? (
-                                <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                                <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
                               ) : (
-                                <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                               )}
                             </div>
                           </div>
                           {/* Strategy indicator */}
-                          <div className="text-xs text-muted-foreground flex items-center gap-2 mb-2">
-                            <span className="text-zinc-500">Strategy:</span>
+                          <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 flex-wrap">
                             <span className={`${(strategy.longLiquidationStrategy || 'reversal') === 'reversal' ? 'text-cyan-400' : 'text-amber-400'}`}>
-                              L→{(strategy.longLiquidationStrategy || 'reversal') === 'reversal' ? 'Rev' : 'Cont'}
+                              L:{(strategy.longLiquidationStrategy || 'reversal') === 'reversal' ? 'R' : 'C'}
                             </span>
                             <span className="text-zinc-600">|</span>
                             <span className={`${(strategy.shortLiquidationStrategy || 'reversal') === 'reversal' ? 'text-cyan-400' : 'text-amber-400'}`}>
-                              S→{(strategy.shortLiquidationStrategy || 'reversal') === 'reversal' ? 'Rev' : 'Cont'}
+                              S:{(strategy.shortLiquidationStrategy || 'reversal') === 'reversal' ? 'R' : 'C'}
                             </span>
+                            <span className="text-zinc-600">|</span>
+                            <span className="text-zinc-500">TP:{strategy.takeProfitPercent}%</span>
+                            <span className="text-zinc-500">SL:{strategy.stopLossPercent}%</span>
+                            <span className="text-zinc-600">|</span>
+                            <span className="text-zinc-500">P{strategy.minLiquidationPercentile}</span>
                           </div>
-                          {/* Historical Behavior Stats */}
-                          <div className="bg-zinc-900/50 rounded-lg p-2 border border-zinc-800">
+                          {/* Historical Behavior Stats - Compact */}
+                          <div className="bg-zinc-900/50 rounded p-1.5 border border-zinc-800">
                             <AssetBehaviorStats
                               symbol={strategy.symbol}
                               minPercentile={strategy.minLiquidationPercentile}
@@ -639,14 +671,7 @@ export function StrategyConfig({
                             <div className="grid grid-cols-2 gap-4">
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between">
-                                  <div className="flex items-center gap-1">
-                                    <Label className="text-xs">Leverage</Label>
-                                    {leverageBrackets[strategy.symbol] && (
-                                      <Badge variant="outline" className="text-[10px] px-1 py-0">
-                                        Max: {leverageBrackets[strategy.symbol]}x
-                                      </Badge>
-                                    )}
-                                  </div>
+                                  <Label className="text-xs">Leverage</Label>
                                   <ApplyFieldButton
                                     field="leverage"
                                     value={strategy.leverage}
@@ -1110,16 +1135,16 @@ function AssetBehaviorStats({
 
   if (isLoading) {
     return (
-      <div className="text-xs text-muted-foreground text-center py-2">
-        Loading historical data...
+      <div className="text-[9px] text-muted-foreground text-center py-1">
+        Loading...
       </div>
     );
   }
 
   if (!data || data.samplesAnalyzed === 0) {
     return (
-      <div className="text-xs text-muted-foreground text-center py-2">
-        No historical data available for these settings
+      <div className="text-[9px] text-muted-foreground text-center py-1">
+        No data for these settings
       </div>
     );
   }
@@ -1141,119 +1166,102 @@ function AssetBehaviorStats({
     : 'all time';
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">
-          Historical (top {100 - minPercentile}%, ≥{threshold}% moves, {timeRangeText})
-        </span>
-        <span className="text-[10px] text-muted-foreground">
-          {data.samplesAnalyzed} samples
-        </span>
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[9px] text-muted-foreground">
+        <span>Top {100 - minPercentile}% | ≥{threshold}% | {timeRangeText}</span>
+        <span>{data.samplesAnalyzed} samples</span>
       </div>
 
-      {/* After LONG liquidation */}
-      <div className="space-y-1">
-        <div className="flex items-center justify-between text-[10px]">
-          <span className="text-muted-foreground">After LONG liq:</span>
-          <span className="text-muted-foreground">({data.longLiquidations.total})</span>
-        </div>
-        {data.longLiquidations.total > 0 ? (
-          <div className="flex items-center gap-1">
-            <div className="flex-1 h-5 rounded overflow-hidden flex bg-zinc-800">
-              <div
-                className={`h-full flex items-center justify-center transition-all ${
-                  longStrategy === "reversal" ? "bg-cyan-500" : "bg-cyan-500/40"
-                }`}
-                style={{ width: `${longRevPct}%` }}
-              >
-                {longRevPct >= 15 && (
-                  <span className={`text-[9px] font-bold ${longStrategy === "reversal" ? "text-zinc-900" : "text-zinc-300"}`}>
-                    {longRevPct.toFixed(0)}%
-                  </span>
-                )}
-              </div>
-              <div
-                className={`h-full flex items-center justify-center transition-all ${
-                  longStrategy === "continuation" ? "bg-amber-500" : "bg-amber-500/40"
-                }`}
-                style={{ width: `${longContPct}%` }}
-              >
-                {longContPct >= 15 && (
-                  <span className={`text-[9px] font-bold ${longStrategy === "continuation" ? "text-zinc-900" : "text-zinc-300"}`}>
-                    {longContPct.toFixed(0)}%
-                  </span>
-                )}
-              </div>
-            </div>
-            {longMatches ? (
-              <span className="text-green-500 text-xs" title="Your strategy matches historical tendency">✓</span>
-            ) : (
-              <span className="text-amber-500 text-xs" title="Your strategy differs from historical tendency">!</span>
-            )}
-          </div>
-        ) : (
-          <div className="h-5 rounded bg-zinc-800 flex items-center justify-center">
-            <span className="text-[9px] text-zinc-600">—</span>
-          </div>
-        )}
-      </div>
-
-      {/* After SHORT liquidation */}
-      <div className="space-y-1">
-        <div className="flex items-center justify-between text-[10px]">
-          <span className="text-muted-foreground">After SHORT liq:</span>
-          <span className="text-muted-foreground">({data.shortLiquidations.total})</span>
-        </div>
-        {data.shortLiquidations.total > 0 ? (
-          <div className="flex items-center gap-1">
-            <div className="flex-1 h-5 rounded overflow-hidden flex bg-zinc-800">
-              <div
-                className={`h-full flex items-center justify-center transition-all ${
-                  shortStrategy === "reversal" ? "bg-cyan-500" : "bg-cyan-500/40"
-                }`}
-                style={{ width: `${shortRevPct}%` }}
-              >
-                {shortRevPct >= 15 && (
-                  <span className={`text-[9px] font-bold ${shortStrategy === "reversal" ? "text-zinc-900" : "text-zinc-300"}`}>
-                    {shortRevPct.toFixed(0)}%
-                  </span>
-                )}
-              </div>
-              <div
-                className={`h-full flex items-center justify-center transition-all ${
-                  shortStrategy === "continuation" ? "bg-amber-500" : "bg-amber-500/40"
-                }`}
-                style={{ width: `${shortContPct}%` }}
-              >
-                {shortContPct >= 15 && (
-                  <span className={`text-[9px] font-bold ${shortStrategy === "continuation" ? "text-zinc-900" : "text-zinc-300"}`}>
-                    {shortContPct.toFixed(0)}%
-                  </span>
-                )}
-              </div>
-            </div>
-            {shortMatches ? (
-              <span className="text-green-500 text-xs" title="Your strategy matches historical tendency">✓</span>
-            ) : (
-              <span className="text-amber-500 text-xs" title="Your strategy differs from historical tendency">!</span>
-            )}
-          </div>
-        ) : (
-          <div className="h-5 rounded bg-zinc-800 flex items-center justify-center">
-            <span className="text-[9px] text-zinc-600">—</span>
-          </div>
-        )}
-      </div>
-
-      {/* Legend */}
-      <div className="flex items-center justify-center gap-4 text-[9px] text-muted-foreground pt-1">
+      {/* Compact two-row layout for LONG and SHORT */}
+      <div className="space-y-0.5">
+        {/* After LONG liquidation */}
         <div className="flex items-center gap-1">
-          <div className="w-2 h-2 rounded bg-cyan-500"></div>
-          <span>Reversal</span>
+          <span className="text-[9px] text-muted-foreground w-6">L:</span>
+          {data.longLiquidations.total > 0 ? (
+            <>
+              <div className="flex-1 h-3.5 rounded overflow-hidden flex bg-zinc-800">
+                <div
+                  className={`h-full flex items-center justify-center transition-all ${
+                    longStrategy === "reversal" ? "bg-cyan-500" : "bg-cyan-500/40"
+                  }`}
+                  style={{ width: `${longRevPct}%` }}
+                >
+                  {longRevPct >= 20 && (
+                    <span className={`text-[8px] font-bold ${longStrategy === "reversal" ? "text-zinc-900" : "text-zinc-300"}`}>
+                      {longRevPct.toFixed(0)}%
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={`h-full flex items-center justify-center transition-all ${
+                    longStrategy === "continuation" ? "bg-amber-500" : "bg-amber-500/40"
+                  }`}
+                  style={{ width: `${longContPct}%` }}
+                >
+                  {longContPct >= 20 && (
+                    <span className={`text-[8px] font-bold ${longStrategy === "continuation" ? "text-zinc-900" : "text-zinc-300"}`}>
+                      {longContPct.toFixed(0)}%
+                    </span>
+                  )}
+                </div>
+              </div>
+              {longMatches ? (
+                <span className="text-green-500 text-[10px]" title="Matches historical">✓</span>
+              ) : (
+                <span className="text-amber-500 text-[10px]" title="Differs from historical">!</span>
+              )}
+              <span className="text-[8px] text-zinc-600 w-6 text-right">({data.longLiquidations.total})</span>
+            </>
+          ) : (
+            <div className="flex-1 h-3.5 rounded bg-zinc-800 flex items-center justify-center">
+              <span className="text-[8px] text-zinc-600">—</span>
+            </div>
+          )}
         </div>
+
+        {/* After SHORT liquidation */}
         <div className="flex items-center gap-1">
-          <div className="w-2 h-2 rounded bg-amber-500"></div>
-          <span>Continuation</span>
+          <span className="text-[9px] text-muted-foreground w-6">S:</span>
+          {data.shortLiquidations.total > 0 ? (
+            <>
+              <div className="flex-1 h-3.5 rounded overflow-hidden flex bg-zinc-800">
+                <div
+                  className={`h-full flex items-center justify-center transition-all ${
+                    shortStrategy === "reversal" ? "bg-cyan-500" : "bg-cyan-500/40"
+                  }`}
+                  style={{ width: `${shortRevPct}%` }}
+                >
+                  {shortRevPct >= 20 && (
+                    <span className={`text-[8px] font-bold ${shortStrategy === "reversal" ? "text-zinc-900" : "text-zinc-300"}`}>
+                      {shortRevPct.toFixed(0)}%
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={`h-full flex items-center justify-center transition-all ${
+                    shortStrategy === "continuation" ? "bg-amber-500" : "bg-amber-500/40"
+                  }`}
+                  style={{ width: `${shortContPct}%` }}
+                >
+                  {shortContPct >= 20 && (
+                    <span className={`text-[8px] font-bold ${shortStrategy === "continuation" ? "text-zinc-900" : "text-zinc-300"}`}>
+                      {shortContPct.toFixed(0)}%
+                    </span>
+                  )}
+                </div>
+              </div>
+              {shortMatches ? (
+                <span className="text-green-500 text-[10px]" title="Matches historical">✓</span>
+              ) : (
+                <span className="text-amber-500 text-[10px]" title="Differs from historical">!</span>
+              )}
+              <span className="text-[8px] text-zinc-600 w-6 text-right">({data.shortLiquidations.total})</span>
+            </>
+          ) : (
+            <div className="flex-1 h-3.5 rounded bg-zinc-800 flex items-center justify-center">
+              <span className="text-[8px] text-zinc-600">—</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

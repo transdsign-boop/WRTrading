@@ -173,36 +173,36 @@ export function AIChatbot() {
       {/* Chat Button */}
       <button
         onClick={() => setIsOpen(true)}
-        className={`fixed bottom-6 right-6 p-4 rounded-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 shadow-lg transition-all duration-200 z-50 ${isOpen ? 'hidden' : ''}`}
+        className={`fixed bottom-20 right-4 md:bottom-6 md:right-6 p-3 md:p-4 rounded-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 shadow-lg transition-all duration-200 z-50 ${isOpen ? 'hidden' : ''}`}
         title="Chat with AI Assistant"
       >
-        <MessageCircle className="w-6 h-6 text-zinc-300" />
+        <MessageCircle className="w-5 h-5 md:w-6 md:h-6 text-zinc-300" />
       </button>
 
       {/* Chat Window */}
       {isOpen && (
-        <div className="fixed bottom-6 right-6 w-[420px] h-[550px] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl flex flex-col z-50 overflow-hidden">
+        <div className="fixed inset-0 md:inset-auto md:bottom-6 md:right-6 md:w-[420px] md:h-[550px] bg-zinc-900 md:border md:border-zinc-700 md:rounded-2xl shadow-2xl flex flex-col z-50 overflow-hidden">
           {/* Header */}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-700 bg-zinc-800/50">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-700 bg-zinc-800/50 safe-area-top">
             <div className="flex items-center gap-2">
               <Bot className="w-5 h-5 text-zinc-400" />
               <div>
                 <span className="font-medium text-zinc-200">Whiterok Assistant</span>
-                <span className="ml-2 text-xs text-emerald-500">● Live Data</span>
+                <span className="ml-2 text-xs text-emerald-500">● Live</span>
               </div>
             </div>
             <div className="flex items-center gap-1">
               <button
                 onClick={clearConversation}
-                className="p-1.5 hover:bg-zinc-700 rounded transition-colors"
+                className="p-2 hover:bg-zinc-700 rounded transition-colors"
                 title="New conversation"
               >
                 <RotateCcw className="w-4 h-4 text-zinc-400" />
               </button>
               <button
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 hover:bg-zinc-700 rounded transition-colors"
-                title="Minimize"
+                className="p-2 hover:bg-zinc-700 rounded transition-colors"
+                title="Close"
               >
                 <X className="w-5 h-5 text-zinc-400" />
               </button>
@@ -267,7 +267,7 @@ export function AIChatbot() {
           )}
 
           {/* Input */}
-          <div className="p-3 border-t border-zinc-700 bg-zinc-800/30">
+          <div className="p-3 pb-safe border-t border-zinc-700 bg-zinc-800/30">
             <div className="flex items-center gap-2">
               <input
                 ref={inputRef}
@@ -275,14 +275,14 @@ export function AIChatbot() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask about performance, liquidations, strategies..."
+                placeholder="Ask about performance, strategies..."
                 className="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-600"
                 disabled={isLoading}
               />
               <button
                 onClick={handleSend}
                 disabled={!input.trim() || isLoading}
-                className="p-2.5 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors"
+                className="p-2.5 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors flex-shrink-0"
               >
                 {isLoading ? (
                   <Loader2 className="w-4 h-4 text-zinc-300 animate-spin" />

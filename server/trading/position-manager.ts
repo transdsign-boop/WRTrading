@@ -85,6 +85,7 @@ export class PositionManager {
       entryPrice: newAverageEntry.toString(),
       takeProfitPrice: newTpPrice.toString(),
       stopLossPrice: newSlPrice.toString(),
+      lastDcaPrice: entryPrice.toString(), // Track last DCA price for future DCA validation
     });
   }
 

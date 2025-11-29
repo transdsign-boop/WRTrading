@@ -679,23 +679,26 @@ export class TradingEngine {
         return;
       }
 
-      // Validate DCA price - ensure we're averaging in at better prices
-      const currentEntryPrice = parseFloat(existingPosition.entryPrice);
+      // Validate DCA price - ensure we're averaging in at better prices than the LAST DCA (not avg entry)
+      // This ensures each successive DCA is at a progressively better price
+      const lastDcaPrice = existingPosition.lastDcaPrice
+        ? parseFloat(existingPosition.lastDcaPrice)
+        : parseFloat(existingPosition.entryPrice); // Fall back to entry price if no DCA yet
       const newEntryPrice = signal.entryPrice;
 
       if (existingPosition.side === "LONG") {
-        // For LONG positions, only DCA if new price is LOWER than current entry
-        if (newEntryPrice >= currentEntryPrice) {
+        // For LONG positions, only DCA if new price is LOWER than last DCA price
+        if (newEntryPrice >= lastDcaPrice) {
           console.log(
-            `⏭️  DCA blocked: price not improved for LONG (current: $${currentEntryPrice}, new: $${newEntryPrice})`
+            `⏭️  DCA blocked: price not improved for LONG (last DCA: $${lastDcaPrice.toFixed(4)}, new: $${newEntryPrice.toFixed(4)})`
           );
           return;
         }
       } else if (existingPosition.side === "SHORT") {
-        // For SHORT positions, only DCA if new price is HIGHER than current entry
-        if (newEntryPrice <= currentEntryPrice) {
+        // For SHORT positions, only DCA if new price is HIGHER than last DCA price
+        if (newEntryPrice <= lastDcaPrice) {
           console.log(
-            `⏭️  DCA blocked: price not improved for SHORT (current: $${currentEntryPrice}, new: $${newEntryPrice})`
+            `⏭️  DCA blocked: price not improved for SHORT (last DCA: $${lastDcaPrice.toFixed(4)}, new: $${newEntryPrice.toFixed(4)})`
           );
           return;
         }

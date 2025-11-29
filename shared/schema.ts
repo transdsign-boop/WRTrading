@@ -119,6 +119,7 @@ export const positions = pgTable("positions", {
   symbol: text("symbol").notNull(),
   side: text("side").notNull(), // 'LONG' or 'SHORT'
   entryPrice: decimal("entry_price", { precision: 20, scale: 8 }).notNull(),
+  lastDcaPrice: decimal("last_dca_price", { precision: 20, scale: 8 }), // Track last DCA price for better-price validation
   currentPrice: decimal("current_price", { precision: 20, scale: 8 }),
   currentSize: decimal("current_size", { precision: 20, scale: 8 }).notNull(),
   totalCostUsd: decimal("total_cost_usd", { precision: 20, scale: 2 }).notNull(),

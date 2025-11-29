@@ -44,17 +44,11 @@ export class RiskManager {
       };
     }
 
-    // 3. Check percentile threshold
-    const minPercentile = signal.strategyConfig.minLiquidationPercentile;
-    checks.percentileThreshold = signal.percentile >= minPercentile;
-
-    if (!checks.percentileThreshold) {
-      return {
-        allowed: false,
-        reason: `Liquidation percentile (${signal.percentile}) below minimum (${minPercentile})`,
-        checks,
-      };
-    }
+    // 3. Percentile threshold check - REMOVED
+    // The tier system in signal-generator.ts now handles percentile thresholds.
+    // If a liquidation doesn't meet any tier threshold, signal.size will be 0
+    // and the signal won't be generated at all.
+    checks.percentileThreshold = true;
 
     // 4. Check max concurrent positions (skip for DCA into existing positions)
     if (isDca) {

@@ -50,6 +50,13 @@ interface AssetStrategy {
   shortLiquidationStrategy: string;
   longBasePositionSizePercent?: string | null;
   shortBasePositionSizePercent?: string | null;
+  // 3-Tier Position Sizing
+  tier1Percentile?: number;
+  tier1PositionSize?: string;
+  tier2Percentile?: number;
+  tier2PositionSize?: string;
+  tier3Percentile?: number;
+  tier3PositionSize?: string;
 }
 
 interface SavedConfig {
@@ -335,19 +342,20 @@ export function StrategyConfig({
     },
   });
 
-  // Apply a single field to all enabled assets
+  // Apply fields to all enabled assets (supports single field or multiple fields)
   const [applyingField, setApplyingField] = useState<string | null>(null);
   const applyFieldToAllMutation = useMutation({
-    mutationFn: async ({ field, value, label }: { field: string; value: any; label: string }) => {
-      setApplyingField(field);
-      console.log(`Applying ${field}=${value} to ${enabledAssets.length} enabled assets:`, enabledAssets);
+    mutationFn: async ({ fields, label }: { fields: Record<string, any>; label: string }) => {
+      const fieldKey = Object.keys(fields).join(',');
+      setApplyingField(fieldKey);
+      console.log(`Applying ${fieldKey} to ${enabledAssets.length} enabled assets:`, enabledAssets);
       const promises = enabledAssets.map((symbol) =>
         fetch("/api/trading/strategies", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             symbol,
-            [field]: value,
+            ...fields,
             credentialId: selectedCredentialId,
           }),
         }).then((res) => {
@@ -356,13 +364,13 @@ export function StrategyConfig({
         })
       );
       const results = await Promise.all(promises);
-      console.log(`Successfully applied ${field} to ${results.length} assets`);
+      console.log(`Successfully applied fields to ${results.length} assets`);
       return { promises: results, label };
     },
     onSuccess: (data) => {
       toast({
-        title: "Field Applied to All Assets",
-        description: `${data.label} applied to ${enabledAssets.length} enabled asset(s)`,
+        title: "Applied to All Assets",
+        description: `${data.label} applied to ${enabledAssets.length} asset(s)`,
       });
       queryClient.invalidateQueries({ queryKey: ["trading-strategies", selectedCredentialId] });
       setApplyingField(null);
@@ -371,7 +379,7 @@ export function StrategyConfig({
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to apply field to all assets",
+        description: error.message || "Failed to apply fields to all assets",
         variant: "destructive",
       });
       setApplyingField(null);
@@ -385,9 +393,10 @@ export function StrategyConfig({
     return options.filter(lev => lev <= maxLeverage);
   };
 
-  // Helper component to render apply-to-all button for a field
-  const ApplyFieldButton = ({ field, value, label }: { field: string; value: any; label: string }) => {
-    const isApplying = applyingField === field;
+  // Helper component to render apply-to-all button for fields
+  const ApplyFieldButton = ({ fields, label }: { fields: Record<string, any>; label: string }) => {
+    const fieldKey = Object.keys(fields).join(',');
+    const isApplying = applyingField === fieldKey;
     return (
       <TooltipProvider>
         <Tooltip>
@@ -396,9 +405,9 @@ export function StrategyConfig({
               type="button"
               size="sm"
               variant="ghost"
-              className="h-8 w-8 p-0"
+              className="h-7 w-7 p-0"
               disabled={isApplying || enabledAssets.length === 0}
-              onClick={() => applyFieldToAllMutation.mutate({ field, value, label })}
+              onClick={() => applyFieldToAllMutation.mutate({ fields, label })}
             >
               {isApplying ? (
                 <RefreshCw className="h-3 w-3 animate-spin" />
@@ -408,7 +417,7 @@ export function StrategyConfig({
             </Button>
           </TooltipTrigger>
           <TooltipContent>
-            <p className="text-xs">Apply this field to all {enabledAssets.length} enabled assets</p>
+            <p className="text-xs">Apply {label} to all {enabledAssets.length} assets</p>
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
@@ -541,7 +550,7 @@ export function StrategyConfig({
 
           <Separator />
 
-          <div className="grid gap-2 grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          <div className="grid gap-2 grid-cols-2 md:grid-cols-3">
             {strategies
               .filter((s) => s.enabled)
               .map((strategy) => {
@@ -597,8 +606,13 @@ export function StrategyConfig({
                             <span className="text-zinc-600">|</span>
                             <span className="text-zinc-500">TP:{strategy.takeProfitPercent}%</span>
                             <span className="text-zinc-500">SL:{strategy.stopLossPercent}%</span>
-                            <span className="text-zinc-600">|</span>
-                            <span className="text-zinc-500">P{strategy.minLiquidationPercentile}</span>
+                          </div>
+                          {/* Tier summary */}
+                          <div className="text-[9px] text-zinc-600 flex items-center gap-1">
+                            <span>Tiers:</span>
+                            <span className="text-zinc-500">P{strategy.tier1Percentile ?? 20}→{strategy.tier1PositionSize ?? 1}%</span>
+                            <span className="text-zinc-500">P{strategy.tier2Percentile ?? 60}→{strategy.tier2PositionSize ?? 3}%</span>
+                            <span className="text-zinc-500">P{strategy.tier3Percentile ?? 95}→{strategy.tier3PositionSize ?? 5}%</span>
                           </div>
                           {/* Historical Behavior Stats - Compact */}
                           <div className="bg-zinc-900/50 rounded p-1.5 border border-zinc-800">
@@ -614,348 +628,300 @@ export function StrategyConfig({
                       </CollapsibleTrigger>
 
                       <CollapsibleContent>
-                        <CardContent className="pt-0 space-y-4 border-t border-zinc-700/50">
-                          <div className="pt-4 space-y-4">
-                            <div className="grid grid-cols-2 gap-4">
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <Label className="text-xs">Take Profit (%)</Label>
-                                  <ApplyFieldButton
-                                    field="takeProfitPercent"
-                                    value={strategy.takeProfitPercent}
-                                    label="Take Profit"
+                        <CardContent className="pt-0 pb-2 px-2 border-t border-zinc-700/50">
+                          <div className="pt-2 space-y-1.5">
+                            {/* Row 1: TP, SL, Leverage */}
+                            <div className="flex items-end gap-1">
+                              <div className="flex-1 grid grid-cols-3 gap-2">
+                                <div>
+                                  <Label className="text-[9px] text-zinc-500 mb-0.5 block">TP%</Label>
+                                  <Input
+                                    type="number"
+                                    min="0.01"
+                                    max="50"
+                                    step="0.01"
+                                    value={isSelected ? (localStrategy.takeProfitPercent || "") : strategy.takeProfitPercent}
+                                    onChange={(e) => updateField("takeProfitPercent", e.target.value)}
+                                    onBlur={(e) => saveField("takeProfitPercent", e.target.value)}
+                                    className="h-7 text-xs px-2"
                                   />
                                 </div>
-                                <Input
-                                  type="number"
-                                  min="0.1"
-                                  max="50"
-                                  step="0.1"
-                                  value={isSelected ? (localStrategy.takeProfitPercent || "") : strategy.takeProfitPercent}
-                                  onChange={(e) => {
-                                    updateField("takeProfitPercent", e.target.value);
-                                  }}
-                                  onBlur={(e) => {
-                                    saveField("takeProfitPercent", e.target.value);
-                                  }}
-                                  className="h-8 text-sm"
-                                />
-                              </div>
-
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <Label className="text-xs">Stop Loss (%)</Label>
-                                  <ApplyFieldButton
-                                    field="stopLossPercent"
-                                    value={strategy.stopLossPercent}
-                                    label="Stop Loss"
+                                <div>
+                                  <Label className="text-[9px] text-zinc-500 mb-0.5 block">SL%</Label>
+                                  <Input
+                                    type="number"
+                                    min="0.01"
+                                    max="50"
+                                    step="0.01"
+                                    value={isSelected ? (localStrategy.stopLossPercent || "") : strategy.stopLossPercent}
+                                    onChange={(e) => updateField("stopLossPercent", e.target.value)}
+                                    onBlur={(e) => saveField("stopLossPercent", e.target.value)}
+                                    className="h-7 text-xs px-2"
                                   />
                                 </div>
-                                <Input
-                                  type="number"
-                                  min="0.1"
-                                  max="50"
-                                  step="0.1"
-                                  value={isSelected ? (localStrategy.stopLossPercent || "") : strategy.stopLossPercent}
-                                  onChange={(e) => {
-                                    updateField("stopLossPercent", e.target.value);
-                                  }}
-                                  onBlur={(e) => {
-                                    saveField("stopLossPercent", e.target.value);
-                                  }}
-                                  className="h-8 text-sm"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <Label className="text-xs">Leverage</Label>
-                                  <ApplyFieldButton
-                                    field="leverage"
-                                    value={strategy.leverage}
-                                    label="Leverage"
-                                  />
-                                </div>
-                                <Select
-                                  value={isSelected ? (localStrategy.leverage?.toString() || strategy.leverage.toString()) : strategy.leverage.toString()}
-                                  onValueChange={(value) => {
-                                    updateField("leverage", parseInt(value));
-                                    saveField("leverage", parseInt(value));
-                                  }}
-                                >
-                                  <SelectTrigger className="h-8 text-sm">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {getLeverageOptions(strategy.symbol).map((lev) => (
-                                      <SelectItem key={lev} value={lev.toString()}>
-                                        {lev}x
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <Label className="text-xs">Margin Type</Label>
-                                  <ApplyFieldButton
-                                    field="marginType"
-                                    value={strategy.marginType}
-                                    label="Margin Type"
-                                  />
-                                </div>
-                                <Select
-                                  value={isSelected ? (localStrategy.marginType || strategy.marginType) : strategy.marginType}
-                                  onValueChange={(value) => {
-                                    updateField("marginType", value);
-                                    saveField("marginType", value);
-                                  }}
-                                >
-                                  <SelectTrigger className="h-8 text-sm">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="isolated">Isolated</SelectItem>
-                                    <SelectItem value="cross">Cross</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                            </div>
-
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <Label className="text-xs">Min Liquidation Percentile</Label>
-                                <ApplyFieldButton
-                                  field="minLiquidationPercentile"
-                                  value={strategy.minLiquidationPercentile}
-                                  label="Min Liquidation Percentile"
-                                />
-                              </div>
-                              <Input
-                                type="number"
-                                min="0"
-                                max="100"
-                                value={isSelected ? (localStrategy.minLiquidationPercentile || "") : strategy.minLiquidationPercentile}
-                                onChange={(e) => updateField("minLiquidationPercentile", parseInt(e.target.value))}
-                                onBlur={(e) => saveField("minLiquidationPercentile", parseInt(e.target.value))}
-                                className="h-8 text-sm"
-                              />
-                            </div>
-
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <Label className="text-xs">Base Position Size (% of Wallet Balance)</Label>
-                                <ApplyFieldButton
-                                  field="basePositionSizePercent"
-                                  value={strategy.basePositionSizePercent}
-                                  label="Base Position Size"
-                                />
-                              </div>
-                              <Input
-                                type="number"
-                                min="0.1"
-                                max="100"
-                                step="0.1"
-                                value={isSelected ? (localStrategy.basePositionSizePercent || "") : strategy.basePositionSizePercent}
-                                onChange={(e) => updateField("basePositionSizePercent", e.target.value)}
-                                onBlur={(e) => saveField("basePositionSizePercent", e.target.value)}
-                                className="h-8 text-sm"
-                              />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <Label className="text-xs">DCA Multiplier</Label>
-                                  <ApplyFieldButton
-                                    field="dcaMultiplier"
-                                    value={strategy.dcaMultiplier}
-                                    label="DCA Multiplier"
-                                  />
-                                </div>
-                                <Input
-                                  type="number"
-                                  min="1"
-                                  max="5"
-                                  step="0.1"
-                                  value={isSelected ? (localStrategy.dcaMultiplier || "") : strategy.dcaMultiplier}
-                                  onChange={(e) => updateField("dcaMultiplier", e.target.value)}
-                                  onBlur={(e) => saveField("dcaMultiplier", e.target.value)}
-                                  className="h-8 text-sm"
-                                />
-                              </div>
-
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <Label className="text-xs">Max Position Size (% of Wallet Balance)</Label>
-                                  <ApplyFieldButton
-                                    field="maxPositionSizePercent"
-                                    value={strategy.maxPositionSizePercent}
-                                    label="Max Position Size"
-                                  />
-                                </div>
-                                <Input
-                                  type="number"
-                                  min="0.1"
-                                  max="100"
-                                  step="0.1"
-                                  value={isSelected ? (localStrategy.maxPositionSizePercent || "") : strategy.maxPositionSizePercent}
-                                  onChange={(e) => updateField("maxPositionSizePercent", e.target.value)}
-                                  onBlur={(e) => saveField("maxPositionSizePercent", e.target.value)}
-                                  className="h-8 text-sm"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <Label className="text-xs">Cooldown Period (seconds)</Label>
-                                <ApplyFieldButton
-                                  field="cooldownSeconds"
-                                  value={strategy.cooldownSeconds}
-                                  label="Cooldown Period"
-                                  />
-                              </div>
-                              <Input
-                                type="number"
-                                min="0"
-                                max="3600"
-                                value={isSelected ? (localStrategy.cooldownSeconds || "") : strategy.cooldownSeconds}
-                                onChange={(e) => updateField("cooldownSeconds", parseInt(e.target.value))}
-                                onBlur={(e) => saveField("cooldownSeconds", parseInt(e.target.value))}
-                                className="h-8 text-sm"
-                              />
-                            </div>
-
-                            <Separator />
-
-                            {/* Per-side strategy configuration */}
-                            <div className="space-y-3">
-                              <Label className="text-sm font-medium">Strategy Mode</Label>
-                              <div className="grid grid-cols-2 gap-3">
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center gap-1">
-                                    <Label className="text-xs text-muted-foreground">After LONG liq</Label>
-                                    <ApplyFieldButton
-                                      field="longLiquidationStrategy"
-                                      value={strategy.longLiquidationStrategy || "reversal"}
-                                      label="Long Liq Strategy"
-                                    />
-                                  </div>
+                                <div>
+                                  <Label className="text-[9px] text-zinc-500 mb-0.5 block">Leverage</Label>
                                   <Select
-                                    value={isSelected ? (localStrategy.longLiquidationStrategy || strategy.longLiquidationStrategy || "reversal") : (strategy.longLiquidationStrategy || "reversal")}
+                                    value={isSelected ? (localStrategy.leverage?.toString() || strategy.leverage.toString()) : strategy.leverage.toString()}
                                     onValueChange={(value) => {
-                                      updateField("longLiquidationStrategy", value);
-                                      saveField("longLiquidationStrategy", value);
+                                      updateField("leverage", parseInt(value));
+                                      saveField("leverage", parseInt(value));
                                     }}
                                   >
-                                    <SelectTrigger className="h-8 text-xs">
+                                    <SelectTrigger className="h-7 text-xs px-2">
                                       <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                      <SelectItem value="reversal">Reversal (go LONG ↑)</SelectItem>
-                                      <SelectItem value="continuation">Continuation (SHORT ↓)</SelectItem>
+                                      {getLeverageOptions(strategy.symbol).map((lev) => (
+                                        <SelectItem key={lev} value={lev.toString()}>
+                                          {lev}x
+                                        </SelectItem>
+                                      ))}
                                     </SelectContent>
                                   </Select>
-                                  <p className="text-[10px] text-muted-foreground">When price falling</p>
                                 </div>
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center gap-1">
-                                    <Label className="text-xs text-muted-foreground">After SHORT liq</Label>
-                                    <ApplyFieldButton
-                                      field="shortLiquidationStrategy"
-                                      value={strategy.shortLiquidationStrategy || "reversal"}
-                                      label="Short Liq Strategy"
-                                    />
-                                  </div>
+                              </div>
+                              <ApplyFieldButton fields={{ takeProfitPercent: localStrategy.takeProfitPercent, stopLossPercent: localStrategy.stopLossPercent, leverage: localStrategy.leverage }} label="TP/SL/Lev" />
+                            </div>
+
+                            {/* Row 2: Max Pos, DCA, Cooldown, Margin */}
+                            <div className="flex items-end gap-1">
+                              <div className="flex-1 grid grid-cols-4 gap-2">
+                                <div>
+                                  <Label className="text-[9px] text-zinc-500 mb-0.5 block">Max Pos%</Label>
+                                  <Input
+                                    type="number"
+                                    min="0.01"
+                                    max="100"
+                                    step="0.01"
+                                    value={isSelected ? (localStrategy.maxPositionSizePercent || "") : strategy.maxPositionSizePercent}
+                                    onChange={(e) => updateField("maxPositionSizePercent", e.target.value)}
+                                    onBlur={(e) => saveField("maxPositionSizePercent", e.target.value)}
+                                    className="h-7 text-xs px-2"
+                                  />
+                                </div>
+                                <div>
+                                  <Label className="text-[9px] text-zinc-500 mb-0.5 block">DCA</Label>
+                                  <Input
+                                    type="number"
+                                    min="1"
+                                    max="5"
+                                    step="0.1"
+                                    value={isSelected ? (localStrategy.dcaMultiplier || "") : strategy.dcaMultiplier}
+                                    onChange={(e) => updateField("dcaMultiplier", e.target.value)}
+                                    onBlur={(e) => saveField("dcaMultiplier", e.target.value)}
+                                    className="h-7 text-xs px-2"
+                                  />
+                                </div>
+                                <div>
+                                  <Label className="text-[9px] text-zinc-500 mb-0.5 block">Cooldown</Label>
+                                  <Input
+                                    type="number"
+                                    min="0"
+                                    max="3600"
+                                    value={isSelected ? (localStrategy.cooldownSeconds || "") : strategy.cooldownSeconds}
+                                    onChange={(e) => updateField("cooldownSeconds", parseInt(e.target.value))}
+                                    onBlur={(e) => saveField("cooldownSeconds", parseInt(e.target.value))}
+                                    className="h-7 text-xs px-2"
+                                  />
+                                </div>
+                                <div>
+                                  <Label className="text-[9px] text-zinc-500 mb-0.5 block">Margin</Label>
                                   <Select
-                                    value={isSelected ? (localStrategy.shortLiquidationStrategy || strategy.shortLiquidationStrategy || "reversal") : (strategy.shortLiquidationStrategy || "reversal")}
+                                    value={isSelected ? (localStrategy.marginType || strategy.marginType) : strategy.marginType}
                                     onValueChange={(value) => {
-                                      updateField("shortLiquidationStrategy", value);
-                                      saveField("shortLiquidationStrategy", value);
+                                      updateField("marginType", value);
+                                      saveField("marginType", value);
                                     }}
                                   >
-                                    <SelectTrigger className="h-8 text-xs">
+                                    <SelectTrigger className="h-7 text-xs px-2">
                                       <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                      <SelectItem value="reversal">Reversal (go SHORT ↓)</SelectItem>
-                                      <SelectItem value="continuation">Continuation (LONG ↑)</SelectItem>
+                                      <SelectItem value="isolated">Isolated</SelectItem>
+                                      <SelectItem value="cross">Cross</SelectItem>
                                     </SelectContent>
                                   </Select>
-                                  <p className="text-[10px] text-muted-foreground">When price rising</p>
                                 </div>
                               </div>
-
-                              {/* Per-side position sizing */}
-                              <div className="mt-3 pt-3 border-t border-muted">
-                                <Label className="text-xs text-muted-foreground mb-2 block">Position Size Override (optional)</Label>
-                                <div className="grid grid-cols-2 gap-3">
-                                  <div className="space-y-1">
-                                    <div className="flex items-center gap-1">
-                                      <Label className="text-xs text-muted-foreground">LONG Position %</Label>
-                                      <ApplyFieldButton
-                                        field="longBasePositionSizePercent"
-                                        value={strategy.longBasePositionSizePercent || ""}
-                                        label="Long Position Size"
-                                      />
-                                    </div>
-                                    <Input
-                                      type="number"
-                                      step="0.1"
-                                      min="0"
-                                      placeholder={strategy.basePositionSizePercent || "Use default"}
-                                      value={isSelected ? (localStrategy.longBasePositionSizePercent || "") : (strategy.longBasePositionSizePercent || "")}
-                                      onChange={(e) => updateField("longBasePositionSizePercent", e.target.value || null)}
-                                      onBlur={(e) => saveField("longBasePositionSizePercent", e.target.value || null)}
-                                      className="h-8 text-sm"
-                                    />
-                                  </div>
-                                  <div className="space-y-1">
-                                    <div className="flex items-center gap-1">
-                                      <Label className="text-xs text-muted-foreground">SHORT Position %</Label>
-                                      <ApplyFieldButton
-                                        field="shortBasePositionSizePercent"
-                                        value={strategy.shortBasePositionSizePercent || ""}
-                                        label="Short Position Size"
-                                      />
-                                    </div>
-                                    <Input
-                                      type="number"
-                                      step="0.1"
-                                      min="0"
-                                      placeholder={strategy.basePositionSizePercent || "Use default"}
-                                      value={isSelected ? (localStrategy.shortBasePositionSizePercent || "") : (strategy.shortBasePositionSizePercent || "")}
-                                      onChange={(e) => updateField("shortBasePositionSizePercent", e.target.value || null)}
-                                      onBlur={(e) => saveField("shortBasePositionSizePercent", e.target.value || null)}
-                                      className="h-8 text-sm"
-                                    />
-                                  </div>
-                                </div>
-                                <p className="text-[10px] text-muted-foreground mt-1">Leave empty to use default Base Position %</p>
-                              </div>
+                              <ApplyFieldButton fields={{ maxPositionSizePercent: localStrategy.maxPositionSizePercent, dcaMultiplier: localStrategy.dcaMultiplier, cooldownSeconds: localStrategy.cooldownSeconds, marginType: localStrategy.marginType }} label="Max/DCA/CD/Margin" />
                             </div>
 
-                            <Separator />
+                            {/* Row 3: Position Size Tiers (P% → Size%) */}
+                            <div className="flex items-end gap-1">
+                              <div className="flex-1 bg-zinc-800/50 rounded p-1 space-y-0.5">
+                                <Label className="text-[8px] text-zinc-400 block">Tiers (Percentile → Size%)</Label>
+                                <div className="grid grid-cols-3 gap-1">
+                                  {/* Tier 1 */}
+                                  <div className="flex items-center gap-0.5">
+                                    <span className="text-[8px] text-zinc-500">P</span>
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      value={isSelected ? (localStrategy.tier1Percentile ?? strategy.tier1Percentile ?? 20) : (strategy.tier1Percentile ?? 20)}
+                                      onChange={(e) => updateField("tier1Percentile", parseInt(e.target.value))}
+                                      onBlur={(e) => saveField("tier1Percentile", parseInt(e.target.value))}
+                                      className="h-5 text-[10px] px-1 w-8 text-center"
+                                    />
+                                    <span className="text-[8px] text-zinc-600">→</span>
+                                    <Input
+                                      type="number"
+                                      min="0.01"
+                                      max="100"
+                                      step="0.01"
+                                      value={isSelected ? (localStrategy.tier1PositionSize ?? strategy.tier1PositionSize ?? "1") : (strategy.tier1PositionSize ?? "1")}
+                                      onChange={(e) => updateField("tier1PositionSize", e.target.value)}
+                                      onBlur={(e) => saveField("tier1PositionSize", e.target.value)}
+                                      className="h-5 text-[10px] px-1 w-8 text-center"
+                                    />
+                                    <span className="text-[8px] text-zinc-500">%</span>
+                                  </div>
+                                  {/* Tier 2 */}
+                                  <div className="flex items-center gap-0.5">
+                                    <span className="text-[8px] text-zinc-500">P</span>
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      value={isSelected ? (localStrategy.tier2Percentile ?? strategy.tier2Percentile ?? 60) : (strategy.tier2Percentile ?? 60)}
+                                      onChange={(e) => updateField("tier2Percentile", parseInt(e.target.value))}
+                                      onBlur={(e) => saveField("tier2Percentile", parseInt(e.target.value))}
+                                      className="h-5 text-[10px] px-1 w-8 text-center"
+                                    />
+                                    <span className="text-[8px] text-zinc-600">→</span>
+                                    <Input
+                                      type="number"
+                                      min="0.01"
+                                      max="100"
+                                      step="0.01"
+                                      value={isSelected ? (localStrategy.tier2PositionSize ?? strategy.tier2PositionSize ?? "3") : (strategy.tier2PositionSize ?? "3")}
+                                      onChange={(e) => updateField("tier2PositionSize", e.target.value)}
+                                      onBlur={(e) => saveField("tier2PositionSize", e.target.value)}
+                                      className="h-5 text-[10px] px-1 w-8 text-center"
+                                    />
+                                    <span className="text-[8px] text-zinc-500">%</span>
+                                  </div>
+                                  {/* Tier 3 */}
+                                  <div className="flex items-center gap-0.5">
+                                    <span className="text-[8px] text-zinc-500">P</span>
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      value={isSelected ? (localStrategy.tier3Percentile ?? strategy.tier3Percentile ?? 95) : (strategy.tier3Percentile ?? 95)}
+                                      onChange={(e) => updateField("tier3Percentile", parseInt(e.target.value))}
+                                      onBlur={(e) => saveField("tier3Percentile", parseInt(e.target.value))}
+                                      className="h-5 text-[10px] px-1 w-8 text-center"
+                                    />
+                                    <span className="text-[8px] text-zinc-600">→</span>
+                                    <Input
+                                      type="number"
+                                      min="0.01"
+                                      max="100"
+                                      step="0.01"
+                                      value={isSelected ? (localStrategy.tier3PositionSize ?? strategy.tier3PositionSize ?? "5") : (strategy.tier3PositionSize ?? "5")}
+                                      onChange={(e) => updateField("tier3PositionSize", e.target.value)}
+                                      onBlur={(e) => saveField("tier3PositionSize", e.target.value)}
+                                      className="h-5 text-[10px] px-1 w-8 text-center"
+                                    />
+                                    <span className="text-[8px] text-zinc-500">%</span>
+                                  </div>
+                                </div>
+                              </div>
+                              <ApplyFieldButton fields={{ tier1Percentile: localStrategy.tier1Percentile, tier1PositionSize: localStrategy.tier1PositionSize, tier2Percentile: localStrategy.tier2Percentile, tier2PositionSize: localStrategy.tier2PositionSize, tier3Percentile: localStrategy.tier3Percentile, tier3PositionSize: localStrategy.tier3PositionSize }} label="Tiers" />
+                            </div>
 
+                            {/* Row 4: Strategy Mode - inline */}
+                            <div className="flex items-center gap-2 pt-1">
+                              <Label className="text-[10px] text-zinc-500 whitespace-nowrap">Strategy:</Label>
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] text-zinc-500">L→</span>
+                                <Select
+                                  value={isSelected ? (localStrategy.longLiquidationStrategy || strategy.longLiquidationStrategy || "reversal") : (strategy.longLiquidationStrategy || "reversal")}
+                                  onValueChange={(value) => {
+                                    updateField("longLiquidationStrategy", value);
+                                    saveField("longLiquidationStrategy", value);
+                                  }}
+                                >
+                                  <SelectTrigger className="h-5 text-[10px] px-1.5 w-14">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="reversal">Rev</SelectItem>
+                                    <SelectItem value="continuation">Cont</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] text-zinc-500">S→</span>
+                                <Select
+                                  value={isSelected ? (localStrategy.shortLiquidationStrategy || strategy.shortLiquidationStrategy || "reversal") : (strategy.shortLiquidationStrategy || "reversal")}
+                                  onValueChange={(value) => {
+                                    updateField("shortLiquidationStrategy", value);
+                                    saveField("shortLiquidationStrategy", value);
+                                  }}
+                                >
+                                  <SelectTrigger className="h-5 text-[10px] px-1.5 w-14">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="reversal">Rev</SelectItem>
+                                    <SelectItem value="continuation">Cont</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <ApplyFieldButton fields={{ longLiquidationStrategy: localStrategy.longLiquidationStrategy, shortLiquidationStrategy: localStrategy.shortLiquidationStrategy }} label="Strategy" />
+                            </div>
+
+                            {/* Row 5: Per-side position sizing - compact */}
+                            <div className="flex items-center gap-2">
+                              <Label className="text-[10px] text-zinc-500 whitespace-nowrap">Pos Override:</Label>
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] text-zinc-500">L%</span>
+                                <Input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  placeholder="—"
+                                  value={isSelected ? (localStrategy.longBasePositionSizePercent || "") : (strategy.longBasePositionSizePercent || "")}
+                                  onChange={(e) => updateField("longBasePositionSizePercent", e.target.value || null)}
+                                  onBlur={(e) => saveField("longBasePositionSizePercent", e.target.value || null)}
+                                  className="h-5 text-[10px] px-1 w-12"
+                                />
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] text-zinc-500">S%</span>
+                                <Input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  placeholder="—"
+                                  value={isSelected ? (localStrategy.shortBasePositionSizePercent || "") : (strategy.shortBasePositionSizePercent || "")}
+                                  onChange={(e) => updateField("shortBasePositionSizePercent", e.target.value || null)}
+                                  onBlur={(e) => saveField("shortBasePositionSizePercent", e.target.value || null)}
+                                  className="h-5 text-[10px] px-1 w-12"
+                                />
+                              </div>
+                              <ApplyFieldButton fields={{ longBasePositionSizePercent: localStrategy.longBasePositionSizePercent, shortBasePositionSizePercent: localStrategy.shortBasePositionSizePercent }} label="Pos Override" />
+                            </div>
+
+                            {/* Apply to All button */}
                             <Button
                               onClick={() => applyToAllMutation.mutate()}
                               disabled={applyToAllMutation.isPending || enabledAssets.length === 0 || !isSelected}
-                              className="w-full h-8 text-xs"
+                              className="w-full h-6 text-[10px]"
                               variant="secondary"
                               size="sm"
                             >
                               {applyToAllMutation.isPending ? (
                                 <>
-                                  <RefreshCw className="w-3 h-3 mr-2 animate-spin" />
+                                  <RefreshCw className="w-3 h-3 mr-1 animate-spin" />
                                   Applying...
                                 </>
                               ) : (
                                 <>
-                                  <Save className="w-3 h-3 mr-2" />
+                                  <Save className="w-3 h-3 mr-1" />
                                   Apply to All ({enabledAssets.length})
                                 </>
                               )}

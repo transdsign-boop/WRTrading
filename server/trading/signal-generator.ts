@@ -109,13 +109,18 @@ export class SignalGenerator {
   }
 
   /**
-   * Calculate position size as a simple percentage of account margin
-   * Example: 5% of $12,000 account = $600 margin, which at 5x leverage = $3,000 notional
+   * Calculate position size using 3-tier system based on liquidation percentile
    *
-   * Supports per-side position sizing:
+   * Tier System:
+   * - Tier 1 (smallest liquidations): P20 → 1% position
+   * - Tier 2 (medium liquidations): P60 → 3% position
+   * - Tier 3 (largest liquidations): P95 → 5% position
+   *
+   * The highest qualifying tier is used (bigger liquidation = bigger position)
+   *
+   * Supports per-side position sizing overrides:
    * - longBasePositionSizePercent: override for LONG positions
    * - shortBasePositionSizePercent: override for SHORT positions
-   * - Falls back to basePositionSizePercent if per-side not set
    */
   private calculatePositionSize(
     liquidationSizeUsd: number,
@@ -124,14 +129,47 @@ export class SignalGenerator {
     config: AssetStrategyConfig,
     tradingSide: "LONG" | "SHORT"
   ): number {
-    // Use per-side position size if configured, otherwise fall back to default
-    let basePercent: number;
+    // Check for per-side override first
     if (tradingSide === "LONG" && config.longBasePositionSizePercent) {
-      basePercent = parseFloat(config.longBasePositionSizePercent);
-    } else if (tradingSide === "SHORT" && config.shortBasePositionSizePercent) {
-      basePercent = parseFloat(config.shortBasePositionSizePercent);
+      const basePercent = parseFloat(config.longBasePositionSizePercent);
+      const leverage = config.leverage || 1;
+      const marginAmount = (totalBalance * basePercent) / 100;
+      const notionalSize = marginAmount * leverage;
+      return Math.max(5.0, notionalSize);
+    }
+    if (tradingSide === "SHORT" && config.shortBasePositionSizePercent) {
+      const basePercent = parseFloat(config.shortBasePositionSizePercent);
+      const leverage = config.leverage || 1;
+      const marginAmount = (totalBalance * basePercent) / 100;
+      const notionalSize = marginAmount * leverage;
+      return Math.max(5.0, notionalSize);
+    }
+
+    // Use 3-tier system based on liquidation percentile
+    // Get tier thresholds and sizes from config
+    const tier1Percentile = config.tier1Percentile ?? 20;
+    const tier1Size = parseFloat(config.tier1PositionSize ?? "1");
+    const tier2Percentile = config.tier2Percentile ?? 60;
+    const tier2Size = parseFloat(config.tier2PositionSize ?? "3");
+    const tier3Percentile = config.tier3Percentile ?? 95;
+    const tier3Size = parseFloat(config.tier3PositionSize ?? "5");
+
+    // Determine which tier applies (highest qualifying tier wins)
+    let basePercent: number;
+    let tierUsed: number;
+
+    if (percentile >= tier3Percentile) {
+      basePercent = tier3Size;
+      tierUsed = 3;
+    } else if (percentile >= tier2Percentile) {
+      basePercent = tier2Size;
+      tierUsed = 2;
+    } else if (percentile >= tier1Percentile) {
+      basePercent = tier1Size;
+      tierUsed = 1;
     } else {
-      basePercent = parseFloat(config.basePositionSizePercent);
+      // Below tier 1 threshold - don't trade
+      return 0;
     }
 
     const leverage = config.leverage || 1;
@@ -140,6 +178,8 @@ export class SignalGenerator {
     // This gives margin amount, then multiply by leverage for notional
     const marginAmount = (totalBalance * basePercent) / 100;
     const notionalSize = marginAmount * leverage;
+
+    console.log(`📊 Tier ${tierUsed} triggered: P${percentile} >= P${tierUsed === 3 ? tier3Percentile : tierUsed === 2 ? tier2Percentile : tier1Percentile} → ${basePercent}% position ($${notionalSize.toFixed(2)})`);
 
     // Ensure minimum $5 notional (Aster DEX requirement)
     const MIN_NOTIONAL = 5.0;

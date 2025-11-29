@@ -81,8 +81,19 @@ export const assetStrategyConfig = pgTable("asset_strategy_config", {
   stopLossPercent: decimal("stop_loss_percent", { precision: 5, scale: 2 }).notNull().default("1"),
   leverage: integer("leverage").notNull().default(5),
   marginType: text("margin_type").notNull().default("isolated"), // 'cross' or 'isolated'
-  minLiquidationPercentile: integer("min_liquidation_percentile").notNull().default(75), // 75 = top 25%
-  basePositionSizePercent: decimal("base_position_size_percent", { precision: 5, scale: 2 }).notNull().default("2"), // 2% of available balance
+  // Legacy fields - kept for backwards compatibility, will be migrated to tiers
+  minLiquidationPercentile: integer("min_liquidation_percentile").notNull().default(20),
+  basePositionSizePercent: decimal("base_position_size_percent", { precision: 5, scale: 2 }).notNull().default("1"),
+  // 3-Tier Position Sizing System
+  // Tier 1: Smaller liquidations (default P20 → 1%)
+  tier1Percentile: integer("tier1_percentile").notNull().default(20),
+  tier1PositionSize: decimal("tier1_position_size", { precision: 5, scale: 2 }).notNull().default("1"),
+  // Tier 2: Medium liquidations (default P60 → 3%)
+  tier2Percentile: integer("tier2_percentile").notNull().default(60),
+  tier2PositionSize: decimal("tier2_position_size", { precision: 5, scale: 2 }).notNull().default("3"),
+  // Tier 3: Large liquidations (default P95 → 5%)
+  tier3Percentile: integer("tier3_percentile").notNull().default(95),
+  tier3PositionSize: decimal("tier3_position_size", { precision: 5, scale: 2 }).notNull().default("5"),
   dcaMultiplier: decimal("dca_multiplier", { precision: 5, scale: 2 }).notNull().default("1.5"),
   maxPositionSizePercent: decimal("max_position_size_percent", { precision: 5, scale: 2 }).notNull().default("20"), // 20% of available balance
   cooldownSeconds: integer("cooldown_seconds").notNull().default(60),
@@ -91,7 +102,7 @@ export const assetStrategyConfig = pgTable("asset_strategy_config", {
   longLiquidationStrategy: text("long_liquidation_strategy").notNull().default("reversal"),
   // After SHORT liquidation (price rising): reversal=go SHORT, continuation=go LONG
   shortLiquidationStrategy: text("short_liquidation_strategy").notNull().default("reversal"),
-  // Per-side position sizing (optional, falls back to basePositionSizePercent if not set)
+  // Per-side position sizing (optional, falls back to tier-based sizing if not set)
   longBasePositionSizePercent: decimal("long_base_position_size_percent", { precision: 5, scale: 2 }),
   shortBasePositionSizePercent: decimal("short_base_position_size_percent", { precision: 5, scale: 2 }),
   createdAt: timestamp("created_at").notNull().defaultNow(),

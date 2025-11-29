@@ -79,14 +79,16 @@ export class PositionManager {
         ? newAverageEntry * (1 - slPercent)
         : newAverageEntry * (1 + slPercent);
 
-    return await storage.updatePosition(positionId, {
+    const updateData = {
       currentSize: newTotalTokens.toString(),
       totalCostUsd: newTotalCost.toString(),
       entryPrice: newAverageEntry.toString(),
       takeProfitPrice: newTpPrice.toString(),
       stopLossPrice: newSlPrice.toString(),
       lastDcaPrice: entryPrice.toString(), // Track last DCA price for future DCA validation
-    });
+    };
+    console.log(`📝 addToPosition update: lastDcaPrice=${entryPrice}, data=`, JSON.stringify(updateData));
+    return await storage.updatePosition(positionId, updateData);
   }
 
   /**

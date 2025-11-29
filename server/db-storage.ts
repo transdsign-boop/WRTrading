@@ -160,6 +160,9 @@ export class DbStorage implements IStorage {
   }
 
   async updatePosition(id: string, position: Partial<InsertPosition>): Promise<Position | undefined> {
+    if ('lastDcaPrice' in position) {
+      console.log(`📝 DB updatePosition: id=${id.slice(0,8)}... lastDcaPrice=${position.lastDcaPrice}`);
+    }
     const result = await db.update(positions)
       .set(position)
       .where(eq(positions.id, id))

@@ -111,6 +111,7 @@ export default function Login() {
     <div className="min-h-screen bg-background flex flex-col items-center justify-center">
       {/* Logo/Title */}
       <div className="mb-16 text-center">
+        <img src="/favicon.png" alt="Whiterok AI" className="w-16 h-16 mx-auto mb-4" />
         <h1 className="text-2xl font-light tracking-[0.3em] text-foreground mb-2">
           WHITEROK AI
         </h1>

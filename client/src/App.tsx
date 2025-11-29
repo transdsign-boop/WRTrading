@@ -41,7 +41,7 @@ import {
 import { ErrorLogDialog } from "@/components/ErrorLogDialog";
 
 const navItems = [
-  { path: "/", label: "Active Trades" },
+  { path: "/", label: "Trades" },
   { path: "/stats", label: "Stats" },
   { path: "/performance", label: "Performance" },
   { path: "/settings", label: "Settings" },
@@ -65,6 +65,9 @@ function FloatingNav() {
 
   return (
     <nav className="fixed top-4 sm:top-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 sm:gap-12 px-4">
+      {/* Logo */}
+      <img src="/favicon.png" alt="Whiterok AI" className="w-6 h-6 sm:w-8 sm:h-8" />
+
       {navItems.map((item, index) => {
         const isActive = location === item.path;
 

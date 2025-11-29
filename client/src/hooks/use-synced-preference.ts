@@ -1,9 +1,10 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useState, useRef } from "react";
 
 /**
  * Hook that syncs a preference between localStorage and the database.
- * This ensures the same settings are used in both dev and published versions.
+ * localStorage is the source of truth for immediate UI response.
+ * Server is used for cross-device sync and persistence.
  *
  * @param key - The preference key
  * @param defaultValue - Default value if not set
@@ -13,8 +14,9 @@ export function useSyncedPreference<T>(
   key: string,
   defaultValue: T
 ): [T, (value: T) => void, boolean] {
-  const queryClient = useQueryClient();
   const localStorageKey = `pref_${key}`;
+  const hasInitialized = useRef(false);
+  const [isLoading, setIsLoading] = useState(false);
 
   // Local state initialized from localStorage for immediate UI response
   const [localValue, setLocalValue] = useState<T>(() => {
@@ -30,26 +32,7 @@ export function useSyncedPreference<T>(
     return defaultValue;
   });
 
-  // Fetch from server
-  const { data: serverValue, isLoading } = useQuery({
-    queryKey: ["preference", key],
-    queryFn: async () => {
-      const res = await fetch(`/api/preferences/${key}`);
-      if (!res.ok) throw new Error("Failed to fetch preference");
-      const data = await res.json();
-      if (data.value) {
-        try {
-          return JSON.parse(data.value) as T;
-        } catch {
-          return null;
-        }
-      }
-      return null;
-    },
-    staleTime: 30 * 1000, // 30 seconds
-  });
-
-  // Mutation to save to server
+  // Mutation to save to server (fire and forget, no refetch)
   const mutation = useMutation({
     mutationFn: async (value: T) => {
       const res = await fetch(`/api/preferences/${key}`, {
@@ -60,18 +43,41 @@ export function useSyncedPreference<T>(
       if (!res.ok) throw new Error("Failed to save preference");
       return res.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["preference", key] });
-    },
   });
 
-  // Sync server value to local state when loaded
+  // On first mount only: if localStorage is empty, fetch from server as bootstrap
   useEffect(() => {
-    if (serverValue !== undefined && serverValue !== null) {
-      setLocalValue(serverValue);
-      localStorage.setItem(localStorageKey, JSON.stringify(serverValue));
+    if (hasInitialized.current) return;
+    hasInitialized.current = true;
+
+    const stored = localStorage.getItem(localStorageKey);
+    if (stored) {
+      // localStorage has data, no need to fetch from server
+      return;
     }
-  }, [serverValue, localStorageKey]);
+
+    // No localStorage data - fetch from server as initial bootstrap
+    setIsLoading(true);
+    fetch(`/api/preferences/${key}`)
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data?.value) {
+          try {
+            const parsed = JSON.parse(data.value) as T;
+            setLocalValue(parsed);
+            localStorage.setItem(localStorageKey, JSON.stringify(parsed));
+          } catch {
+            // Invalid JSON, use default
+          }
+        }
+      })
+      .catch(() => {
+        // Fetch failed, use default
+      })
+      .finally(() => {
+        setIsLoading(false);
+      });
+  }, [key, localStorageKey]);
 
   // Setter that updates both local and server
   const setValue = (value: T) => {

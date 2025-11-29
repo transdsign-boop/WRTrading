@@ -1095,18 +1095,301 @@ export default function Stats() {
   );
 }
 
+// Per-asset override type
+type AssetOverride = { tp: number; sl: number };
+
+// Individual asset card with its own TP/SL controls and data fetching
+function AssetBehaviorCard({
+  symbol,
+  isTraded,
+  minPercentile,
+  daysBack,
+  tpValue,
+  slValue,
+  onUpdateTP,
+  onUpdateSL,
+  onCopyTPToAll,
+  onCopySLToAll,
+  isLight
+}: {
+  symbol: string;
+  isTraded: boolean;
+  minPercentile: number;
+  daysBack: number;
+  tpValue: number;
+  slValue: number;
+  onUpdateTP: (value: number) => void;
+  onUpdateSL: (value: number) => void;
+  onCopyTPToAll: (value: number) => void;
+  onCopySLToAll: (value: number) => void;
+  isLight: boolean;
+}) {
+  const effectiveTP = tpValue;
+  const effectiveSL = slValue;
+
+  // Fetch behavior data for this specific asset with its TP/SL settings
+  const { data, isLoading } = useQuery({
+    queryKey: ["asset-behavior-card", symbol, effectiveTP, effectiveSL, minPercentile, daysBack],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        minPercentile: minPercentile.toString(),
+        threshold: effectiveTP.toString(),
+        stopLoss: effectiveSL.toString()
+      });
+      if (daysBack > 0) {
+        params.append('daysBack', daysBack.toString());
+      }
+      const res = await fetch(`/api/liquidations/asset-behavior/${symbol}?${params}`);
+      if (!res.ok) throw new Error("Failed to fetch behavior data");
+      return res.json();
+    },
+    staleTime: 5 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+  });
+
+  const shortCont = parseFloat(data?.shortLiquidations?.continuationPercent) || 0;
+  const shortRev = parseFloat(data?.shortLiquidations?.reversalPercent) || 0;
+  const longCont = parseFloat(data?.longLiquidations?.continuationPercent) || 0;
+  const longRev = parseFloat(data?.longLiquidations?.reversalPercent) || 0;
+  const shortTotal = data?.shortLiquidations?.total || 0;
+  const longTotal = data?.longLiquidations?.total || 0;
+  const shortSL = parseFloat(data?.shortLiquidations?.stopLossPercent) || 0;
+  const longSL = parseFloat(data?.longLiquidations?.stopLossPercent) || 0;
+  const avgSL = (shortTotal + longTotal) > 0
+    ? ((shortSL * shortTotal + longSL * longTotal) / (shortTotal + longTotal))
+    : 0;
+
+  const avgReversal = (shortRev + longRev) / 2;
+  const avgContinuation = (shortCont + longCont) / 2;
+  const isStrongReversal = avgReversal > 65;
+  const isStrongContinuation = avgContinuation > 45;
+
+  return (
+    <div
+      className={`relative p-3 rounded-lg border transition-all ${
+        isStrongReversal
+          ? (isLight ? 'border-black/50 bg-black/5' : 'border-cyan-500/50 bg-cyan-500/5')
+          : isStrongContinuation
+            ? (isLight ? 'border-zinc-400/50 bg-zinc-200/50' : 'border-amber-500/50 bg-amber-500/5')
+            : (isLight ? 'border-zinc-300 bg-zinc-50' : 'border-zinc-700 bg-zinc-900/50')
+      }`}
+    >
+      {/* Asset Symbol */}
+      <div className={`text-sm font-bold ${isLight ? 'text-zinc-900' : 'text-zinc-100'} mb-2 flex items-center justify-between`}>
+        <span>{symbol.replace('USDT', '')}</span>
+        {isTraded && (
+          <span className={`w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black' : 'bg-lime-400'}`} title="Trading enabled"></span>
+        )}
+      </div>
+
+      {/* TP/SL Inputs */}
+      <div className="flex gap-1 mb-2">
+        <div className="flex-1">
+          <div className="flex items-center justify-between">
+            <label className="text-[8px] text-zinc-500">TP%</label>
+            <button
+              onClick={() => onCopyTPToAll(effectiveTP)}
+              className="text-[8px] text-blue-400 hover:text-blue-300"
+              title="Copy TP% to all assets"
+            >
+              →all
+            </button>
+          </div>
+          <input
+            type="number"
+            min="0.1"
+            max="10"
+            step="0.1"
+            value={effectiveTP}
+            onChange={(e) => onUpdateTP(parseFloat(e.target.value) || 0.2)}
+            className={`w-full px-1 py-0.5 text-[10px] rounded border ${
+              isLight ? 'bg-white border-zinc-300' : 'bg-zinc-800 border-zinc-600'
+            }`}
+          />
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center justify-between">
+            <label className="text-[8px] text-zinc-500">SL%</label>
+            <button
+              onClick={() => onCopySLToAll(effectiveSL)}
+              className="text-[8px] text-blue-400 hover:text-blue-300"
+              title="Copy SL% to all assets"
+            >
+              →all
+            </button>
+          </div>
+          <input
+            type="number"
+            min="0"
+            max="20"
+            step="0.1"
+            value={effectiveSL}
+            onChange={(e) => onUpdateSL(parseFloat(e.target.value) || 0)}
+            className={`w-full px-1 py-0.5 text-[10px] rounded border ${
+              isLight ? 'bg-white border-zinc-300' : 'bg-zinc-800 border-zinc-600'
+            }`}
+          />
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="text-[9px] text-zinc-500 text-center py-2">Loading...</div>
+      ) : (
+        <>
+          {/* After SHORT liquidations */}
+          <div className="mb-2">
+            <div className="text-[10px] text-zinc-500 mb-1 flex justify-between">
+              <span>SHORT liq</span>
+              <span className="text-zinc-600">{shortTotal}</span>
+            </div>
+            {shortTotal > 0 ? (
+              <div className={`h-4 rounded overflow-hidden flex ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'}`}>
+                <div
+                  className="h-full flex items-center justify-center transition-all"
+                  style={{ width: `${shortCont}%`, backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(245, 158, 11)' }}
+                >
+                  {shortCont >= 20 && (
+                    <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{shortCont.toFixed(0)}</span>
+                  )}
+                </div>
+                <div
+                  className="h-full flex items-center justify-center transition-all"
+                  style={{ width: `${shortRev}%`, backgroundColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(6, 182, 212)' }}
+                >
+                  {shortRev >= 20 && (
+                    <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{shortRev.toFixed(0)}</span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className={`h-4 rounded ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'} flex items-center justify-center`}>
+                <span className="text-[9px] text-zinc-600">—</span>
+              </div>
+            )}
+          </div>
+
+          {/* After LONG liquidations */}
+          <div>
+            <div className="text-[10px] text-zinc-500 mb-1 flex justify-between">
+              <span>LONG liq</span>
+              <span className="text-zinc-600">{longTotal}</span>
+            </div>
+            {longTotal > 0 ? (
+              <div className={`h-4 rounded overflow-hidden flex ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'}`}>
+                <div
+                  className="h-full flex items-center justify-center transition-all"
+                  style={{ width: `${longCont}%`, backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(245, 158, 11)' }}
+                >
+                  {longCont >= 20 && (
+                    <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{longCont.toFixed(0)}</span>
+                  )}
+                </div>
+                <div
+                  className="h-full flex items-center justify-center transition-all"
+                  style={{ width: `${longRev}%`, backgroundColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(6, 182, 212)' }}
+                >
+                  {longRev >= 20 && (
+                    <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{longRev.toFixed(0)}</span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className={`h-4 rounded ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'} flex items-center justify-center`}>
+                <span className="text-[9px] text-zinc-600">—</span>
+              </div>
+            )}
+          </div>
+
+          {/* Stop Loss indicator */}
+          {effectiveSL > 0 && (shortTotal > 0 || longTotal > 0) && (
+            <div className="mt-2 pt-2 border-t border-zinc-200 dark:border-zinc-700">
+              <div className="flex justify-between items-center">
+                <span className="text-[9px] text-zinc-500">SL Hit</span>
+                <span className={`text-[10px] font-bold ${
+                  avgSL > 50 ? 'text-red-500' : avgSL > 30 ? 'text-amber-500' : 'text-green-500'
+                }`}>
+                  {avgSL.toFixed(1)}%
+                </span>
+              </div>
+              <div className="text-[8px] text-zinc-600 flex justify-between">
+                <span>L:{longSL.toFixed(0)}%</span>
+                <span>S:{shortSL.toFixed(0)}%</span>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function MomentumAnalysisTable() {
   const { selectedCredentialId } = useCredentialContext();
   const { theme } = useTheme();
   const isLight = theme === "light";
   // Use synced preferences for cross-environment consistency
-  const [threshold, setThreshold] = useSyncedPreference('momentumThreshold', 0.2);
+  // Fixed defaults for initial asset list fetch (individual cards have their own TP/SL)
+  const defaultThreshold = 0.2;
+  const defaultStopLoss = 0;
   const [selectedAssets, setSelectedAssets] = useSyncedPreference<string[]>('momentumSelectedAssets', []);
   const [minPercentile, setMinPercentile] = useSyncedPreference('momentumMinPercentile', 0);
   const [maxPercentile, setMaxPercentile] = useSyncedPreference('momentumMaxPercentile', 100);
   const [daysBack, setDaysBack] = useSyncedPreference('momentumDaysBack', 0); // 0 = all time
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [assetSearch, setAssetSearch] = useState("");
+  // Per-asset TP/SL values for sandbox testing (defaults: TP=0.2, SL=0)
+  const [assetSettings, setAssetSettings] = useSyncedPreference<Record<string, AssetOverride>>('momentumAssetSettings', {});
+
+  // Get TP/SL values for an asset (with defaults)
+  const getAssetTP = (symbol: string) => assetSettings[symbol]?.tp ?? 0.2;
+  const getAssetSL = (symbol: string) => assetSettings[symbol]?.sl ?? 0;
+
+  // Update a single asset's TP or SL
+  const updateAssetTP = (symbol: string, value: number) => {
+    const newSettings = {
+      ...assetSettings,
+      [symbol]: {
+        tp: value,
+        sl: assetSettings[symbol]?.sl ?? 0
+      }
+    };
+    setAssetSettings(newSettings);
+  };
+
+  const updateAssetSL = (symbol: string, value: number) => {
+    const newSettings = {
+      ...assetSettings,
+      [symbol]: {
+        tp: assetSettings[symbol]?.tp ?? 0.2,
+        sl: value
+      }
+    };
+    setAssetSettings(newSettings);
+  };
+
+  // Copy TP to all visible assets
+  const copyTPToAll = (value: number, assets: string[]) => {
+    const newSettings = { ...assetSettings };
+    for (const symbol of assets) {
+      newSettings[symbol] = {
+        tp: value,
+        sl: newSettings[symbol]?.sl ?? 0
+      };
+    }
+    setAssetSettings(newSettings);
+  };
+
+  // Copy SL to all visible assets
+  const copySLToAll = (value: number, assets: string[]) => {
+    const newSettings = { ...assetSettings };
+    for (const symbol of assets) {
+      newSettings[symbol] = {
+        tp: newSettings[symbol]?.tp ?? 0.2,
+        sl: value
+      };
+    }
+    setAssetSettings(newSettings);
+  };
 
   // Fetch all assets with liquidations for dropdown (with counts, sorted by activity)
   const { data: assetLiquidationCounts } = useQuery<Record<string, number>>({
@@ -1150,10 +1433,10 @@ function MomentumAnalysisTable() {
   );
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["liquidation-momentum-analysis", threshold, selectedAssets, minPercentile, maxPercentile, daysBack],
+    queryKey: ["liquidation-momentum-analysis", selectedAssets, minPercentile, maxPercentile, daysBack],
     queryFn: async () => {
       console.log('Fetching momentum analysis for:', selectedAssets.length === 0 ? 'ALL' : selectedAssets.join(','), 'percentile:', minPercentile, '-', maxPercentile, 'daysBack:', daysBack);
-      const params = new URLSearchParams({ threshold: threshold.toString() });
+      const params = new URLSearchParams({ threshold: defaultThreshold.toString() });
       if (selectedAssets.length > 0) {
         params.append('symbols', selectedAssets.join(','));
       }
@@ -1337,22 +1620,6 @@ function MomentumAnalysisTable() {
           <span className="text-sm text-zinc-600 dark:text-zinc-400">%</span>
         </div>
         <div className="flex items-center gap-2">
-          <label htmlFor="threshold" className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
-            Movement Threshold:
-          </label>
-          <input
-            id="threshold"
-            type="number"
-            min="0.1"
-            max="5"
-            step="0.1"
-            value={threshold}
-            onChange={(e) => setThreshold(parseFloat(e.target.value) || 0.2)}
-            className="w-20 px-2 py-1 text-sm border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50"
-          />
-          <span className="text-sm text-zinc-600 dark:text-zinc-400">%</span>
-        </div>
-        <div className="flex items-center gap-2">
           <label className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
             Time Range:
           </label>
@@ -1416,118 +1683,24 @@ function MomentumAnalysisTable() {
             </div>
           </div>
 
-          {/* Asset Cards Grid */}
+          {/* Asset Cards Grid with Individual TP/SL Controls */}
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-            {data.assets.map((asset: any) => {
-              const shortCont = parseFloat(asset.shortLiquidations.continuationPercent) || 0;
-              const shortRev = parseFloat(asset.shortLiquidations.reversalPercent) || 0;
-              const longCont = parseFloat(asset.longLiquidations.continuationPercent) || 0;
-              const longRev = parseFloat(asset.longLiquidations.reversalPercent) || 0;
-              const shortTotal = asset.shortLiquidations.total || 0;
-              const longTotal = asset.longLiquidations.total || 0;
-
-              // Determine dominant behavior for border color
-              const avgReversal = (shortRev + longRev) / 2;
-              const avgContinuation = (shortCont + longCont) / 2;
-              const isStrongReversal = avgReversal > 65;
-              const isStrongContinuation = avgContinuation > 45;
-
-              return (
-                <div
-                  key={asset.symbol}
-                  className={`relative p-3 rounded-lg border transition-all hover:scale-105 cursor-pointer group ${
-                    isStrongReversal
-                      ? (isLight ? 'border-black/50 bg-black/5' : 'border-cyan-500/50 bg-cyan-500/5')
-                      : isStrongContinuation
-                        ? (isLight ? 'border-zinc-400/50 bg-zinc-200/50' : 'border-amber-500/50 bg-amber-500/5')
-                        : (isLight ? 'border-zinc-300 bg-zinc-50' : 'border-zinc-700 bg-zinc-900/50')
-                  }`}
-                  title={`${asset.symbol}\nShort Liqs: ${shortTotal} (${shortCont.toFixed(0)}% cont / ${shortRev.toFixed(0)}% rev)\nLong Liqs: ${longTotal} (${longCont.toFixed(0)}% cont / ${longRev.toFixed(0)}% rev)`}
-                >
-                  {/* Asset Symbol */}
-                  <div className={`text-sm font-bold ${isLight ? 'text-zinc-900' : 'text-zinc-100'} mb-2 flex items-center justify-between`}>
-                    <span>{asset.symbol.replace('USDT', '')}</span>
-                    {asset.isTraded && (
-                      <span className={`w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black' : 'bg-lime-400'}`} title="Trading enabled"></span>
-                    )}
-                  </div>
-
-                  {/* After SHORT liquidations (price was rising) */}
-                  <div className="mb-2">
-                    <div className="text-[10px] text-zinc-500 mb-1 flex justify-between">
-                      <span>SHORT liq</span>
-                      <span className="text-zinc-600">{shortTotal}</span>
-                    </div>
-                    {shortTotal > 0 ? (
-                      <div className={`h-4 rounded overflow-hidden flex ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'}`}>
-                        <div
-                          className="h-full flex items-center justify-center transition-all"
-                          style={{ width: `${shortCont}%`, backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(245, 158, 11)' }}
-                        >
-                          {shortCont >= 20 && (
-                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{shortCont.toFixed(0)}</span>
-                          )}
-                        </div>
-                        <div
-                          className="h-full flex items-center justify-center transition-all"
-                          style={{ width: `${shortRev}%`, backgroundColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(6, 182, 212)' }}
-                        >
-                          {shortRev >= 20 && (
-                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{shortRev.toFixed(0)}</span>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className={`h-4 rounded ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'} flex items-center justify-center`}>
-                        <span className="text-[9px] text-zinc-600">—</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* After LONG liquidations (price was falling) */}
-                  <div>
-                    <div className="text-[10px] text-zinc-500 mb-1 flex justify-between">
-                      <span>LONG liq</span>
-                      <span className="text-zinc-600">{longTotal}</span>
-                    </div>
-                    {longTotal > 0 ? (
-                      <div className={`h-4 rounded overflow-hidden flex ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'}`}>
-                        <div
-                          className="h-full flex items-center justify-center transition-all"
-                          style={{ width: `${longCont}%`, backgroundColor: isLight ? 'rgb(120, 120, 120)' : 'rgb(245, 158, 11)' }}
-                        >
-                          {longCont >= 20 && (
-                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{longCont.toFixed(0)}</span>
-                          )}
-                        </div>
-                        <div
-                          className="h-full flex items-center justify-center transition-all"
-                          style={{ width: `${longRev}%`, backgroundColor: isLight ? 'rgb(0, 0, 0)' : 'rgb(6, 182, 212)' }}
-                        >
-                          {longRev >= 20 && (
-                            <span className={`text-[9px] font-bold ${isLight ? 'text-white' : 'text-zinc-900'}`}>{longRev.toFixed(0)}</span>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className={`h-4 rounded ${isLight ? 'bg-zinc-200' : 'bg-zinc-800'} flex items-center justify-center`}>
-                        <span className="text-[9px] text-zinc-600">—</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Hover tooltip with more details */}
-                  <div className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 ${isLight ? 'bg-white border-zinc-300' : 'bg-zinc-900 border-zinc-700'} border rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 whitespace-nowrap text-xs`}>
-                    <div className={`font-bold ${isLight ? 'text-zinc-900' : 'text-zinc-100'} mb-1`}>{asset.symbol}</div>
-                    <div className={isLight ? 'text-zinc-600' : 'text-zinc-400'}>
-                      <div>After SHORT liq: <span className={isLight ? 'text-zinc-500' : 'text-amber-400'}>{shortCont.toFixed(0)}%↑</span> / <span className={isLight ? 'font-semibold' : 'text-cyan-400'}>{shortRev.toFixed(0)}%↓</span></div>
-                      <div>After LONG liq: <span className={isLight ? 'text-zinc-500' : 'text-amber-400'}>{longCont.toFixed(0)}%↓</span> / <span className={isLight ? 'font-semibold' : 'text-cyan-400'}>{longRev.toFixed(0)}%↑</span></div>
-                      <div className="text-zinc-500 mt-1">{asset.samplesAnalyzed?.toLocaleString() || 0} samples</div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            {data.assets.map((asset: any) => (
+              <AssetBehaviorCard
+                key={asset.symbol}
+                symbol={asset.symbol}
+                isTraded={asset.isTraded}
+                minPercentile={minPercentile}
+                daysBack={daysBack}
+                tpValue={getAssetTP(asset.symbol)}
+                slValue={getAssetSL(asset.symbol)}
+                onUpdateTP={(value) => updateAssetTP(asset.symbol, value)}
+                onUpdateSL={(value) => updateAssetSL(asset.symbol, value)}
+                onCopyTPToAll={(value) => copyTPToAll(value, data.assets.map((a: any) => a.symbol))}
+                onCopySLToAll={(value) => copySLToAll(value, data.assets.map((a: any) => a.symbol))}
+                isLight={isLight}
+              />
+            ))}
           </div>
 
           {/* Summary insight */}

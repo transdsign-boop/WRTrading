@@ -1083,6 +1083,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       // Get parameters from query
       const threshold = parseFloat(req.query.threshold as string) || 0.2;
+      const stopLoss = parseFloat(req.query.stopLoss as string) || 0; // 0 = disabled
       const selectedSymbol = req.query.symbol as string | undefined; // Single symbol (legacy)
       const selectedSymbols = req.query.symbols as string | undefined; // Comma-separated symbols (new)
       const minPercentile = parseFloat(req.query.minPercentile as string) || 0;
@@ -1224,6 +1225,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         let longContinuation = 0;
         let longReversal = 0;
         let analyzed = 0;
+        // Stop loss tracking: count positions that hit SL before TP
+        let shortStopLossHits = 0;
+        let longStopLossHits = 0;
 
         // Check how many of this asset's liquidations are cached
         const cachedForAsset = data.liquidations.filter(l => cacheMap.has(l.id)).length;
@@ -1314,6 +1318,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
             // Determine first breach direction by iterating candles chronologically
             let firstBreachDirection: 'up' | 'down' | null = null;
+            // Track if stop loss would be hit before take profit (for reversal trades)
+            // For reversal strategy: after SHORT liq we go LONG (TP=up, SL=down), after LONG liq we go SHORT (TP=down, SL=up)
+            let hitStopLossBeforeTP = false;
 
             if (candleChanges && candleChanges.length > 0) {
               // Iterate through candles to find which threshold was breached first
@@ -1342,6 +1349,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
                   break;
                 }
               }
+
+              // Stop loss analysis (only if stopLoss > 0)
+              // For reversal trades: check if SL was hit before TP
+              if (stopLoss > 0) {
+                for (const candle of candleChanges) {
+                  // For SHORT liquidation → we go LONG (reversal) → TP is UP, SL is DOWN
+                  // For LONG liquidation → we go SHORT (reversal) → TP is DOWN, SL is UP
+                  if (currentSide === 'SHORT') {
+                    // Going LONG after SHORT liq: TP = +threshold, SL = -stopLoss
+                    const hitTP = candle.high > threshold;
+                    const hitSL = candle.low < -stopLoss;
+                    if (hitTP && hitSL) {
+                      // Both hit in same candle - check which was closer (smaller magnitude = first)
+                      hitStopLossBeforeTP = Math.abs(candle.low) - stopLoss < candle.high - threshold;
+                    } else if (hitSL) {
+                      hitStopLossBeforeTP = true;
+                    }
+                    if (hitTP || hitSL) break;
+                  } else {
+                    // Going SHORT after LONG liq: TP = -threshold, SL = +stopLoss
+                    const hitTP = candle.low < -threshold;
+                    const hitSL = candle.high > stopLoss;
+                    if (hitTP && hitSL) {
+                      // Both hit in same candle - check which was closer
+                      hitStopLossBeforeTP = candle.high - stopLoss < Math.abs(candle.low) - threshold;
+                    } else if (hitSL) {
+                      hitStopLossBeforeTP = true;
+                    }
+                    if (hitTP || hitSL) break;
+                  }
+                }
+              }
             } else {
               // Fallback for old cache entries without candleChanges: use max/min comparison
               // Pick whichever had the smaller absolute magnitude (closer to threshold = likely first)
@@ -1357,6 +1396,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
               } else if (minChangePercent < -threshold) {
                 firstBreachDirection = 'down';
               }
+
+              // Stop loss fallback analysis (for old cache entries without per-candle data)
+              // We can only compare max/min, so we estimate which was hit first by how much each threshold was exceeded
+              if (stopLoss > 0) {
+                if (currentSide === 'SHORT') {
+                  // Going LONG: TP = +threshold, SL = -stopLoss
+                  const tpHit = maxChangePercent > threshold;
+                  const slHit = minChangePercent < -stopLoss;
+                  if (tpHit && slHit) {
+                    // Both hit - compare how much each exceeded its threshold (smaller excess = likely hit first)
+                    const tpExcess = maxChangePercent - threshold;
+                    const slExcess = Math.abs(minChangePercent) - stopLoss;
+                    hitStopLossBeforeTP = slExcess < tpExcess;
+                  } else if (slHit && !tpHit) {
+                    // Only SL hit, TP never reached - this is a stop loss
+                    hitStopLossBeforeTP = true;
+                  }
+                  // If only TP hit or neither hit, hitStopLossBeforeTP stays false
+                } else {
+                  // Going SHORT: TP = -threshold, SL = +stopLoss
+                  const tpHit = minChangePercent < -threshold;
+                  const slHit = maxChangePercent > stopLoss;
+                  if (tpHit && slHit) {
+                    // Both hit - compare excesses
+                    const tpExcess = Math.abs(minChangePercent) - threshold;
+                    const slExcess = maxChangePercent - stopLoss;
+                    hitStopLossBeforeTP = slExcess < tpExcess;
+                  } else if (slHit && !tpHit) {
+                    // Only SL hit, TP never reached
+                    hitStopLossBeforeTP = true;
+                  }
+                }
+              }
             }
 
             // Now classify based on first breach direction
@@ -1371,6 +1443,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 shortReversal++;
                 analyzed++;
               }
+              // Track stop loss hits for reversal trades (going LONG after SHORT liq)
+              if (hitStopLossBeforeTP) {
+                shortStopLossHits++;
+              }
             } else {
               // LONG liquidated means price was going DOWN
               // Continuation = price went DOWN first (firstBreachDirection = 'down')
@@ -1381,6 +1457,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
               } else if (firstBreachDirection === 'up') {
                 longReversal++;
                 analyzed++;
+              }
+              // Track stop loss hits for reversal trades (going SHORT after LONG liq)
+              if (hitStopLossBeforeTP) {
+                longStopLossHits++;
               }
             }
           } catch (err: any) {
@@ -1404,14 +1484,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
             reversal: shortReversal,
             total: totalShort,
             continuationPercent: totalShort > 0 ? (shortContinuation / totalShort * 100).toFixed(1) : '0',
-            reversalPercent: totalShort > 0 ? (shortReversal / totalShort * 100).toFixed(1) : '0'
+            reversalPercent: totalShort > 0 ? (shortReversal / totalShort * 100).toFixed(1) : '0',
+            // Stop loss stats for reversal trades (going LONG after SHORT liq)
+            stopLossHits: shortStopLossHits,
+            stopLossPercent: totalShort > 0 ? (shortStopLossHits / totalShort * 100).toFixed(1) : '0'
           },
           longLiquidations: {
             continuation: longContinuation,
             reversal: longReversal,
             total: totalLong,
             continuationPercent: totalLong > 0 ? (longContinuation / totalLong * 100).toFixed(1) : '0',
-            reversalPercent: totalLong > 0 ? (longReversal / totalLong * 100).toFixed(1) : '0'
+            reversalPercent: totalLong > 0 ? (longReversal / totalLong * 100).toFixed(1) : '0',
+            // Stop loss stats for reversal trades (going SHORT after LONG liq)
+            stopLossHits: longStopLossHits,
+            stopLossPercent: totalLong > 0 ? (longStopLossHits / totalLong * 100).toFixed(1) : '0'
           },
           totalLiquidations: shortTotal + longTotal,
           samplesAnalyzed: analyzed
@@ -1428,6 +1514,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         totalAnalyzed: allLiquidations.length,
         lookAheadMinutes,
         threshold,
+        stopLoss,
         minPercentile,
         maxPercentile,
         daysBack
@@ -1445,6 +1532,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const symbol = req.params.symbol.toUpperCase();
       const minPercentile = parseFloat(req.query.minPercentile as string) || 0;
       const threshold = parseFloat(req.query.threshold as string) || 0.2;
+      const stopLoss = parseFloat(req.query.stopLoss as string) || 0; // 0 = disabled
       const daysBack = parseInt(req.query.daysBack as string) || 0; // 0 = all time
 
       // Get all liquidations for this symbol
@@ -1461,12 +1549,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (symbolLiquidations.length === 0) {
         return res.json({
           symbol,
-          shortLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
-          longLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
+          shortLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0', stopLossHits: 0, stopLossPercent: '0' },
+          longLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0', stopLossHits: 0, stopLossPercent: '0' },
           samplesAnalyzed: 0,
           totalLiquidations: 0,
           minPercentile,
-          threshold
+          threshold,
+          stopLoss
         });
       }
 
@@ -1493,12 +1582,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (filteredLiquidations.length === 0) {
         return res.json({
           symbol,
-          shortLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
-          longLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0' },
+          shortLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0', stopLossHits: 0, stopLossPercent: '0' },
+          longLiquidations: { continuation: 0, reversal: 0, total: 0, continuationPercent: '0', reversalPercent: '0', stopLossHits: 0, stopLossPercent: '0' },
           samplesAnalyzed: 0,
           totalLiquidations: symbolLiquidations.length,
           minPercentile,
-          threshold
+          threshold,
+          stopLoss
         });
       }
 
@@ -1508,6 +1598,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       let shortContinuation = 0, shortReversal = 0;
       let longContinuation = 0, longReversal = 0;
+      let shortStopLossHits = 0, longStopLossHits = 0;
       let analyzed = 0;
 
       for (const liq of filteredLiquidations) {
@@ -1530,6 +1621,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         // Determine first breach direction by iterating candles chronologically
         let firstBreachDirection: 'up' | 'down' | null = null;
+        let hitStopLossBeforeTP = false;
 
         if (candleChanges && candleChanges.length > 0) {
           // Iterate through candles to find which threshold was breached first
@@ -1553,6 +1645,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
               break;
             }
           }
+
+          // Stop loss analysis (only if stopLoss > 0)
+          if (stopLoss > 0) {
+            for (const candle of candleChanges) {
+              if (side === 'SHORT') {
+                // Going LONG after SHORT liq: TP = +threshold, SL = -stopLoss
+                const hitTP = candle.high > threshold;
+                const hitSL = candle.low < -stopLoss;
+                if (hitTP && hitSL) {
+                  hitStopLossBeforeTP = Math.abs(candle.low) - stopLoss < candle.high - threshold;
+                } else if (hitSL) {
+                  hitStopLossBeforeTP = true;
+                }
+                if (hitTP || hitSL) break;
+              } else {
+                // Going SHORT after LONG liq: TP = -threshold, SL = +stopLoss
+                const hitTP = candle.low < -threshold;
+                const hitSL = candle.high > stopLoss;
+                if (hitTP && hitSL) {
+                  hitStopLossBeforeTP = candle.high - stopLoss < Math.abs(candle.low) - threshold;
+                } else if (hitSL) {
+                  hitStopLossBeforeTP = true;
+                }
+                if (hitTP || hitSL) break;
+              }
+            }
+          }
         } else {
           // Fallback for old cache entries without candleChanges
           if (maxChangePercent > threshold && minChangePercent < -threshold) {
@@ -1566,6 +1685,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
             firstBreachDirection = 'up';
           } else if (minChangePercent < -threshold) {
             firstBreachDirection = 'down';
+          }
+
+          // Stop loss fallback analysis
+          if (stopLoss > 0) {
+            if (side === 'SHORT') {
+              const tpHit = maxChangePercent > threshold;
+              const slHit = minChangePercent < -stopLoss;
+              if (tpHit && slHit) {
+                const tpExcess = maxChangePercent - threshold;
+                const slExcess = Math.abs(minChangePercent) - stopLoss;
+                hitStopLossBeforeTP = slExcess < tpExcess;
+              } else if (slHit && !tpHit) {
+                hitStopLossBeforeTP = true;
+              }
+            } else {
+              const tpHit = minChangePercent < -threshold;
+              const slHit = maxChangePercent > stopLoss;
+              if (tpHit && slHit) {
+                const tpExcess = Math.abs(minChangePercent) - threshold;
+                const slExcess = maxChangePercent - stopLoss;
+                hitStopLossBeforeTP = slExcess < tpExcess;
+              } else if (slHit && !tpHit) {
+                hitStopLossBeforeTP = true;
+              }
+            }
           }
         }
 
@@ -1581,6 +1725,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             shortReversal++;
             analyzed++;
           }
+          if (hitStopLossBeforeTP) shortStopLossHits++;
         } else {
           // LONG liquidated means price was going DOWN
           // Continuation = price went DOWN first (firstBreachDirection = 'down')
@@ -1592,6 +1737,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             longReversal++;
             analyzed++;
           }
+          if (hitStopLossBeforeTP) longStopLossHits++;
         }
       }
 
@@ -1605,14 +1751,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
           reversal: shortReversal,
           total: totalShort,
           continuationPercent: totalShort > 0 ? (shortContinuation / totalShort * 100).toFixed(1) : '0',
-          reversalPercent: totalShort > 0 ? (shortReversal / totalShort * 100).toFixed(1) : '0'
+          reversalPercent: totalShort > 0 ? (shortReversal / totalShort * 100).toFixed(1) : '0',
+          stopLossHits: shortStopLossHits,
+          stopLossPercent: totalShort > 0 ? (shortStopLossHits / totalShort * 100).toFixed(1) : '0'
         },
         longLiquidations: {
           continuation: longContinuation,
           reversal: longReversal,
           total: totalLong,
           continuationPercent: totalLong > 0 ? (longContinuation / totalLong * 100).toFixed(1) : '0',
-          reversalPercent: totalLong > 0 ? (longReversal / totalLong * 100).toFixed(1) : '0'
+          reversalPercent: totalLong > 0 ? (longReversal / totalLong * 100).toFixed(1) : '0',
+          stopLossHits: longStopLossHits,
+          stopLossPercent: totalLong > 0 ? (longStopLossHits / totalLong * 100).toFixed(1) : '0'
         },
         samplesAnalyzed: analyzed,
         totalLiquidations: symbolLiquidations.length,
@@ -1620,6 +1770,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         cachedLiquidations: cacheMap.size,
         minPercentile,
         threshold,
+        stopLoss,
         daysBack
       });
     } catch (error: any) {

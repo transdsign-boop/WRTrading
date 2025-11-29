@@ -620,6 +620,7 @@ export function StrategyConfig({
                               symbol={strategy.symbol}
                               minPercentile={strategy.tier1Percentile ?? 20}
                               threshold={strategy.takeProfitPercent}
+                              stopLossPercent={strategy.stopLossPercent}
                               longStrategy={strategy.longLiquidationStrategy || "reversal"}
                               shortStrategy={strategy.shortLiquidationStrategy || "reversal"}
                             />
@@ -1069,12 +1070,14 @@ function AssetBehaviorStats({
   symbol,
   minPercentile,
   threshold,
+  stopLossPercent,
   longStrategy,
   shortStrategy
 }: {
   symbol: string;
   minPercentile: number;
   threshold: string;
+  stopLossPercent: string;
   longStrategy: string;
   shortStrategy: string;
 }) {
@@ -1082,11 +1085,12 @@ function AssetBehaviorStats({
   const [daysBack] = useSyncedPreference('momentumDaysBack', 0);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["asset-behavior", symbol, minPercentile, threshold, daysBack],
+    queryKey: ["asset-behavior", symbol, minPercentile, threshold, stopLossPercent, daysBack],
     queryFn: async () => {
       const params = new URLSearchParams({
         minPercentile: minPercentile.toString(),
-        threshold: threshold
+        threshold: threshold,
+        stopLoss: stopLossPercent
       });
       if (daysBack > 0) {
         params.append('daysBack', daysBack.toString());
@@ -1119,6 +1123,12 @@ function AssetBehaviorStats({
   const shortContPct = parseFloat(data.shortLiquidations.continuationPercent) || 0;
   const longRevPct = parseFloat(data.longLiquidations.reversalPercent) || 0;
   const longContPct = parseFloat(data.longLiquidations.continuationPercent) || 0;
+  // Stop loss hit rates
+  const shortSLPct = parseFloat(data.shortLiquidations.stopLossPercent) || 0;
+  const longSLPct = parseFloat(data.longLiquidations.stopLossPercent) || 0;
+  const avgSLPct = (data.shortLiquidations.total + data.longLiquidations.total) > 0
+    ? ((shortSLPct * data.shortLiquidations.total + longSLPct * data.longLiquidations.total) / (data.shortLiquidations.total + data.longLiquidations.total))
+    : 0;
 
   // Determine if user's strategy matches the dominant historical behavior
   const longDominant = longRevPct > longContPct ? "reversal" : "continuation";
@@ -1131,10 +1141,12 @@ function AssetBehaviorStats({
     ? daysBack === 1 ? '24h' : `${daysBack}d`
     : 'all time';
 
+  const slValue = parseFloat(stopLossPercent) || 0;
+
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[9px] text-muted-foreground">
-        <span>Top {100 - minPercentile}% | ≥{threshold}% | {timeRangeText}</span>
+        <span>Top {100 - minPercentile}% | TP≥{threshold}% | SL:{stopLossPercent}% | {timeRangeText}</span>
         <span>{data.samplesAnalyzed} samples</span>
       </div>
 
@@ -1229,6 +1241,23 @@ function AssetBehaviorStats({
             </div>
           )}
         </div>
+
+        {/* Stop Loss Hit Rate */}
+        {slValue > 0 && data.samplesAnalyzed > 0 && (
+          <div className="flex items-center gap-1 pt-1 border-t border-zinc-800">
+            <span className="text-[9px] text-muted-foreground w-6">SL:</span>
+            <div className="flex-1 flex items-center gap-2">
+              <span className={`text-[9px] font-medium ${
+                avgSLPct > 50 ? 'text-red-500' : avgSLPct > 30 ? 'text-amber-500' : 'text-green-500'
+              }`}>
+                {avgSLPct.toFixed(1)}% hit before TP
+              </span>
+              <span className="text-[8px] text-zinc-600">
+                (L:{longSLPct.toFixed(0)}% S:{shortSLPct.toFixed(0)}%)
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

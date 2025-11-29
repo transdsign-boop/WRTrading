@@ -86,7 +86,9 @@
       "Bash(npx drizzle-kit push:*)",
       "Bash(npm install:*)",
       "Bash(timeout 15 curl:*)",
-      "Bash(then tail -500 /tmp/server.log)"
+      "Bash(then tail -500 /tmp/server.log)",
+      "Bash(timeout 120 curl:*)",
+      "Bash(timeout 30 curl:*)"
     ],
     "deny": [],
     "ask": []

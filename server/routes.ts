@@ -1518,25 +1518,77 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const minChangePercent = parseFloat(cached.minChangePercent);
         const side = liq.side.toUpperCase();
 
+        // Parse candle changes for first-breach logic
+        let candleChanges: Array<{ high: number; low: number }> | null = null;
+        if (cached.candleChanges) {
+          try {
+            candleChanges = JSON.parse(cached.candleChanges);
+          } catch {
+            candleChanges = null;
+          }
+        }
+
+        // Determine first breach direction by iterating candles chronologically
+        let firstBreachDirection: 'up' | 'down' | null = null;
+
+        if (candleChanges && candleChanges.length > 0) {
+          // Iterate through candles to find which threshold was breached first
+          for (const candle of candleChanges) {
+            const breachedUp = candle.high > threshold;
+            const breachedDown = candle.low < -threshold;
+
+            if (breachedUp && breachedDown) {
+              // Both breached in same candle - use which was closer to threshold
+              if (candle.high - threshold < Math.abs(candle.low + threshold)) {
+                firstBreachDirection = 'up';
+              } else {
+                firstBreachDirection = 'down';
+              }
+              break;
+            } else if (breachedUp) {
+              firstBreachDirection = 'up';
+              break;
+            } else if (breachedDown) {
+              firstBreachDirection = 'down';
+              break;
+            }
+          }
+        } else {
+          // Fallback for old cache entries without candleChanges
+          if (maxChangePercent > threshold && minChangePercent < -threshold) {
+            // Both thresholds were crossed - pick smaller magnitude as "first"
+            if (maxChangePercent < Math.abs(minChangePercent)) {
+              firstBreachDirection = 'up';
+            } else {
+              firstBreachDirection = 'down';
+            }
+          } else if (maxChangePercent > threshold) {
+            firstBreachDirection = 'up';
+          } else if (minChangePercent < -threshold) {
+            firstBreachDirection = 'down';
+          }
+        }
+
+        // Classify based on first breach direction
         if (side === 'SHORT') {
           // SHORT liquidated means price was going UP
-          // Continuation = price went UP >threshold%
-          // Reversal = price went DOWN >threshold%
-          if (maxChangePercent > threshold) {
+          // Continuation = price went UP first (firstBreachDirection = 'up')
+          // Reversal = price went DOWN first (firstBreachDirection = 'down')
+          if (firstBreachDirection === 'up') {
             shortContinuation++;
             analyzed++;
-          } else if (minChangePercent < -threshold) {
+          } else if (firstBreachDirection === 'down') {
             shortReversal++;
             analyzed++;
           }
         } else {
           // LONG liquidated means price was going DOWN
-          // Continuation = price went DOWN >threshold%
-          // Reversal = price went UP >threshold%
-          if (minChangePercent < -threshold) {
+          // Continuation = price went DOWN first (firstBreachDirection = 'down')
+          // Reversal = price went UP first (firstBreachDirection = 'up')
+          if (firstBreachDirection === 'down') {
             longContinuation++;
             analyzed++;
-          } else if (maxChangePercent > threshold) {
+          } else if (firstBreachDirection === 'up') {
             longReversal++;
             analyzed++;
           }

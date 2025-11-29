@@ -618,7 +618,7 @@ export function StrategyConfig({
                           <div className="bg-zinc-900/50 rounded p-1.5 border border-zinc-800">
                             <AssetBehaviorStats
                               symbol={strategy.symbol}
-                              minPercentile={strategy.minLiquidationPercentile}
+                              minPercentile={strategy.tier1Percentile ?? 20}
                               threshold={strategy.takeProfitPercent}
                               longStrategy={strategy.longLiquidationStrategy || "reversal"}
                               shortStrategy={strategy.shortLiquidationStrategy || "reversal"}

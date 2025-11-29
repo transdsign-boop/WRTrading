@@ -45,6 +45,9 @@ export const momentumAnalysisCache = pgTable("momentum_analysis_cache", {
   minPriceInWindow: decimal("min_price_in_window", { precision: 20, scale: 8 }).notNull(),
   maxChangePercent: decimal("max_change_percent", { precision: 10, scale: 4 }).notNull(),
   minChangePercent: decimal("min_change_percent", { precision: 10, scale: 4 }).notNull(),
+  // First breach tracking - stores per-candle high/low changes to determine first breach at any threshold
+  // Format: JSON array of {high: number, low: number} for each candle (percent change from liquidation price)
+  candleChanges: text("candle_changes"), // nullable for backward compat with old cache entries
   lookAheadMinutes: integer("look_ahead_minutes").notNull().default(15),
   analyzedAt: timestamp("analyzed_at").notNull().defaultNow(),
 }, (table) => ({

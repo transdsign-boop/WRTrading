@@ -1244,8 +1244,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           try {
             // Check if we have cached analysis for this liquidation (from batch-loaded map)
-            let maxPrice: number;
-            let minPrice: number;
+            let candleChanges: Array<{ high: number; low: number }> | null = null;
             let maxChangePercent: number;
             let minChangePercent: number;
 
@@ -1253,10 +1252,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
             if (cachedAnalysis) {
               // Use cached data
-              maxPrice = parseFloat(cachedAnalysis.maxPriceInWindow);
-              minPrice = parseFloat(cachedAnalysis.minPriceInWindow);
               maxChangePercent = parseFloat(cachedAnalysis.maxChangePercent);
               minChangePercent = parseFloat(cachedAnalysis.minChangePercent);
+
+              // Try to parse candle changes for first-breach logic
+              if (cachedAnalysis.candleChanges) {
+                try {
+                  candleChanges = JSON.parse(cachedAnalysis.candleChanges);
+                } catch {
+                  candleChanges = null;
+                }
+              }
             } else {
               // Fetch actual price candles for the next 15 minutes
               const startTime = currentTimestamp.getTime();
@@ -1272,16 +1278,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
               if (candles.length === 0) continue;
 
+              // Calculate per-candle changes from liquidation price
+              candleChanges = candles.map(c => ({
+                high: ((parseFloat(c.high) - currentPrice) / currentPrice) * 100,
+                low: ((parseFloat(c.low) - currentPrice) / currentPrice) * 100
+              }));
+
               // Find the highest and lowest ACTUAL prices in the candles
               const highPrices = candles.map(c => parseFloat(c.high));
               const lowPrices = candles.map(c => parseFloat(c.low));
-              maxPrice = Math.max(...highPrices);
-              minPrice = Math.min(...lowPrices);
+              const maxPrice = Math.max(...highPrices);
+              const minPrice = Math.min(...lowPrices);
 
               maxChangePercent = ((maxPrice - currentPrice) / currentPrice) * 100;
               minChangePercent = ((minPrice - currentPrice) / currentPrice) * 100;
 
-              // Save to cache
+              // Save to cache with candle changes for first-breach analysis
               await storage.createMomentumAnalysisCache({
                 liquidationId: currentLiq.id,
                 symbol: pair,
@@ -1292,6 +1304,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 minPriceInWindow: minPrice.toString(),
                 maxChangePercent: maxChangePercent.toFixed(4),
                 minChangePercent: minChangePercent.toFixed(4),
+                candleChanges: JSON.stringify(candleChanges),
                 lookAheadMinutes
               });
 
@@ -1299,25 +1312,73 @@ export async function registerRoutes(app: Express): Promise<Server> {
               await new Promise(resolve => setTimeout(resolve, 50));
             }
 
+            // Determine first breach direction by iterating candles chronologically
+            let firstBreachDirection: 'up' | 'down' | null = null;
+
+            if (candleChanges && candleChanges.length > 0) {
+              // Iterate through candles to find which threshold was breached first
+              for (const candle of candleChanges) {
+                // Check if high breached up threshold first within this candle
+                // Check if low breached down threshold first within this candle
+                // Since we only have high/low per candle, we can't know intra-candle order
+                // So we check: did this candle breach the threshold in either direction?
+                const breachedUp = candle.high > threshold;
+                const breachedDown = candle.low < -threshold;
+
+                if (breachedUp && breachedDown) {
+                  // Both breached in same candle - use which was closer to threshold
+                  // (i.e., which move was smaller means it happened first)
+                  if (candle.high - threshold < Math.abs(candle.low + threshold)) {
+                    firstBreachDirection = 'up';
+                  } else {
+                    firstBreachDirection = 'down';
+                  }
+                  break;
+                } else if (breachedUp) {
+                  firstBreachDirection = 'up';
+                  break;
+                } else if (breachedDown) {
+                  firstBreachDirection = 'down';
+                  break;
+                }
+              }
+            } else {
+              // Fallback for old cache entries without candleChanges: use max/min comparison
+              // Pick whichever had the smaller absolute magnitude (closer to threshold = likely first)
+              if (maxChangePercent > threshold && minChangePercent < -threshold) {
+                // Both thresholds were crossed - pick smaller magnitude as "first"
+                if (maxChangePercent < Math.abs(minChangePercent)) {
+                  firstBreachDirection = 'up';
+                } else {
+                  firstBreachDirection = 'down';
+                }
+              } else if (maxChangePercent > threshold) {
+                firstBreachDirection = 'up';
+              } else if (minChangePercent < -threshold) {
+                firstBreachDirection = 'down';
+              }
+            }
+
+            // Now classify based on first breach direction
             if (currentSide === 'SHORT') {
               // SHORT liquidated means price was going UP
-              // Continuation = price went UP >threshold%
-              // Reversal = price went DOWN >threshold%
-              if (maxChangePercent > threshold) {
+              // Continuation = price went UP first (firstBreachDirection = 'up')
+              // Reversal = price went DOWN first (firstBreachDirection = 'down')
+              if (firstBreachDirection === 'up') {
                 shortContinuation++;
                 analyzed++;
-              } else if (minChangePercent < -threshold) {
+              } else if (firstBreachDirection === 'down') {
                 shortReversal++;
                 analyzed++;
               }
             } else {
               // LONG liquidated means price was going DOWN
-              // Continuation = price went DOWN >threshold%
-              // Reversal = price went UP >threshold%
-              if (minChangePercent < -threshold) {
+              // Continuation = price went DOWN first (firstBreachDirection = 'down')
+              // Reversal = price went UP first (firstBreachDirection = 'up')
+              if (firstBreachDirection === 'down') {
                 longContinuation++;
                 analyzed++;
-              } else if (maxChangePercent > threshold) {
+              } else if (firstBreachDirection === 'up') {
                 longReversal++;
                 analyzed++;
               }

@@ -30,8 +30,9 @@ export class TradingEngine {
   private processedSignals: Set<string> = new Set();
   private readonly MIN_ENTRY_SPACING_MS = 3000; // 3 seconds minimum between entries for same symbol
 
-  // CRITICAL: Global lock for max position checks to prevent concurrent position openings
-  private maxPositionCheckLock: Promise<void> = Promise.resolve();
+  // CRITICAL: Mutex for max position checks to prevent concurrent position openings
+  private positionOpenMutex: Promise<void> = Promise.resolve();
+  private positionOpenMutexRelease: (() => void) | null = null;
 
   constructor() {
     // Create per-engine instances to ensure complete isolation
@@ -432,14 +433,20 @@ export class TradingEngine {
       // CRITICAL: Pass credentialId to ensure position limits are checked per investor
       const isDca = existingPosition != null; // Checks for both null and undefined
 
-      // CRITICAL: For NEW positions, use global lock to serialize max position checks
+      // CRITICAL: For NEW positions, use mutex to serialize max position checks
       // This prevents multiple signals from all passing the check before any position is created
       if (!isDca) {
-        await this.maxPositionCheckLock;
-        let releaseLock: () => void;
-        this.maxPositionCheckLock = new Promise<void>((resolve) => {
+        // Acquire mutex - wait for any previous operation to complete
+        const previousMutex = this.positionOpenMutex;
+        let releaseLock: () => void = () => {};
+
+        // Create new mutex BEFORE awaiting - this ensures atomicity
+        this.positionOpenMutex = new Promise<void>((resolve) => {
           releaseLock = resolve;
         });
+
+        // Now wait for previous operation
+        await previousMutex;
 
         try {
           const riskCheck = await riskManager.checkSignal(signal, isDca, this.credentialId ?? undefined);
@@ -501,6 +508,19 @@ export class TradingEngine {
             }
           } else {
             console.log(`⚡ Momentum mode: Entering immediately without waiting for candle close`);
+          }
+
+          // FINAL CHECK: Re-verify max positions right before execution
+          // This catches any edge cases where positions were opened during the wait
+          const openPositions = await storage.getOpenPositions(this.credentialId ?? undefined);
+          const uniqueSymbols = new Set(openPositions.map(p => p.symbol));
+          const currentPositionCount = uniqueSymbols.size;
+          const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
+
+          if (currentPositionCount >= maxPositions) {
+            console.log(`❌ Final check failed: Max positions reached (${currentPositionCount}/${maxPositions}), cancelling entry for ${symbol}`);
+            releaseLock!();
+            return;
           }
 
           // Open new position while still holding the lock

@@ -1098,6 +1098,81 @@ export default function Stats() {
 // Per-asset override type
 type AssetOverride = { tp: number; sl: number };
 
+// Cache status bar with background analysis trigger
+function CacheStatusBar({ isLight }: { isLight: boolean }) {
+  const [status, setStatus] = useState<{ analyzed: number; total: number; currentSymbol: string; isRunning: boolean } | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
+
+  // Poll background analysis status
+  useEffect(() => {
+    const pollStatus = async () => {
+      try {
+        const res = await fetch('/api/liquidations/background-analysis/status');
+        if (res.ok) {
+          const data = await res.json();
+          setStatus(data);
+        }
+      } catch {}
+    };
+
+    pollStatus();
+    const interval = setInterval(pollStatus, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const startBackgroundAnalysis = async () => {
+    setIsStarting(true);
+    try {
+      await fetch('/api/liquidations/analyze-uncached', { method: 'POST' });
+    } catch {}
+    setIsStarting(false);
+  };
+
+  if (!status) return null;
+
+  const percent = status.total > 0 ? Math.round((status.analyzed / status.total) * 100) : 0;
+
+  return (
+    <div className={`flex items-center justify-between gap-4 p-3 rounded-lg mb-4 ${isLight ? 'bg-zinc-100' : 'bg-zinc-800/50'}`}>
+      <div className="flex items-center gap-3 flex-1">
+        {status.isRunning ? (
+          <>
+            <div className={`w-32 h-2 rounded-full ${isLight ? 'bg-zinc-200' : 'bg-zinc-700'} overflow-hidden`}>
+              <div
+                className={`h-full transition-all duration-300 ${isLight ? 'bg-blue-500' : 'bg-cyan-500'}`}
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+            <span className="text-xs text-zinc-500">
+              Building cache: {status.analyzed}/{status.total} ({percent}%)
+              {status.currentSymbol && ` - ${status.currentSymbol.replace('USDT', '')}`}
+            </span>
+          </>
+        ) : (
+          <span className="text-xs text-zinc-500">
+            {status.total > 0
+              ? `Cache: ${status.analyzed}/${status.total} liquidations analyzed`
+              : 'No analysis data cached yet'}
+          </span>
+        )}
+      </div>
+      {!status.isRunning && (
+        <button
+          onClick={startBackgroundAnalysis}
+          disabled={isStarting}
+          className={`px-3 py-1 text-xs rounded ${
+            isLight
+              ? 'bg-zinc-200 hover:bg-zinc-300 text-zinc-700'
+              : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-200'
+          } disabled:opacity-50`}
+        >
+          {isStarting ? 'Starting...' : 'Build Cache'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 // Loading progress component that polls the server for analysis progress
 function LoadingProgress({ selectedAssets, isLight }: { selectedAssets: string[]; isLight: boolean }) {
   const [progress, setProgress] = useState({ current: 0, total: 0, currentAsset: '', isRunning: false });
@@ -1707,6 +1782,9 @@ function MomentumAnalysisTable() {
           </div>
         )}
       </div>
+
+      {/* Cache Status & Background Analysis */}
+      <CacheStatusBar isLight={isLight} />
 
       {/* Loading State with Progress */}
       {isLoading && (

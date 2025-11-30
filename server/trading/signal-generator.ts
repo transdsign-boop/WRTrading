@@ -28,8 +28,8 @@ export class SignalGenerator {
     // Determine trading side based on per-side strategy from asset config
     const tradingSide = this.determineTradingSide(liquidation.side, strategyConfig);
 
-    // Calculate percentile
-    const percentile = await this.calculatePercentile(liquidationSizeUsd, percentileData);
+    // Calculate percentile based on all liquidations for this specific asset
+    const percentile = await this.calculatePercentile(liquidationSizeUsd, percentileData, symbol);
 
     // Calculate position size using DCA strategy with total balance
     // Use per-side position size if configured, otherwise fall back to default
@@ -129,7 +129,7 @@ export class SignalGenerator {
     config: AssetStrategyConfig,
     tradingSide: "LONG" | "SHORT"
   ): number {
-    // Check for per-side override first
+    // Check for per-side override
     if (tradingSide === "LONG" && config.longBasePositionSizePercent) {
       const basePercent = parseFloat(config.longBasePositionSizePercent);
       const leverage = config.leverage || 1;
@@ -146,6 +146,7 @@ export class SignalGenerator {
     }
 
     // Use 3-tier system based on liquidation percentile
+
     // Get tier thresholds and sizes from config
     const tier1Percentile = config.tier1Percentile ?? 20;
     const tier1Size = parseFloat(config.tier1PositionSize ?? "1");
@@ -209,15 +210,23 @@ export class SignalGenerator {
   }
 
   /**
-   * Calculate percentile of liquidation size
+   * Calculate percentile of liquidation size for a specific asset
+   * Uses ALL available liquidations for that asset
    */
   private async calculatePercentile(
     liquidationSizeUsd: number,
-    percentileData?: { p50: number }
+    percentileData?: { p50: number },
+    symbol?: string
   ): Promise<number> {
-    // Fetch up to 200 recent liquidations for percentile calculation
-    const recentLiquidations = await storage.getLiquidationEvents(200);
-    const values = recentLiquidations
+    // Fetch ALL liquidations for this specific asset
+    const allLiquidations = await storage.getLiquidationEvents();
+
+    // Filter to only this asset's liquidations
+    const assetLiquidations = symbol
+      ? allLiquidations.filter(l => l.pair === symbol)
+      : allLiquidations;
+
+    const values = assetLiquidations
       .map((l) => parseFloat(l.amount) * parseFloat(l.price))
       .filter((v) => !isNaN(v) && v > 0)
       .sort((a, b) => a - b);
@@ -238,6 +247,8 @@ export class SignalGenerator {
 
     // Calculate percentile (what % of values are below this one)
     const percentile = Math.round((position / values.length) * 100);
+
+    console.log(`📈 ${symbol || 'ALL'}: $${liquidationSizeUsd.toFixed(2)} = P${percentile} (based on ${values.length} liquidations)`);
 
     // Return actual percentile (1-100)
     return Math.max(1, Math.min(100, percentile));

@@ -763,12 +763,18 @@ export class TradingEngine {
   }
 
   /**
-   * Calculate percentile for a liquidation (for display purposes)
+   * Calculate percentile for a liquidation using ALL data for that asset
    */
-  async calculateLiquidationPercentile(sizeUsd: number): Promise<number> {
-    // Fetch up to 200 recent liquidations for percentile calculation
-    const recentLiquidations = await storage.getLiquidationEvents(200);
-    const values = recentLiquidations
+  async calculateLiquidationPercentile(sizeUsd: number, symbol?: string): Promise<number> {
+    // Fetch ALL liquidations
+    const allLiquidations = await storage.getLiquidationEvents();
+
+    // Filter to specific asset if provided
+    const assetLiquidations = symbol
+      ? allLiquidations.filter(l => l.pair === symbol)
+      : allLiquidations;
+
+    const values = assetLiquidations
       .map((l) => parseFloat(l.amount) * parseFloat(l.price))
       .filter((v) => !isNaN(v) && v > 0)
       .sort((a, b) => a - b);

@@ -107,6 +107,7 @@ export interface IStorage {
   getMomentumAnalysisCacheBatch(liquidationIds: string[]): Promise<Map<string, MomentumAnalysisCache>>;
   getMomentumAnalysisCacheBySymbol(symbol: string): Promise<MomentumAnalysisCache[]>;
   getMomentumAnalysisCacheCount(symbol: string): Promise<number>;
+  getAllCachedLiquidationIds(): Promise<Set<string>>;
   createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache>;
 
   // Income History

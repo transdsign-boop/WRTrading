@@ -237,6 +237,29 @@ export class TradingEngineManager {
       const firstCredentialId = Array.from(this.engines.keys())[0];
       if (credentialId === firstCredentialId) {
         const dateObj = new Date(liquidation.orderTradeTime);
+        const sizeUsd = parseFloat(liquidation.originalQuantity) * parseFloat(liquidation.price);
+
+        // Calculate percentile based on all liquidations for this specific asset
+        const allLiquidations = await storage.getLiquidationEvents();
+        const assetLiquidations = allLiquidations.filter(l => l.pair === liquidation.symbol);
+        const values = assetLiquidations
+          .map(l => parseFloat(l.amount) * parseFloat(l.price))
+          .filter(v => !isNaN(v) && v > 0)
+          .sort((a, b) => a - b);
+
+        let percentile = 50;
+        if (values.length > 0) {
+          let position = 0;
+          for (let i = 0; i < values.length; i++) {
+            if (values[i] < sizeUsd) {
+              position = i + 1;
+            } else {
+              break;
+            }
+          }
+          percentile = Math.max(1, Math.min(100, Math.round((position / values.length) * 100)));
+        }
+
         const message = JSON.stringify({
           type: "liquidation",
           data: {
@@ -246,6 +269,8 @@ export class TradingEngineManager {
             side: liquidation.side.toLowerCase(),
             amount: liquidation.originalQuantity,
             price: liquidation.price,
+            sizeUsd: sizeUsd.toFixed(2),
+            percentile,
             timestamp: dateObj,
           },
         });

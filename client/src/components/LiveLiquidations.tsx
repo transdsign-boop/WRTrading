@@ -24,33 +24,13 @@ export function LiveLiquidations() {
   const [fadingOut, setFadingOut] = useState<Set<string>>(new Set());
   const [showModal, setShowModal] = useState(false);
 
-  // Calculate percentile for a liquidation based on all liquidations
-  const calculatePercentile = (sizeUsd: number): number => {
-    const sizes = liquidations
-      .map((l) => parseFloat(l.amount) * parseFloat(l.price))
-      .filter((v) => !isNaN(v) && v > 0)
-      .sort((a, b) => a - b);
-
-    if (sizes.length === 0) return 50;
-
-    let position = 0;
-    for (let i = 0; i < sizes.length; i++) {
-      if (sizes[i] < sizeUsd) {
-        position = i + 1;
-      } else {
-        break;
-      }
-    }
-
-    const percentile = Math.round((position / sizes.length) * 100);
-    return Math.max(1, Math.min(100, percentile));
-  };
-
   // Keep only last 3 liquidations visible
+  // Use server-provided percentile (calculated per-asset using all available data)
   useEffect(() => {
     const latest = liquidations.slice(0, 3).map((l) => {
       const sizeUsd = l.sizeUsd ? parseFloat(l.sizeUsd) : parseFloat(l.amount) * parseFloat(l.price);
-      const percentile = l.percentile ?? calculatePercentile(sizeUsd);
+      // Use server-provided percentile - it's calculated per-asset using ALL available data
+      const percentile = l.percentile ?? 50;
 
       return {
         id: l.id || String(l.timestamp),
@@ -340,9 +320,13 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
     return credential?.name || 'Unknown';
   };
 
-  // Calculate percentile for a liquidation based on last 500 liquidations
-  const calculatePercentile = (sizeUsd: number): number => {
-    const sizes = historical
+  // Calculate percentile for a liquidation based on ALL liquidations for that specific asset
+  // This ensures consistency with the trading engine's percentile calculation
+  const calculatePercentile = (sizeUsd: number, asset: string): number => {
+    // Filter to only this asset's liquidations
+    const assetLiquidations = historical.filter(l => l.pair === asset || l.pair.replace("USDT", "") === asset);
+
+    const sizes = assetLiquidations
       .map((l) => parseFloat(l.amount) * parseFloat(l.price))
       .filter((v) => !isNaN(v) && v > 0)
       .sort((a, b) => a - b);
@@ -411,19 +395,24 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
       b.intervalStart.getTime() - a.intervalStart.getTime()
     );
 
-    // Calculate percentiles for each group based on all groups
-    const allGroupSizes = groupArray.map(g => g.totalSizeUsd).sort((a, b) => a - b);
-
+    // Calculate percentiles for each group based on that asset's groups only
+    // This ensures consistency with the per-asset percentile calculation used elsewhere
     return groupArray.map(group => {
+      // Get all groups for this asset
+      const assetGroups = groupArray.filter(g => g.asset === group.asset);
+      const assetGroupSizes = assetGroups.map(g => g.totalSizeUsd).sort((a, b) => a - b);
+
       let position = 0;
-      for (let i = 0; i < allGroupSizes.length; i++) {
-        if (allGroupSizes[i] < group.totalSizeUsd) {
+      for (let i = 0; i < assetGroupSizes.length; i++) {
+        if (assetGroupSizes[i] < group.totalSizeUsd) {
           position = i + 1;
         } else {
           break;
         }
       }
-      const percentile = Math.round((position / allGroupSizes.length) * 100);
+      const percentile = assetGroupSizes.length > 0
+        ? Math.round((position / assetGroupSizes.length) * 100)
+        : 50;
 
       return {
         ...group,
@@ -502,7 +491,8 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
 
               {!isLoading && !error && historical.map((liq) => {
                 const sizeUsd = parseFloat(liq.amount) * parseFloat(liq.price);
-                const percentile = calculatePercentile(sizeUsd);
+                // Calculate percentile per-asset (using all liquidations for that specific asset)
+                const percentile = calculatePercentile(sizeUsd, liq.pair);
                 return (
                   <div
                     key={liq.id}

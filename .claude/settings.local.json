@@ -88,7 +88,10 @@
       "Bash(timeout 15 curl:*)",
       "Bash(then tail -500 /tmp/server.log)",
       "Bash(timeout 120 curl:*)",
-      "Bash(timeout 30 curl:*)"
+      "Bash(timeout 30 curl:*)",
+      "Bash(for i in 1 2 3 4 5)",
+      "Bash(do sleep 5)",
+      "Bash(echo:*)"
     ],
     "deny": [],
     "ask": []

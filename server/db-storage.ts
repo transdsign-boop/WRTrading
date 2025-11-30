@@ -641,6 +641,13 @@ export class DbStorage implements IStorage {
     return result[0]?.count || 0;
   }
 
+  async getAllCachedLiquidationIds(): Promise<Set<string>> {
+    const results = await db
+      .select({ liquidationId: momentumAnalysisCache.liquidationId })
+      .from(momentumAnalysisCache);
+    return new Set(results.map(r => r.liquidationId));
+  }
+
   async createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache> {
     // Use upsert to handle re-analysis of existing entries (e.g., when extending from 15min to 4hr window)
     const result = await db.insert(momentumAnalysisCache)

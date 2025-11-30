@@ -530,13 +530,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // GET /api/liquidations/percentiles - Get percentile data for liquidation sizes
+  // Supports ?symbol=BTCUSDT for per-asset percentiles
   app.get("/api/liquidations/percentiles", async (req, res) => {
     try {
-      // Fetch last 10,000 liquidations
-      const recentLiquidations = await storage.getLiquidationEvents(10000);
+      const symbol = req.query.symbol as string | undefined;
+
+      // Fetch ALL liquidations
+      const allLiquidations = await storage.getLiquidationEvents();
+
+      // Filter to specific asset if provided
+      const liquidations = symbol
+        ? allLiquidations.filter(l => l.pair === symbol)
+        : allLiquidations;
 
       // Calculate USD value for each liquidation (amount * price)
-      const values = recentLiquidations.map((liq) => {
+      const values = liquidations.map((liq) => {
         const amount = parseFloat(liq.amount);
         const price = parseFloat(liq.price);
         return amount * price;
@@ -563,6 +571,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         min: values[0],
         max: values[values.length - 1],
         count: values.length,
+        symbol: symbol || 'ALL',
       };
 
       res.json(percentiles);
@@ -962,16 +971,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Helper function to analyze a liquidation and cache the result
   // Extended to 2 hours (120 minutes) to capture TP/SL hits that occur later
-  async function analyzeAndCacheLiquidation(liquidation: LiquidationEvent, asterClient: AsterClient) {
+  // Note: Caller should already filter out cached items for efficiency
+  async function analyzeAndCacheLiquidation(liquidation: LiquidationEvent, asterClient: AsterClient, skipCacheCheck = false) {
     const lookAheadMinutes = 120; // 2 hours to allow time for TP/SL to be hit
     const currentPrice = parseFloat(liquidation.price);
     const currentTimestamp = new Date(liquidation.timestamp);
 
     try {
-      // Check if already cached
-      const existing = await storage.getMomentumAnalysisCache(liquidation.id);
-      if (existing) {
-        return false; // Already analyzed
+      // Only check cache if not skipped (caller may have already checked)
+      if (!skipCacheCheck) {
+        const existing = await storage.getMomentumAnalysisCache(liquidation.id);
+        if (existing) {
+          return false; // Already analyzed
+        }
       }
 
       // Check if liquidation is old enough (2+ hours ago)
@@ -980,6 +992,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const ageInMinutes = (now - liquidationTime) / (1000 * 60);
 
       if (ageInMinutes < lookAheadMinutes) {
+        // Log first few too-recent skips
+        if (Math.random() < 0.001) console.log(`⏭️ ${liquidation.pair}: too recent (${ageInMinutes.toFixed(0)} min old)`);
         return false; // Too recent, need to wait
       }
 
@@ -996,7 +1010,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       if (candles.length === 0) {
-        console.log(`No candles available for ${liquidation.pair} at ${currentTimestamp}`);
+        console.log(`⚠️ No candles for ${liquidation.pair} at ${currentTimestamp.toISOString()}`);
         return false;
       }
 
@@ -1025,14 +1039,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       return true; // Successfully analyzed
     } catch (error: any) {
-      console.warn(`Failed to analyze liquidation ${liquidation.id}:`, error.message);
+      console.warn(`❌ Failed to analyze ${liquidation.pair} ${liquidation.id}:`, error.message);
       return false;
     }
   }
 
   // Background analysis state
   let backgroundAnalysisRunning = false;
-  let backgroundAnalysisProgress = { analyzed: 0, total: 0, currentSymbol: '', isRunning: false };
+  let backgroundAnalysisProgress = { analyzed: 0, total: 0, currentSymbol: '', isRunning: false, uncached: 0, skipped: 0 };
 
   // GET /api/liquidations/background-analysis/status - Get background analysis status
   app.get("/api/liquidations/background-analysis/status", (req, res) => {
@@ -1052,7 +1066,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     // Start background job and return immediately
     backgroundAnalysisRunning = true;
-    backgroundAnalysisProgress = { analyzed: 0, total: 0, currentSymbol: '', isRunning: true };
+    backgroundAnalysisProgress = { analyzed: 0, total: 0, currentSymbol: '', isRunning: true, uncached: 0, skipped: 0 };
 
     res.json({ message: 'Background analysis started', isRunning: true, prioritySymbols });
 
@@ -1090,36 +1104,65 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
 
         backgroundAnalysisProgress.total = sortedLiquidations.length;
+        backgroundAnalysisProgress.currentSymbol = "Loading cache...";
 
-        let analyzed = 0;
-        let skipped = 0;
+        // Fast lookup: get all cached liquidation IDs in one query
+        console.log("📊 Loading cached liquidation IDs... (this may take a moment)");
+        const cacheQueryStart = Date.now();
+        const cachedIds = await storage.getAllCachedLiquidationIds();
+        console.log(`📊 Found ${cachedIds.size} cached entries in ${Date.now() - cacheQueryStart}ms`);
+
+        // Count already cached and find uncached
+        const uncachedLiquidations: typeof sortedLiquidations = [];
         let alreadyCached = 0;
 
         for (const liq of sortedLiquidations) {
+          if (cachedIds.has(liq.id)) {
+            alreadyCached++;
+          } else {
+            uncachedLiquidations.push(liq);
+          }
+        }
+
+        // Update progress with cached count immediately
+        backgroundAnalysisProgress.analyzed = alreadyCached;
+        backgroundAnalysisProgress.uncached = uncachedLiquidations.length;
+        console.log(`📊 Already cached: ${alreadyCached}, Need to analyze: ${uncachedLiquidations.length}`);
+
+        if (uncachedLiquidations.length === 0) {
+          console.log("✅ All liquidations are already cached!");
+          backgroundAnalysisProgress.isRunning = false;
+          backgroundAnalysisRunning = false;
+          return;
+        }
+
+        let analyzed = 0;
+        let skipped = 0;
+
+        // Log first few items for debugging
+        if (uncachedLiquidations.length > 0) {
+          console.log(`📊 First uncached: ${uncachedLiquidations[0].pair} from ${uncachedLiquidations[0].timestamp}`);
+        }
+
+        for (const liq of uncachedLiquidations) {
           backgroundAnalysisProgress.currentSymbol = liq.pair;
 
-          // Check if already cached with sufficient data
-          const existing = await storage.getMomentumAnalysisCache(liq.id);
-          if (existing && existing.candleChanges) {
-            try {
-              const candles = JSON.parse(existing.candleChanges);
-              if (Array.isArray(candles) && candles.length >= 60) {
-                alreadyCached++;
-                backgroundAnalysisProgress.analyzed = analyzed + alreadyCached;
-                continue; // Already has good cache
-              }
-            } catch {}
-          }
-
-          // Analyze and cache
-          const result = await analyzeAndCacheLiquidation(liq, asterClient);
+          // Analyze and cache (skip cache check since we already filtered)
+          const result = await analyzeAndCacheLiquidation(liq, asterClient, true);
           if (result) {
             analyzed++;
+            if (analyzed <= 5) {
+              console.log(`✅ Analyzed ${liq.pair} (#${analyzed})`);
+            }
           } else {
             skipped++;
+            if (skipped <= 5) {
+              console.log(`⏭️ Skipped ${liq.pair} (reason unknown)`);
+            }
           }
 
-          backgroundAnalysisProgress.analyzed = analyzed + alreadyCached;
+          backgroundAnalysisProgress.analyzed = alreadyCached + analyzed;
+          backgroundAnalysisProgress.skipped = skipped;
 
           // Rate limiting delay
           await new Promise(resolve => setTimeout(resolve, 100));

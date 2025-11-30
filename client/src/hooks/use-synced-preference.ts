@@ -1,10 +1,10 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState, useRef } from "react";
 
 /**
  * Hook that syncs a preference between localStorage and the database.
- * localStorage is the source of truth for immediate UI response.
- * Server is used for cross-device sync and persistence.
+ * Server is the source of truth - always fetches on mount.
+ * localStorage is used for immediate display while server loads.
  *
  * @param key - The preference key
  * @param defaultValue - Default value if not set
@@ -16,7 +16,7 @@ export function useSyncedPreference<T>(
 ): [T, (value: T) => void, boolean] {
   const localStorageKey = `pref_${key}`;
   const hasInitialized = useRef(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   // Local state initialized from localStorage for immediate UI response
   const [localValue, setLocalValue] = useState<T>(() => {
@@ -45,19 +45,12 @@ export function useSyncedPreference<T>(
     },
   });
 
-  // On first mount only: if localStorage is empty, fetch from server as bootstrap
+  // On first mount: always fetch from server to get the latest value
   useEffect(() => {
     if (hasInitialized.current) return;
     hasInitialized.current = true;
 
-    const stored = localStorage.getItem(localStorageKey);
-    if (stored) {
-      // localStorage has data, no need to fetch from server
-      return;
-    }
-
-    // No localStorage data - fetch from server as initial bootstrap
-    setIsLoading(true);
+    // Always fetch from server to sync across environments
     fetch(`/api/preferences/${key}`)
       .then(res => res.ok ? res.json() : null)
       .then(data => {
@@ -67,12 +60,12 @@ export function useSyncedPreference<T>(
             setLocalValue(parsed);
             localStorage.setItem(localStorageKey, JSON.stringify(parsed));
           } catch {
-            // Invalid JSON, use default
+            // Invalid JSON, use existing local value
           }
         }
       })
       .catch(() => {
-        // Fetch failed, use default
+        // Fetch failed, keep using local value
       })
       .finally(() => {
         setIsLoading(false);

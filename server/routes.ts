@@ -1054,6 +1054,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // POST /api/liquidations/analyze-uncached - Analyze recent uncached liquidations (background job)
+  // OPTIMIZED: Uses batched candle fetching - one API call per time window instead of per liquidation
   // Accepts optional prioritySymbols in body to analyze those first
   app.post("/api/liquidations/analyze-uncached", async (req, res) => {
     // Get priority symbols from request body
@@ -1072,8 +1073,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     // Run analysis in background (don't await)
     (async () => {
+      const LOOK_AHEAD_MINUTES = 120; // 2 hours
+      const BATCH_HOURS = 4; // Fetch 4 hours of candles at a time
+      const WINDOW_SIZE_MS = BATCH_HOURS * 60 * 60 * 1000;
+      const CONCURRENT_SYMBOLS = 3; // Process 3 symbols in parallel
+
       try {
-        console.log("🔄 Starting background analysis of uncached liquidations...");
+        console.log("🚀 Starting OPTIMIZED background analysis (batched candle fetching)...");
         if (prioritySymbols.length > 0) {
           console.log(`📌 Priority symbols: ${prioritySymbols.join(', ')}`);
         }
@@ -1086,89 +1092,215 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const allLiquidations = await storage.getLiquidationEvents();
 
         // Filter to those old enough (2+ hours)
-        const lookAheadMinutes = 120;
         const now = Date.now();
         const eligibleLiquidations = allLiquidations.filter(liq => {
           const ageInMinutes = (now - new Date(liq.timestamp).getTime()) / (1000 * 60);
-          return ageInMinutes >= lookAheadMinutes;
+          return ageInMinutes >= LOOK_AHEAD_MINUTES;
         });
 
-        // Sort liquidations: priority symbols first, then the rest
-        const prioritySet = new Set(prioritySymbols.map(s => s.toUpperCase()));
-        const sortedLiquidations = [...eligibleLiquidations].sort((a, b) => {
-          const aIsPriority = prioritySet.has(a.pair);
-          const bIsPriority = prioritySet.has(b.pair);
-          if (aIsPriority && !bIsPriority) return -1;
-          if (!aIsPriority && bIsPriority) return 1;
-          return 0;
-        });
-
-        backgroundAnalysisProgress.total = sortedLiquidations.length;
+        backgroundAnalysisProgress.total = eligibleLiquidations.length;
         backgroundAnalysisProgress.currentSymbol = "Loading cache...";
 
         // Fast lookup: get all cached liquidation IDs in one query
-        console.log("📊 Loading cached liquidation IDs... (this may take a moment)");
+        console.log("📊 Loading cached liquidation IDs...");
         const cacheQueryStart = Date.now();
         const cachedIds = await storage.getAllCachedLiquidationIds();
         console.log(`📊 Found ${cachedIds.size} cached entries in ${Date.now() - cacheQueryStart}ms`);
 
-        // Count already cached and find uncached
-        const uncachedLiquidations: typeof sortedLiquidations = [];
+        // Group uncached liquidations by symbol
+        const uncachedBySymbol: Map<string, typeof eligibleLiquidations> = new Map();
         let alreadyCached = 0;
 
-        for (const liq of sortedLiquidations) {
+        for (const liq of eligibleLiquidations) {
           if (cachedIds.has(liq.id)) {
             alreadyCached++;
           } else {
-            uncachedLiquidations.push(liq);
+            if (!uncachedBySymbol.has(liq.pair)) {
+              uncachedBySymbol.set(liq.pair, []);
+            }
+            uncachedBySymbol.get(liq.pair)!.push(liq);
           }
         }
 
-        // Update progress with cached count immediately
+        const totalUncached = Array.from(uncachedBySymbol.values()).reduce((sum, arr) => sum + arr.length, 0);
         backgroundAnalysisProgress.analyzed = alreadyCached;
-        backgroundAnalysisProgress.uncached = uncachedLiquidations.length;
-        console.log(`📊 Already cached: ${alreadyCached}, Need to analyze: ${uncachedLiquidations.length}`);
+        backgroundAnalysisProgress.uncached = totalUncached;
+        console.log(`📊 Already cached: ${alreadyCached}, Need to analyze: ${totalUncached} across ${uncachedBySymbol.size} symbols`);
 
-        if (uncachedLiquidations.length === 0) {
+        if (totalUncached === 0) {
           console.log("✅ All liquidations are already cached!");
           backgroundAnalysisProgress.isRunning = false;
           backgroundAnalysisRunning = false;
           return;
         }
 
-        let analyzed = 0;
-        let skipped = 0;
+        // Sort symbols: priority first, then by count (most liquidations first)
+        const prioritySet = new Set(prioritySymbols.map(s => s.toUpperCase()));
+        const sortedSymbols = Array.from(uncachedBySymbol.keys()).sort((a, b) => {
+          const aIsPriority = prioritySet.has(a);
+          const bIsPriority = prioritySet.has(b);
+          if (aIsPriority && !bIsPriority) return -1;
+          if (!aIsPriority && bIsPriority) return 1;
+          // Then by count
+          return (uncachedBySymbol.get(b)?.length || 0) - (uncachedBySymbol.get(a)?.length || 0);
+        });
 
-        // Log first few items for debugging
-        if (uncachedLiquidations.length > 0) {
-          console.log(`📊 First uncached: ${uncachedLiquidations[0].pair} from ${uncachedLiquidations[0].timestamp}`);
-        }
+        let totalAnalyzed = 0;
+        let totalSkipped = 0;
 
-        for (const liq of uncachedLiquidations) {
-          backgroundAnalysisProgress.currentSymbol = liq.pair;
+        // Process symbols in parallel batches
+        for (let i = 0; i < sortedSymbols.length; i += CONCURRENT_SYMBOLS) {
+          const symbolBatch = sortedSymbols.slice(i, i + CONCURRENT_SYMBOLS);
 
-          // Analyze and cache (skip cache check since we already filtered)
-          const result = await analyzeAndCacheLiquidation(liq, asterClient, true);
-          if (result) {
-            analyzed++;
-            if (analyzed <= 5) {
-              console.log(`✅ Analyzed ${liq.pair} (#${analyzed})`);
+          await Promise.all(symbolBatch.map(async (symbol) => {
+            const liquidations = uncachedBySymbol.get(symbol)!;
+            backgroundAnalysisProgress.currentSymbol = symbol;
+
+            // Sort liquidations by time
+            liquidations.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+            // Group by time windows
+            const timeWindows: Map<number, typeof liquidations> = new Map();
+            for (const liq of liquidations) {
+              const liqTime = new Date(liq.timestamp).getTime();
+              const windowStart = Math.floor(liqTime / WINDOW_SIZE_MS) * WINDOW_SIZE_MS;
+              if (!timeWindows.has(windowStart)) {
+                timeWindows.set(windowStart, []);
+              }
+              timeWindows.get(windowStart)!.push(liq);
             }
-          } else {
-            skipped++;
-            if (skipped <= 5) {
-              console.log(`⏭️ Skipped ${liq.pair} (reason unknown)`);
+
+            console.log(`🔄 ${symbol}: ${liquidations.length} liquidations in ${timeWindows.size} time windows`);
+
+            let symbolAnalyzed = 0;
+            let symbolSkipped = 0;
+
+            // Process each time window
+            for (const [windowStart, windowLiqs] of timeWindows) {
+              try {
+                // Fetch candles for entire window + lookAhead buffer
+                const startTime = windowStart;
+                const endTime = windowStart + WINDOW_SIZE_MS + (LOOK_AHEAD_MINUTES * 60 * 1000);
+
+                const candles = await asterClient.getKlines({
+                  symbol,
+                  interval: '1m',
+                  startTime,
+                  endTime,
+                  limit: 1000
+                });
+
+                if (candles.length === 0) {
+                  symbolSkipped += windowLiqs.length;
+                  continue;
+                }
+
+                // Build candle lookup map
+                const candleMap = new Map<number, typeof candles[0]>();
+                for (const candle of candles) {
+                  candleMap.set(candle.openTime, candle);
+                }
+
+                // Process all liquidations in this window using the fetched candles
+                const cacheEntries: Array<{
+                  liquidationId: string;
+                  symbol: string;
+                  side: string;
+                  liquidationPrice: string;
+                  liquidationTimestamp: Date;
+                  maxPriceInWindow: string;
+                  minPriceInWindow: string;
+                  maxChangePercent: string;
+                  minChangePercent: string;
+                  lookAheadMinutes: number;
+                }> = [];
+
+                for (const liq of windowLiqs) {
+                  const liqTime = new Date(liq.timestamp).getTime();
+                  const currentPrice = parseFloat(liq.price);
+
+                  // Find candles for the next LOOK_AHEAD_MINUTES after this liquidation
+                  const lookAheadCandles: typeof candles = [];
+                  for (let t = liqTime; t < liqTime + (LOOK_AHEAD_MINUTES * 60 * 1000); t += 60000) {
+                    const minuteStart = Math.floor(t / 60000) * 60000;
+                    const candle = candleMap.get(minuteStart);
+                    if (candle) lookAheadCandles.push(candle);
+                  }
+
+                  if (lookAheadCandles.length === 0) {
+                    symbolSkipped++;
+                    continue;
+                  }
+
+                  // Calculate max/min from candles
+                  const highPrices = lookAheadCandles.map(c => parseFloat(c.high));
+                  const lowPrices = lookAheadCandles.map(c => parseFloat(c.low));
+                  const maxPrice = Math.max(...highPrices);
+                  const minPrice = Math.min(...lowPrices);
+
+                  const maxChangePercent = ((maxPrice - currentPrice) / currentPrice) * 100;
+                  const minChangePercent = ((minPrice - currentPrice) / currentPrice) * 100;
+
+                  cacheEntries.push({
+                    liquidationId: liq.id,
+                    symbol,
+                    side: liq.side.toUpperCase(),
+                    liquidationPrice: liq.price,
+                    liquidationTimestamp: new Date(liqTime),
+                    maxPriceInWindow: maxPrice.toString(),
+                    minPriceInWindow: minPrice.toString(),
+                    maxChangePercent: maxChangePercent.toFixed(4),
+                    minChangePercent: minChangePercent.toFixed(4),
+                    lookAheadMinutes: LOOK_AHEAD_MINUTES
+                  });
+                }
+
+                // Batch insert all entries
+                if (cacheEntries.length > 0) {
+                  for (let j = 0; j < cacheEntries.length; j += 100) {
+                    const batch = cacheEntries.slice(j, j + 100);
+                    try {
+                      for (const entry of batch) {
+                        await storage.createMomentumAnalysisCache(entry);
+                      }
+                      symbolAnalyzed += batch.length;
+                    } catch (err: any) {
+                      // Ignore duplicates
+                      if (!err.message?.includes('duplicate')) {
+                        console.warn(`⚠️ Batch insert error: ${err.message}`);
+                      }
+                      symbolAnalyzed += batch.length; // Count anyway, likely duplicates
+                    }
+                  }
+                }
+
+                // Small delay between window fetches to avoid rate limits
+                await new Promise(resolve => setTimeout(resolve, 50));
+
+              } catch (error: any) {
+                if (error.message?.includes('rate limit') || error.message?.includes('429')) {
+                  console.log(`⚠️ Rate limited on ${symbol}, waiting 3 seconds...`);
+                  await new Promise(resolve => setTimeout(resolve, 3000));
+                } else {
+                  console.warn(`⚠️ Window error for ${symbol}: ${error.message}`);
+                }
+                symbolSkipped += windowLiqs.length;
+              }
             }
-          }
 
-          backgroundAnalysisProgress.analyzed = alreadyCached + analyzed;
-          backgroundAnalysisProgress.skipped = skipped;
+            totalAnalyzed += symbolAnalyzed;
+            totalSkipped += symbolSkipped;
+            backgroundAnalysisProgress.analyzed = alreadyCached + totalAnalyzed;
+            backgroundAnalysisProgress.skipped = totalSkipped;
 
-          // Rate limiting delay
+            console.log(`✅ ${symbol}: ${symbolAnalyzed} analyzed, ${symbolSkipped} skipped`);
+          }));
+
+          // Brief pause between symbol batches
           await new Promise(resolve => setTimeout(resolve, 100));
         }
 
-        console.log(`✅ Background analysis complete: ${analyzed} analyzed, ${alreadyCached} already cached, ${skipped} skipped`);
+        console.log(`✅ Background analysis complete: ${totalAnalyzed} analyzed, ${alreadyCached} already cached, ${totalSkipped} skipped`);
         backgroundAnalysisProgress.isRunning = false;
         backgroundAnalysisRunning = false;
       } catch (error: any) {

@@ -961,9 +961,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Helper function to analyze a liquidation and cache the result
-  // Extended to 4 hours (240 minutes) to capture TP/SL hits that occur later
+  // Extended to 2 hours (120 minutes) to capture TP/SL hits that occur later
   async function analyzeAndCacheLiquidation(liquidation: LiquidationEvent, asterClient: AsterClient) {
-    const lookAheadMinutes = 240; // 4 hours to allow time for TP/SL to be hit
+    const lookAheadMinutes = 120; // 2 hours to allow time for TP/SL to be hit
     const currentPrice = parseFloat(liquidation.price);
     const currentTimestamp = new Date(liquidation.timestamp);
 
@@ -974,7 +974,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return false; // Already analyzed
       }
 
-      // Check if liquidation is old enough (4+ hours ago)
+      // Check if liquidation is old enough (2+ hours ago)
       const now = Date.now();
       const liquidationTime = currentTimestamp.getTime();
       const ageInMinutes = (now - liquidationTime) / (1000 * 60);
@@ -983,7 +983,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return false; // Too recent, need to wait
       }
 
-      // Fetch actual price candles for the next 4 hours
+      // Fetch actual price candles for the next 2 hours
       const startTime = liquidationTime;
       const endTime = startTime + (lookAheadMinutes * 60 * 1000);
 
@@ -1030,53 +1030,101 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   }
 
+  // Background analysis state
+  let backgroundAnalysisRunning = false;
+  let backgroundAnalysisProgress = { analyzed: 0, total: 0, currentSymbol: '', isRunning: false };
+
+  // GET /api/liquidations/background-analysis/status - Get background analysis status
+  app.get("/api/liquidations/background-analysis/status", (req, res) => {
+    res.json(backgroundAnalysisProgress);
+  });
+
   // POST /api/liquidations/analyze-uncached - Analyze recent uncached liquidations (background job)
   app.post("/api/liquidations/analyze-uncached", async (req, res) => {
-    try {
-      console.log("🔄 Starting background analysis of uncached liquidations...");
+    // If already running, return current status
+    if (backgroundAnalysisRunning) {
+      return res.json({ message: 'Background analysis already running', ...backgroundAnalysisProgress });
+    }
 
-      // Get active credential
-      const activeCredential = await getActiveCredential();
-      const asterClient = new AsterClient(activeCredential);
+    // Start background job and return immediately
+    backgroundAnalysisRunning = true;
+    backgroundAnalysisProgress = { analyzed: 0, total: 0, currentSymbol: '', isRunning: true };
 
-      // Fetch recent liquidations (last 1000)
-      const recentLiquidations = await storage.getLiquidationEvents(1000);
+    res.json({ message: 'Background analysis started', isRunning: true });
 
-      let analyzed = 0;
-      let skipped = 0;
-      let alreadyCached = 0;
+    // Run analysis in background (don't await)
+    (async () => {
+      try {
+        console.log("🔄 Starting background analysis of uncached liquidations...");
 
-      // Process liquidations that are old enough (15+ minutes)
-      for (const liq of recentLiquidations) {
-        const result = await analyzeAndCacheLiquidation(liq, asterClient);
-        if (result === false) {
-          // Check if it was skipped due to being cached or too recent
+        // Get active credential
+        const activeCredential = await getActiveCredential();
+        const asterClient = new AsterClient(activeCredential);
+
+        // Fetch ALL liquidations
+        const allLiquidations = await storage.getLiquidationEvents();
+
+        // Filter to those old enough (2+ hours)
+        const lookAheadMinutes = 120;
+        const now = Date.now();
+        const eligibleLiquidations = allLiquidations.filter(liq => {
+          const ageInMinutes = (now - new Date(liq.timestamp).getTime()) / (1000 * 60);
+          return ageInMinutes >= lookAheadMinutes;
+        });
+
+        backgroundAnalysisProgress.total = eligibleLiquidations.length;
+
+        let analyzed = 0;
+        let skipped = 0;
+        let alreadyCached = 0;
+
+        for (const liq of eligibleLiquidations) {
+          backgroundAnalysisProgress.currentSymbol = liq.pair;
+
+          // Check if already cached with sufficient data
           const existing = await storage.getMomentumAnalysisCache(liq.id);
-          if (existing) {
-            alreadyCached++;
+          if (existing && existing.candleChanges) {
+            try {
+              const candles = JSON.parse(existing.candleChanges);
+              if (Array.isArray(candles) && candles.length >= 60) {
+                alreadyCached++;
+                backgroundAnalysisProgress.analyzed = analyzed + alreadyCached;
+                continue; // Already has good cache
+              }
+            } catch {}
+          }
+
+          // Analyze and cache
+          const result = await analyzeAndCacheLiquidation(liq, asterClient);
+          if (result) {
+            analyzed++;
           } else {
             skipped++;
           }
-        } else {
-          analyzed++;
+
+          backgroundAnalysisProgress.analyzed = analyzed + alreadyCached;
+
+          // Rate limiting delay
+          await new Promise(resolve => setTimeout(resolve, 100));
         }
 
-        // Small delay to avoid rate limiting
-        await new Promise(resolve => setTimeout(resolve, 100));
+        console.log(`✅ Background analysis complete: ${analyzed} analyzed, ${alreadyCached} already cached, ${skipped} skipped`);
+        backgroundAnalysisProgress.isRunning = false;
+        backgroundAnalysisRunning = false;
+      } catch (error: any) {
+        console.error("❌ Error in background analysis:", error);
+        backgroundAnalysisProgress.isRunning = false;
+        backgroundAnalysisRunning = false;
       }
+    })();
+  });
 
-      console.log(`✅ Background analysis complete: ${analyzed} analyzed, ${alreadyCached} already cached, ${skipped} skipped (too recent)`);
+  // Progress tracking for momentum analysis
+  let momentumAnalysisProgress = { current: 0, total: 0, currentAsset: '', isRunning: false };
 
-      res.json({
-        analyzed,
-        alreadyCached,
-        skipped,
-        total: recentLiquidations.length
-      });
-    } catch (error: any) {
-      console.error("❌ Error in background analysis:", error);
-      res.status(500).json({ message: error.message });
-    }
+  // GET /api/liquidations/momentum-analysis/progress - Get current analysis progress
+  app.get("/api/liquidations/momentum-analysis/progress", (req, res) => {
+    res.json(momentumAnalysisProgress);
   });
 
   // GET /api/liquidations/momentum-analysis - Analyze continuation vs reversal patterns by asset
@@ -1178,8 +1226,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log(`Filtered to ${totalFiltered} liquidations using per-asset percentile range ${minPercentile}-${maxPercentile}`);
 
       // Analyze each asset
-      const analysisResults = [];
-      const lookAheadMinutes = 240; // 4 hours to capture TP/SL hits
+      const lookAheadMinutes = 120; // 2 hours to capture TP/SL hits
 
       // Get list of traded assets for grouping
       const enabledStrategies = await storage.getEnabledStrategyConfigs();
@@ -1215,8 +1262,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const cacheMap = await storage.getMomentumAnalysisCacheBatch(allLiquidationIds);
       console.log(`Found ${cacheMap.size} cached entries`);
 
-      for (const [pair, data] of assetsToAnalyze) {
-        if (data.liquidations.length < 5) continue;
+      // Reset and start progress tracking
+      momentumAnalysisProgress = { current: 0, total: assetsToAnalyze.length, currentAsset: '', isRunning: true };
+
+      // Process assets sequentially to avoid rate limiting (API allows ~1200 req/min)
+      const PARALLEL_LIMIT = 1;
+      const processAsset = async ([pair, data]: [string, typeof assetData[string]]) => {
+        momentumAnalysisProgress.currentAsset = pair;
+        if (data.liquidations.length < 5) {
+          return null;
+        }
 
         // Sort by timestamp
         data.liquidations.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
@@ -1278,19 +1333,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 }
               }
             } else {
-              // Fetch actual price candles for the next 4 hours
+              // Fetch actual price candles for the next 2 hours with retry logic
               const startTime = currentTimestamp.getTime();
               const endTime = startTime + (lookAheadMinutes * 60 * 1000);
 
-              const candles = await asterClient.getKlines({
-                symbol: pair,
-                interval: '1m',
-                startTime,
-                endTime,
-                limit: lookAheadMinutes
-              });
+              let candles: any[] = [];
+              let retries = 0;
+              const maxRetries = 3;
 
-              if (candles.length === 0) continue;
+              while (retries < maxRetries) {
+                try {
+                  candles = await asterClient.getKlines({
+                    symbol: pair,
+                    interval: '1m',
+                    startTime,
+                    endTime,
+                    limit: lookAheadMinutes
+                  });
+                  break; // Success, exit retry loop
+                } catch (err: any) {
+                  if (err.message?.includes('429') || err.message?.includes('rate limit')) {
+                    retries++;
+                    const delay = Math.pow(2, retries) * 1000; // Exponential backoff: 2s, 4s, 8s
+                    console.log(`Rate limited on ${pair}, waiting ${delay}ms (retry ${retries}/${maxRetries})`);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                  } else {
+                    throw err; // Re-throw non-rate-limit errors
+                  }
+                }
+              }
+
+              if (candles.length === 0) return null;
 
               // Calculate per-candle changes from liquidation price
               candleChanges = candles.map(c => ({
@@ -1322,8 +1395,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 lookAheadMinutes
               });
 
-              // Small delay to avoid rate limiting (only for API calls)
-              await new Promise(resolve => setTimeout(resolve, 50));
+              // Delay to avoid rate limiting (API allows ~1200 req/min = 20/sec)
+              await new Promise(resolve => setTimeout(resolve, 100));
             }
 
             // Determine first breach direction by iterating candles chronologically
@@ -1484,9 +1557,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const totalShort = shortContinuation + shortReversal;
         const totalLong = longContinuation + longReversal;
 
-        if (totalShort + totalLong < 3) continue;
+        if (totalShort + totalLong < 3) return null;
 
-        analysisResults.push({
+        return {
           symbol: pair,
           isTraded: tradedAssetsSet.has(pair),
           shortLiquidations: {
@@ -1511,8 +1584,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
           },
           totalLiquidations: shortTotal + longTotal,
           samplesAnalyzed: analyzed
-        });
+        };
+      };
+
+      // Process assets in parallel batches
+      type AssetResult = Awaited<ReturnType<typeof processAsset>>;
+      const analysisResults: NonNullable<AssetResult>[] = [];
+      for (let i = 0; i < assetsToAnalyze.length; i += PARALLEL_LIMIT) {
+        const batch = assetsToAnalyze.slice(i, i + PARALLEL_LIMIT);
+        const batchResults = await Promise.all(batch.map(processAsset));
+        analysisResults.push(...batchResults.filter((r): r is NonNullable<AssetResult> => r !== null));
+        // Update progress after each batch
+        momentumAnalysisProgress.current = Math.min(i + PARALLEL_LIMIT, assetsToAnalyze.length);
       }
+
+      // Mark analysis as complete
+      momentumAnalysisProgress.isRunning = false;
 
       // Sort by samples analyzed (most data first)
       analysisResults.sort((a, b) => b.samplesAnalyzed - a.samplesAnalyzed);

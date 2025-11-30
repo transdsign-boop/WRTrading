@@ -174,7 +174,7 @@ export default function Stats() {
             Post-Liquidation Price Behavior
           </h3>
           <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Historical analysis of price movement after liquidations (tracks until TP/SL hit, up to 4 hours)
+            Historical analysis of price movement after liquidations (tracks until TP/SL hit, up to 2 hours)
           </p>
         </div>
 
@@ -1098,6 +1098,59 @@ export default function Stats() {
 // Per-asset override type
 type AssetOverride = { tp: number; sl: number };
 
+// Loading progress component that polls the server for analysis progress
+function LoadingProgress({ selectedAssets, isLight }: { selectedAssets: string[]; isLight: boolean }) {
+  const [progress, setProgress] = useState({ current: 0, total: 0, currentAsset: '', isRunning: false });
+
+  useEffect(() => {
+    const pollProgress = async () => {
+      try {
+        const res = await fetch('/api/liquidations/momentum-analysis/progress');
+        if (res.ok) {
+          const data = await res.json();
+          setProgress(data);
+        }
+      } catch {
+        // Ignore polling errors
+      }
+    };
+
+    // Poll every 500ms while loading
+    pollProgress();
+    const interval = setInterval(pollProgress, 500);
+    return () => clearInterval(interval);
+  }, []);
+
+  const percent = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
+
+  return (
+    <div className="text-center space-y-2">
+      <div className="text-zinc-500">
+        {selectedAssets.length === 0
+          ? 'Analyzing top 30 assets...'
+          : `Analyzing ${selectedAssets.join(', ')}...`}
+      </div>
+      {progress.isRunning && progress.total > 0 && (
+        <>
+          <div className="flex items-center justify-center gap-3">
+            <div className={`w-48 h-2 rounded-full ${isLight ? 'bg-zinc-200' : 'bg-zinc-700'} overflow-hidden`}>
+              <div
+                className={`h-full transition-all duration-300 ${isLight ? 'bg-zinc-600' : 'bg-cyan-500'}`}
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+            <span className="text-sm font-mono text-zinc-500">{percent}%</span>
+          </div>
+          <div className="text-xs text-zinc-500">
+            {progress.currentAsset && `Processing ${progress.currentAsset.replace('USDT', '')}...`}
+            {' '}({progress.current}/{progress.total} assets)
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // Individual asset card with its own TP/SL controls and data fetching
 function AssetBehaviorCard({
   symbol,
@@ -1655,13 +1708,9 @@ function MomentumAnalysisTable() {
         )}
       </div>
 
-      {/* Loading State */}
+      {/* Loading State with Progress */}
       {isLoading && (
-        <div className="text-center text-zinc-500">
-          {selectedAssets.length === 0
-            ? 'Loading analysis... (Analyzing top 30 assets, this may take a moment)'
-            : `Loading analysis for ${selectedAssets.join(', ')}...`}
-        </div>
+        <LoadingProgress selectedAssets={selectedAssets} isLight={isLight} />
       )}
 
       {/* Error State */}

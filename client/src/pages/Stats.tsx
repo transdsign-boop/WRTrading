@@ -1099,7 +1099,7 @@ export default function Stats() {
 type AssetOverride = { tp: number; sl: number };
 
 // Cache status bar with background analysis trigger
-function CacheStatusBar({ isLight }: { isLight: boolean }) {
+function CacheStatusBar({ isLight, selectedAssets }: { isLight: boolean; selectedAssets: string[] }) {
   const [status, setStatus] = useState<{ analyzed: number; total: number; currentSymbol: string; isRunning: boolean } | null>(null);
   const [isStarting, setIsStarting] = useState(false);
 
@@ -1123,7 +1123,11 @@ function CacheStatusBar({ isLight }: { isLight: boolean }) {
   const startBackgroundAnalysis = async () => {
     setIsStarting(true);
     try {
-      await fetch('/api/liquidations/analyze-uncached', { method: 'POST' });
+      await fetch('/api/liquidations/analyze-uncached', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prioritySymbols: selectedAssets })
+      });
     } catch {}
     setIsStarting(false);
   };
@@ -1784,7 +1788,7 @@ function MomentumAnalysisTable() {
       </div>
 
       {/* Cache Status & Background Analysis */}
-      <CacheStatusBar isLight={isLight} />
+      <CacheStatusBar isLight={isLight} selectedAssets={selectedAssets} />
 
       {/* Loading State with Progress */}
       {isLoading && (

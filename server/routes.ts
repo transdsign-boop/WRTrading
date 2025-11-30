@@ -1040,7 +1040,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // POST /api/liquidations/analyze-uncached - Analyze recent uncached liquidations (background job)
+  // Accepts optional prioritySymbols in body to analyze those first
   app.post("/api/liquidations/analyze-uncached", async (req, res) => {
+    // Get priority symbols from request body
+    const prioritySymbols: string[] = req.body?.prioritySymbols || [];
+
     // If already running, return current status
     if (backgroundAnalysisRunning) {
       return res.json({ message: 'Background analysis already running', ...backgroundAnalysisProgress });
@@ -1050,12 +1054,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     backgroundAnalysisRunning = true;
     backgroundAnalysisProgress = { analyzed: 0, total: 0, currentSymbol: '', isRunning: true };
 
-    res.json({ message: 'Background analysis started', isRunning: true });
+    res.json({ message: 'Background analysis started', isRunning: true, prioritySymbols });
 
     // Run analysis in background (don't await)
     (async () => {
       try {
         console.log("🔄 Starting background analysis of uncached liquidations...");
+        if (prioritySymbols.length > 0) {
+          console.log(`📌 Priority symbols: ${prioritySymbols.join(', ')}`);
+        }
 
         // Get active credential
         const activeCredential = await getActiveCredential();
@@ -1072,13 +1079,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return ageInMinutes >= lookAheadMinutes;
         });
 
-        backgroundAnalysisProgress.total = eligibleLiquidations.length;
+        // Sort liquidations: priority symbols first, then the rest
+        const prioritySet = new Set(prioritySymbols.map(s => s.toUpperCase()));
+        const sortedLiquidations = [...eligibleLiquidations].sort((a, b) => {
+          const aIsPriority = prioritySet.has(a.pair);
+          const bIsPriority = prioritySet.has(b.pair);
+          if (aIsPriority && !bIsPriority) return -1;
+          if (!aIsPriority && bIsPriority) return 1;
+          return 0;
+        });
+
+        backgroundAnalysisProgress.total = sortedLiquidations.length;
 
         let analyzed = 0;
         let skipped = 0;
         let alreadyCached = 0;
 
-        for (const liq of eligibleLiquidations) {
+        for (const liq of sortedLiquidations) {
           backgroundAnalysisProgress.currentSymbol = liq.pair;
 
           // Check if already cached with sufficient data

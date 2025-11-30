@@ -129,5 +129,28 @@ app.use((req, res, next) => {
     reusePort: true,
   }, () => {
     log(`serving on port ${port}`);
+
+    // Log startup time for debugging
+    const startupTime = new Date().toISOString();
+    console.log(`🚀 Server started at ${startupTime}`);
+    errorLogger.logInfo("SERVER_START", `Server started on port ${port}`, startupTime);
+
+    // Self-ping keep-alive to prevent Replit from sleeping the app
+    // Pings every 4 minutes (Replit sleeps after 5 minutes of inactivity)
+    const KEEP_ALIVE_INTERVAL = 4 * 60 * 1000; // 4 minutes
+    setInterval(async () => {
+      try {
+        const response = await fetch(`http://localhost:${port}/api/ping`);
+        if (response.ok) {
+          console.log(`💓 Keep-alive ping at ${new Date().toISOString()}`);
+        } else {
+          console.error(`⚠️ Keep-alive ping failed: ${response.status}`);
+        }
+      } catch (error: any) {
+        console.error(`❌ Keep-alive ping error:`, error.message);
+      }
+    }, KEEP_ALIVE_INTERVAL);
+
+    console.log(`💓 Keep-alive enabled (ping every ${KEEP_ALIVE_INTERVAL / 60000} minutes)`);
   });
 })();

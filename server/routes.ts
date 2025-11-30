@@ -12,6 +12,22 @@ import { db } from "./db";
 import { eq, sql } from "drizzle-orm";
 import { chat, getQuickStats } from "./chat-service";
 
+// Helper to format uptime in human-readable format
+function formatUptime(seconds: number): string {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+
+  const parts = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes}m`);
+  parts.push(`${secs}s`);
+
+  return parts.join(' ');
+}
+
 // Helper to get the active credential
 async function getActiveCredential() {
   const credentials = await storage.getApiCredentials();
@@ -53,11 +69,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Health check endpoint
   app.get("/api/health", async (req, res) => {
     try {
+      // Get trading engine status
+      const tradingStatus = await tradingEngineManager.getStatus();
+      const runningEngines = tradingStatus.filter((s: any) => s.isRunning);
+
       const health = {
         status: "ok",
         timestamp: new Date().toISOString(),
         uptime: process.uptime(),
+        uptimeFormatted: formatUptime(process.uptime()),
+        tradingEngines: {
+          total: tradingStatus.length,
+          running: runningEngines.length,
+          engines: tradingStatus.map((s: any) => ({
+            name: s.credentialName,
+            running: s.isRunning,
+            tradingEnabled: s.tradingEnabled,
+            openPositions: s.engineStatus?.openPositions || 0,
+          })),
+        },
         healthChecks: healthMonitor.getStatus(),
+        serverStartTime: new Date(Date.now() - process.uptime() * 1000).toISOString(),
       };
       res.json(health);
     } catch (error: any) {
@@ -67,6 +99,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         error: error.message,
       });
     }
+  });
+
+  // Simple ping endpoint for keep-alive
+  app.get("/api/ping", (req, res) => {
+    res.json({ pong: true, timestamp: new Date().toISOString() });
   });
 
   // Chat API - AI-powered chatbot with real-time data

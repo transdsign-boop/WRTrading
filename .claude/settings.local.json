@@ -94,7 +94,9 @@
       "Bash(echo:*)",
       "Bash(then grep -i \"BNBUSDT\" /tmp/server.log)",
       "Bash(timeout 15 tail:*)",
-      "Bash(then grep -E \"10:3[0-9].*BNBUSDT|BNBUSDT.*10:3[0-9]|📈.*BNB|percentile.*BNB\" /tmp/server.log)"
+      "Bash(then grep -E \"10:3[0-9].*BNBUSDT|BNBUSDT.*10:3[0-9]|📈.*BNB|percentile.*BNB\" /tmp/server.log)",
+      "Bash(journalctl:*)",
+      "Bash(dmesg:*)"
     ],
     "deny": [],
     "ask": []

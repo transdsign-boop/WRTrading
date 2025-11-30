@@ -42,6 +42,7 @@ export class SignalGenerator {
     );
 
     if (positionSizeUsd <= 0) {
+      console.log(`⏭️  No signal for ${symbol}: position size = $0 (P${percentile} below tier threshold)`);
       return null;
     }
 

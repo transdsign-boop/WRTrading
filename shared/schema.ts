@@ -84,9 +84,6 @@ export const assetStrategyConfig = pgTable("asset_strategy_config", {
   stopLossPercent: decimal("stop_loss_percent", { precision: 5, scale: 2 }).notNull().default("1"),
   leverage: integer("leverage").notNull().default(5),
   marginType: text("margin_type").notNull().default("isolated"), // 'cross' or 'isolated'
-  // Legacy fields - kept for backwards compatibility, will be migrated to tiers
-  minLiquidationPercentile: integer("min_liquidation_percentile").notNull().default(20),
-  basePositionSizePercent: decimal("base_position_size_percent", { precision: 5, scale: 2 }).notNull().default("1"),
   // 3-Tier Position Sizing System
   // Tier 1: Smaller liquidations (default P20 → 1%)
   tier1Percentile: integer("tier1_percentile").notNull().default(20),

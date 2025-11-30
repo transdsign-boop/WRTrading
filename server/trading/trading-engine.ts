@@ -290,14 +290,19 @@ export class TradingEngine {
       const strategyConfig = await storage.getAssetStrategyConfig(symbol, this.credentialId!);
 
       if (!strategyConfig) {
-        // No strategy configured for this asset, skip
+        // No strategy configured for this asset, skip (silent - too many assets)
         return;
       }
 
       if (!strategyConfig.enabled) {
-        // Asset not enabled for trading
+        // Asset not enabled for trading (silent - explicitly disabled)
         return;
       }
+
+      // Log that we're processing this liquidation for a configured asset
+      const liqUsd = parseFloat(liquidation.amount) * parseFloat(liquidation.price);
+      console.log(`🔔 [${this.credentialId?.slice(0,8)}] Processing ${symbol}: $${liqUsd.toFixed(2)} (${liquidation.side})`);
+
 
       // 2. Get trading config
       const tradingConfig = await storage.getTradingConfig(this.credentialId!);
@@ -517,7 +522,10 @@ export class TradingEngine {
           const currentPositionCount = uniqueSymbols.size;
           const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
 
-          if (currentPositionCount >= maxPositions) {
+          // Allow hedge position on same symbol even if at max positions
+          const isHedgeOnExistingSymbol = uniqueSymbols.has(symbol);
+
+          if (currentPositionCount >= maxPositions && !isHedgeOnExistingSymbol) {
             console.log(`❌ Final check failed: Max positions reached (${currentPositionCount}/${maxPositions}), cancelling entry for ${symbol}`);
             releaseLock!();
             return;

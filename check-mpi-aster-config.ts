@@ -38,7 +38,6 @@ async function checkMPIAsterConfig() {
     console.log('  Margin Type:', asterConfig.marginType);
     console.log('  Take Profit %:', asterConfig.takeProfitPercent);
     console.log('  Stop Loss %:', asterConfig.stopLossPercent);
-    console.log('  Min Liquidation Percentile:', asterConfig.minLiquidationPercentile);
     console.log('  Cooldown Seconds:', asterConfig.cooldownSeconds);
     console.log('');
 

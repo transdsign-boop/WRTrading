@@ -1759,10 +1759,6 @@ export default function Performance() {
                               <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.maxPositionSizePercent}%</p>
                             </div>
                             <div>
-                              <span className="text-xs text-zinc-600 dark:text-zinc-500">Min Percentile</span>
-                              <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.minLiquidationPercentile}</p>
-                            </div>
-                            <div>
                               <span className="text-xs text-zinc-600 dark:text-zinc-500">Cooldown</span>
                               <p className="font-medium text-zinc-950 dark:text-zinc-200">{strategy.cooldownSeconds}s</p>
                             </div>

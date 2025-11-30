@@ -30,7 +30,7 @@ export function LiveLiquidations() {
     const latest = liquidations.slice(0, 3).map((l) => {
       const sizeUsd = l.sizeUsd ? parseFloat(l.sizeUsd) : parseFloat(l.amount) * parseFloat(l.price);
       // Use server-provided percentile - it's calculated per-asset using ALL available data
-      const percentile = l.percentile ?? 50;
+      // If percentile is missing, keep it undefined to show error state
 
       return {
         id: l.id || String(l.timestamp),
@@ -39,7 +39,7 @@ export function LiveLiquidations() {
         amount: l.amount,
         price: l.price,
         sizeUsd: l.sizeUsd || sizeUsd.toFixed(2),
-        percentile: percentile,
+        percentile: l.percentile,
         isTrackedAsset: l.isTrackedAsset,
         isActionable: l.isActionable,
         timestamp: l.timestamp,
@@ -89,7 +89,8 @@ export function LiveLiquidations() {
       <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-40 flex flex-col-reverse items-center gap-3 pointer-events-none">
         {visibleLiquidations.map((liq, index) => {
           const isFadingOut = fadingOut.has(liq.id);
-          const percentile = liq.percentile ?? 50;
+          const percentile = liq.percentile;
+          const hasPercentile = percentile !== undefined && percentile !== null;
           const sizeUsd = liq.sizeUsd ?? (parseFloat(liq.amount) * parseFloat(liq.price)).toFixed(2);
           const opacity = getOpacity(liq.percentile);
 
@@ -132,8 +133,8 @@ export function LiveLiquidations() {
 
                   {/* Percentile - Prominent */}
                   <div className="flex flex-col items-center w-12 sm:w-20 shrink-0">
-                    <div className="text-lg sm:text-2xl font-extralight text-zinc-950 dark:text-white">
-                      {percentile}
+                    <div className={`text-lg sm:text-2xl font-extralight ${hasPercentile ? "text-zinc-950 dark:text-white" : "text-red-500"}`}>
+                      {hasPercentile ? percentile : "ERR"}
                     </div>
                     <div className="text-[8px] sm:text-[10px] text-zinc-950 dark:text-zinc-600 tracking-wide uppercase">
                       percentile
@@ -320,32 +321,6 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
     return credential?.name || 'Unknown';
   };
 
-  // Calculate percentile for a liquidation based on ALL liquidations for that specific asset
-  // This ensures consistency with the trading engine's percentile calculation
-  const calculatePercentile = (sizeUsd: number, asset: string): number => {
-    // Filter to only this asset's liquidations
-    const assetLiquidations = historical.filter(l => l.pair === asset || l.pair.replace("USDT", "") === asset);
-
-    const sizes = assetLiquidations
-      .map((l) => parseFloat(l.amount) * parseFloat(l.price))
-      .filter((v) => !isNaN(v) && v > 0)
-      .sort((a, b) => a - b);
-
-    if (sizes.length === 0) return 50;
-
-    let position = 0;
-    for (let i = 0; i < sizes.length; i++) {
-      if (sizes[i] < sizeUsd) {
-        position = i + 1;
-      } else {
-        break;
-      }
-    }
-
-    const percentile = Math.round((position / sizes.length) * 100);
-    return Math.max(1, Math.min(100, percentile));
-  };
-
   // Group liquidations by 5-minute intervals PER ASSET
   const consolidatedLiquidations = (() => {
     if (historical.length === 0) return [];
@@ -402,6 +377,14 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
       const assetGroups = groupArray.filter(g => g.asset === group.asset);
       const assetGroupSizes = assetGroups.map(g => g.totalSizeUsd).sort((a, b) => a - b);
 
+      // If no data, return undefined percentile (will show ERR)
+      if (assetGroupSizes.length === 0) {
+        return {
+          ...group,
+          percentile: undefined as number | undefined
+        };
+      }
+
       let position = 0;
       for (let i = 0; i < assetGroupSizes.length; i++) {
         if (assetGroupSizes[i] < group.totalSizeUsd) {
@@ -410,9 +393,7 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
           break;
         }
       }
-      const percentile = assetGroupSizes.length > 0
-        ? Math.round((position / assetGroupSizes.length) * 100)
-        : 50;
+      const percentile = Math.round((position / assetGroupSizes.length) * 100);
 
       return {
         ...group,
@@ -490,9 +471,10 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
               )}
 
               {!isLoading && !error && historical.map((liq) => {
-                const sizeUsd = parseFloat(liq.amount) * parseFloat(liq.price);
-                // Calculate percentile per-asset (using all liquidations for that specific asset)
-                const percentile = calculatePercentile(sizeUsd, liq.pair);
+                const sizeUsd = liq.sizeUsd ? parseFloat(liq.sizeUsd) : parseFloat(liq.amount) * parseFloat(liq.price);
+                // Use server-provided percentile - show ERR if missing
+                const percentile = liq.percentile;
+                const hasPercentile = percentile !== undefined && percentile !== null;
                 return (
                   <div
                     key={liq.id}
@@ -515,7 +497,7 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
 
                       <div className="flex items-center gap-2 sm:gap-6 text-[10px] sm:text-xs text-zinc-950 dark:text-zinc-500 flex-shrink-0">
                         <div className="flex flex-col items-center">
-                          <span className="text-xs sm:text-sm text-zinc-950 dark:text-white">{percentile}</span>
+                          <span className={`text-xs sm:text-sm ${hasPercentile ? "text-zinc-950 dark:text-white" : "text-red-500"}`}>{hasPercentile ? percentile : "ERR"}</span>
                           <span className="text-[8px] sm:text-[10px] text-zinc-950 dark:text-zinc-700 uppercase hidden sm:block">percentile</span>
                           <span className="text-[8px] sm:text-[10px] text-zinc-950 dark:text-zinc-700 uppercase sm:hidden">%ile</span>
                         </div>
@@ -560,6 +542,7 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
                 const longPercent = group.totalSizeUsd > 0 ? (group.longSize / group.totalSizeUsd) * 100 : 50;
                 const shortPercent = 100 - longPercent;
                 const dominantSide = longPercent > shortPercent ? "LONG" : "SHORT";
+                const hasPercentile = group.percentile !== undefined && group.percentile !== null;
 
                 return (
                   <div
@@ -586,7 +569,7 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
 
                       <div className="flex items-center gap-2 sm:gap-6 text-[10px] sm:text-xs text-zinc-950 dark:text-zinc-500 flex-shrink-0">
                         <div className="flex flex-col items-center">
-                          <span className="text-xs sm:text-sm text-zinc-950 dark:text-white">{group.percentile}</span>
+                          <span className={`text-xs sm:text-sm ${hasPercentile ? "text-zinc-950 dark:text-white" : "text-red-500"}`}>{hasPercentile ? group.percentile : "ERR"}</span>
                           <span className="text-[8px] sm:text-[10px] text-zinc-950 dark:text-zinc-700 uppercase hidden sm:block">percentile</span>
                           <span className="text-[8px] sm:text-[10px] text-zinc-950 dark:text-zinc-700 uppercase sm:hidden">%ile</span>
                         </div>

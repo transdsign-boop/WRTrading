@@ -60,8 +60,6 @@ async function restoreMPI2Strategies() {
         stopLossPercent: strategy.stopLossPercent,
         leverage: strategy.leverage,
         marginType: strategy.marginType,
-        minLiquidationPercentile: strategy.minLiquidationPercentile,
-        basePositionSizePercent: strategy.basePositionSizePercent,
         dcaMultiplier: strategy.dcaMultiplier,
         maxPositionSizePercent: strategy.maxPositionSizePercent,
         cooldownSeconds: strategy.cooldownSeconds,

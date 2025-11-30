@@ -1821,20 +1821,21 @@ function MomentumAnalysisTable() {
           </div>
 
           {/* Asset Cards Grid with Individual TP/SL Controls */}
+          {/* Show cards for all selected assets, not just those with data */}
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-            {data.assets.map((asset: any) => (
+            {(selectedAssets.length > 0 ? selectedAssets : data.assets.map((a: any) => a.symbol)).map((symbol: string) => (
               <AssetBehaviorCard
-                key={asset.symbol}
-                symbol={asset.symbol}
-                isTraded={asset.isTraded}
+                key={symbol}
+                symbol={symbol}
+                isTraded={enabledAssetsSet.has(symbol)}
                 minPercentile={minPercentile}
                 daysBack={daysBack}
-                tpValue={getAssetTP(asset.symbol)}
-                slValue={getAssetSL(asset.symbol)}
-                onUpdateTP={(value) => updateAssetTP(asset.symbol, value)}
-                onUpdateSL={(value) => updateAssetSL(asset.symbol, value)}
-                onCopyTPToAll={(value) => copyTPToAll(value, data.assets.map((a: any) => a.symbol))}
-                onCopySLToAll={(value) => copySLToAll(value, data.assets.map((a: any) => a.symbol))}
+                tpValue={getAssetTP(symbol)}
+                slValue={getAssetSL(symbol)}
+                onUpdateTP={(value) => updateAssetTP(symbol, value)}
+                onUpdateSL={(value) => updateAssetSL(symbol, value)}
+                onCopyTPToAll={(value) => copyTPToAll(value, selectedAssets.length > 0 ? selectedAssets : data.assets.map((a: any) => a.symbol))}
+                onCopySLToAll={(value) => copySLToAll(value, selectedAssets.length > 0 ? selectedAssets : data.assets.map((a: any) => a.symbol))}
                 isLight={isLight}
               />
             ))}

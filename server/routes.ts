@@ -482,13 +482,59 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // GET /api/liquidations - Get recent liquidations
+  // GET /api/liquidations - Get recent liquidations with calculated percentiles
   app.get("/api/liquidations", async (req, res) => {
     try {
       const limit = parseInt(req.query.limit as string) || 200;
       const liquidations = await storage.getLiquidationEvents(limit);
-      console.log(`GET /api/liquidations - returning ${liquidations.length} liquidations`);
-      res.json(liquidations);
+
+      // Get ALL liquidations for percentile calculation (need full dataset per asset)
+      const allLiquidations = await storage.getLiquidationEvents();
+
+      // Pre-calculate sorted sizes per asset for efficient percentile lookup
+      const assetSizes: Map<string, number[]> = new Map();
+      for (const liq of allLiquidations) {
+        const sizeUsd = parseFloat(liq.amount) * parseFloat(liq.price);
+        if (isNaN(sizeUsd) || sizeUsd <= 0) continue;
+
+        if (!assetSizes.has(liq.pair)) {
+          assetSizes.set(liq.pair, []);
+        }
+        assetSizes.get(liq.pair)!.push(sizeUsd);
+      }
+
+      // Sort each asset's sizes
+      for (const [_, sizes] of assetSizes) {
+        sizes.sort((a, b) => a - b);
+      }
+
+      // Calculate percentile for each liquidation
+      const liquidationsWithPercentile = liquidations.map(liq => {
+        const sizeUsd = parseFloat(liq.amount) * parseFloat(liq.price);
+        const sizes = assetSizes.get(liq.pair) || [];
+
+        let percentile = 50;
+        if (sizes.length > 0 && !isNaN(sizeUsd) && sizeUsd > 0) {
+          let position = 0;
+          for (let i = 0; i < sizes.length; i++) {
+            if (sizes[i] < sizeUsd) {
+              position = i + 1;
+            } else {
+              break;
+            }
+          }
+          percentile = Math.max(1, Math.min(100, Math.round((position / sizes.length) * 100)));
+        }
+
+        return {
+          ...liq,
+          percentile,
+          sizeUsd: sizeUsd.toFixed(2),
+        };
+      });
+
+      console.log(`GET /api/liquidations - returning ${liquidationsWithPercentile.length} liquidations with percentiles`);
+      res.json(liquidationsWithPercentile);
     } catch (error: any) {
       console.error("Error fetching liquidations:", error);
       res.status(500).json({ message: error.message });
@@ -1023,6 +1069,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const maxChangePercent = ((maxPrice - currentPrice) / currentPrice) * 100;
       const minChangePercent = ((minPrice - currentPrice) / currentPrice) * 100;
 
+      // Build candleChanges array with per-candle high/low percent changes
+      const candleChangesArray = candles.map(c => ({
+        high: ((parseFloat(c.high) - currentPrice) / currentPrice) * 100,
+        low: ((parseFloat(c.low) - currentPrice) / currentPrice) * 100
+      }));
+
       // Save to cache
       await storage.createMomentumAnalysisCache({
         liquidationId: liquidation.id,
@@ -1034,6 +1086,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         minPriceInWindow: minPrice.toString(),
         maxChangePercent: maxChangePercent.toFixed(4),
         minChangePercent: minChangePercent.toFixed(4),
+        candleChanges: JSON.stringify(candleChangesArray),
         lookAheadMinutes
       });
 
@@ -1212,6 +1265,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                   minPriceInWindow: string;
                   maxChangePercent: string;
                   minChangePercent: string;
+                  candleChanges: string;
                   lookAheadMinutes: number;
                 }> = [];
 
@@ -1241,6 +1295,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
                   const maxChangePercent = ((maxPrice - currentPrice) / currentPrice) * 100;
                   const minChangePercent = ((minPrice - currentPrice) / currentPrice) * 100;
 
+                  // Build candleChanges array with per-candle high/low percent changes
+                  const candleChangesArray = lookAheadCandles.map(c => ({
+                    high: ((parseFloat(c.high) - currentPrice) / currentPrice) * 100,
+                    low: ((parseFloat(c.low) - currentPrice) / currentPrice) * 100
+                  }));
+
                   cacheEntries.push({
                     liquidationId: liq.id,
                     symbol,
@@ -1251,6 +1311,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                     minPriceInWindow: minPrice.toString(),
                     maxChangePercent: maxChangePercent.toFixed(4),
                     minChangePercent: minChangePercent.toFixed(4),
+                    candleChanges: JSON.stringify(candleChangesArray),
                     lookAheadMinutes: LOOK_AHEAD_MINUTES
                   });
                 }
@@ -2333,8 +2394,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 : strategy.stopLossPercent,
               leverage: strategy.leverage,
               marginType: strategy.marginType,
-              minLiquidationPercentile: strategy.minLiquidationPercentile,
-              basePositionSizePercent: strategy.basePositionSizePercent,
               dcaMultiplier: strategy.dcaMultiplier,
               maxPositionSizePercent: strategy.maxPositionSizePercent,
               cooldownSeconds: strategy.cooldownSeconds,
@@ -2387,8 +2446,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
               : strategy.stopLossPercent,
             leverage: strategy.leverage,
             marginType: strategy.marginType,
-            minLiquidationPercentile: strategy.minLiquidationPercentile,
-            basePositionSizePercent: strategy.basePositionSizePercent,
             dcaMultiplier: strategy.dcaMultiplier,
             maxPositionSizePercent: strategy.maxPositionSizePercent,
             cooldownSeconds: strategy.cooldownSeconds,

@@ -40,8 +40,15 @@ export function useSyncedPreference<T>(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value }),
       });
-      if (!res.ok) throw new Error("Failed to save preference");
+      if (!res.ok) {
+        const errorText = await res.text();
+        console.error(`Failed to save preference ${key}:`, errorText);
+        throw new Error("Failed to save preference");
+      }
       return res.json();
+    },
+    onError: (error) => {
+      console.error(`Error saving preference ${key}:`, error);
     },
   });
 

@@ -83,13 +83,30 @@ export class TradingEngineManager {
 
     this.sharedLiquidationWs = firstEngine.asterClient.createLiquidationStream(
       async (liquidation) => {
-        // Store liquidation ONCE before broadcasting to all engines
-        const storedEvent = await this.storeLiquidation(liquidation);
-        if (!storedEvent) return;
+        try {
+          // Store liquidation ONCE before broadcasting to all engines
+          const storedEvent = await this.storeLiquidation(liquidation);
 
-        // Broadcast this stored liquidation to ALL engines
-        for (const [credentialId, instance] of this.engines) {
-          this.handleLiquidation(credentialId, instance.credentialName, liquidation, storedEvent);
+          if (!storedEvent) {
+            console.log(`⚠️  Liquidation not stored (duplicate?): ${liquidation.symbol}`);
+            return;
+          }
+
+          // CRITICAL: Route to ALL engines - don't use await to prevent blocking
+          const runningEngines = Array.from(this.engines.entries()).filter(([_, i]) => i.isRunning);
+          console.log(`📡 Routing ${storedEvent.pair} to ${runningEngines.length} running engines`);
+
+          for (const [credentialId, instance] of runningEngines) {
+            // Fire and forget - don't await to prevent one engine blocking others
+            instance.tradingEngine.processLiquidation(storedEvent).catch(err => {
+              console.error(`Error processing ${storedEvent.pair} in ${instance.credentialName}:`, err);
+            });
+          }
+
+          // Broadcast to connected WebSocket clients with calculated percentile
+          await this.broadcastLiquidationToClients(liquidation, storedEvent);
+        } catch (error) {
+          console.error('Error in liquidation callback:', error);
         }
       },
       (error) => {
@@ -204,6 +221,11 @@ export class TradingEngineManager {
         timestamp: dateObj,
       });
 
+      // Check if insert succeeded (returns undefined on duplicate due to onConflictDoNothing)
+      if (!storedEvent) {
+        return null;
+      }
+
       console.log(
         `📊 Liquidation stored: ${liquidation.symbol} ${normalizedSide} ${liquidation.originalQuantity} @ ${liquidation.price}`
       );
@@ -220,6 +242,75 @@ export class TradingEngineManager {
     }
   }
 
+  /**
+   * Broadcast liquidation to connected WebSocket clients with calculated percentile
+   */
+  private async broadcastLiquidationToClients(liquidation: any, storedEvent: any): Promise<void> {
+    try {
+      const dateObj = new Date(liquidation.orderTradeTime);
+      const sizeUsd = parseFloat(liquidation.originalQuantity) * parseFloat(liquidation.price);
+
+      // Calculate percentile based on all liquidations for this specific asset
+      const allLiquidations = await storage.getLiquidationEvents();
+      const assetLiquidations = allLiquidations.filter(l => l.pair === liquidation.symbol);
+      const values = assetLiquidations
+        .map(l => parseFloat(l.amount) * parseFloat(l.price))
+        .filter(v => !isNaN(v) && v > 0)
+        .sort((a, b) => a - b);
+
+      let percentile = 50;
+      if (values.length > 0) {
+        let position = 0;
+        for (let i = 0; i < values.length; i++) {
+          if (values[i] < sizeUsd) {
+            position = i + 1;
+          } else {
+            break;
+          }
+        }
+        percentile = Math.max(1, Math.min(100, Math.round((position / values.length) * 100)));
+      }
+
+      // Check if this asset is tracked by any credential
+      const allAssetConfigs = await storage.getAllAssetStrategyConfigs();
+      const isTrackedAsset = allAssetConfigs.some(c => c.symbol === liquidation.symbol && c.enabled);
+
+      // Check if this liquidation would be actionable (meets tier thresholds)
+      let isActionable = false;
+      if (isTrackedAsset) {
+        const assetConfig = allAssetConfigs.find(c => c.symbol === liquidation.symbol && c.enabled);
+        if (assetConfig) {
+          const tier1Percentile = assetConfig.tier1Percentile ?? 20;
+          isActionable = percentile >= tier1Percentile;
+        }
+      }
+
+      const message = JSON.stringify({
+        type: "liquidation",
+        data: {
+          pair: liquidation.symbol,
+          side: storedEvent.side, // Use normalized side from stored event
+          amount: liquidation.originalQuantity,
+          price: liquidation.price,
+          sizeUsd: sizeUsd.toFixed(2),
+          percentile,
+          isTrackedAsset,
+          isActionable,
+          timestamp: dateObj,
+        },
+      });
+
+      console.log(`📡 Broadcasting ${liquidation.symbol} P${percentile} to ${this.connectedClients.size} clients (tracked: ${isTrackedAsset}, actionable: ${isActionable})`);
+      this.connectedClients.forEach((client) => {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(message);
+        }
+      });
+    } catch (error: any) {
+      console.error(`Error broadcasting liquidation:`, error);
+    }
+  }
+
   private async handleLiquidation(
     credentialId: string,
     credentialName: string,
@@ -230,6 +321,7 @@ export class TradingEngineManager {
       // Process through the appropriate trading engine
       const instance = this.engines.get(credentialId);
       if (instance && instance.isRunning) {
+        console.log(`📤 Routing ${storedEvent.pair} liquidation to ${credentialName} engine`);
         await instance.tradingEngine.processLiquidation(storedEvent);
       }
 

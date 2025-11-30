@@ -246,7 +246,7 @@ export function StrategyConfig({
     stopLossPercent: "1",
     leverage: 5,
     marginType: "isolated",
-    minLiquidationPercentile: 75,
+    minLiquidationPercentile: 20, // Legacy field, not used - tier system determines minimum
     basePositionSizePercent: "2",
     dcaMultiplier: "1.5",
     maxPositionSizePercent: "20",
@@ -618,11 +618,10 @@ export function StrategyConfig({
                           <div className="bg-zinc-900/50 rounded p-1.5 border border-zinc-800">
                             <AssetBehaviorStats
                               symbol={strategy.symbol}
-                              minPercentile={strategy.tier1Percentile ?? 20}
-                              threshold={strategy.takeProfitPercent}
-                              stopLossPercent={strategy.stopLossPercent}
                               longStrategy={strategy.longLiquidationStrategy || "reversal"}
                               shortStrategy={strategy.shortLiquidationStrategy || "reversal"}
+                              strategyTp={parseFloat(strategy.takeProfitPercent) || 0.2}
+                              strategySl={parseFloat(strategy.stopLossPercent) || 0}
                             />
                           </div>
                         </CardContent>
@@ -1066,31 +1065,35 @@ export function StrategyConfig({
 }
 
 // Component to display historical behavior for a single asset
+// Uses the strategy's actual TP/SL for relevant analysis
 function AssetBehaviorStats({
   symbol,
-  minPercentile,
-  threshold,
-  stopLossPercent,
   longStrategy,
-  shortStrategy
+  shortStrategy,
+  strategyTp,
+  strategySl
 }: {
   symbol: string;
-  minPercentile: number;
-  threshold: string;
-  stopLossPercent: string;
   longStrategy: string;
   shortStrategy: string;
+  strategyTp?: number;
+  strategySl?: number;
 }) {
-  // Read the time filter from synced preferences (shared with Stats page)
+  // Read synced preferences for time range and percentile filters only
   const [daysBack] = useSyncedPreference('momentumDaysBack', 0);
+  const [minPercentile] = useSyncedPreference('momentumMinPercentile', 0);
+
+  // Use the strategy's actual TP/SL values for more relevant analysis
+  const threshold = strategyTp ?? 0.2;
+  const stopLoss = strategySl ?? 0;
 
   const { data, isLoading } = useQuery({
-    queryKey: ["asset-behavior", symbol, minPercentile, threshold, stopLossPercent, daysBack],
+    queryKey: ["asset-behavior", symbol, minPercentile, threshold, stopLoss, daysBack],
     queryFn: async () => {
       const params = new URLSearchParams({
         minPercentile: minPercentile.toString(),
-        threshold: threshold,
-        stopLoss: stopLossPercent
+        threshold: threshold.toString(),
+        stopLoss: stopLoss.toString()
       });
       if (daysBack > 0) {
         params.append('daysBack', daysBack.toString());
@@ -1141,12 +1144,10 @@ function AssetBehaviorStats({
     ? daysBack === 1 ? '24h' : `${daysBack}d`
     : 'all time';
 
-  const slValue = parseFloat(stopLossPercent) || 0;
-
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[9px] text-muted-foreground">
-        <span>Top {100 - minPercentile}% | TP≥{threshold}% | SL:{stopLossPercent}% | {timeRangeText}</span>
+        <span>Top {100 - minPercentile}% | TP≥{threshold}% | SL:{stopLoss}% | {timeRangeText}</span>
         <span>{data.samplesAnalyzed} samples</span>
       </div>
 
@@ -1243,7 +1244,7 @@ function AssetBehaviorStats({
         </div>
 
         {/* Stop Loss Hit Rate */}
-        {slValue > 0 && data.samplesAnalyzed > 0 && (
+        {stopLoss > 0 && data.samplesAnalyzed > 0 && (
           <div className="flex items-center gap-1 pt-1 border-t border-zinc-800">
             <span className="text-[9px] text-muted-foreground w-6">SL:</span>
             <div className="flex-1 flex items-center gap-2">

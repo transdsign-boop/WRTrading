@@ -83,7 +83,7 @@ export function AssetSelector() {
           stopLossPercent: "1",
           leverage: 5,
           marginType: "isolated",
-          minLiquidationPercentile: 75,
+          minLiquidationPercentile: 20, // Legacy field, not used - tier system determines minimum
           basePositionSizePercent: "2",
           dcaMultiplier: "1.5",
           maxPositionSizePercent: "20",

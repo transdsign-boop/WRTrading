@@ -64,14 +64,24 @@ export class RiskManager {
       const uniqueSymbols = new Set(openPositions.map(p => p.symbol));
       const positionCount = uniqueSymbols.size;
 
-      checks.maxPositions = positionCount < maxPositions;
+      // Allow hedge position on same symbol even if at max positions
+      // Only block if this is a NEW symbol AND we're at max
+      const isHedgeOnExistingSymbol = uniqueSymbols.has(signal.symbol);
 
-      if (!checks.maxPositions) {
-        return {
-          allowed: false,
-          reason: `Maximum concurrent positions reached (${positionCount}/${maxPositions} symbols)`,
-          checks,
-        };
+      if (isHedgeOnExistingSymbol) {
+        // Opening hedge on same symbol - always allowed regardless of max positions
+        checks.maxPositions = true;
+      } else {
+        // New symbol - check max positions limit
+        checks.maxPositions = positionCount < maxPositions;
+
+        if (!checks.maxPositions) {
+          return {
+            allowed: false,
+            reason: `Maximum concurrent positions reached (${positionCount}/${maxPositions} symbols). Hedge positions on existing symbols are still allowed.`,
+            checks,
+          };
+        }
       }
     }
 

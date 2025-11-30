@@ -91,7 +91,10 @@
       "Bash(timeout 30 curl:*)",
       "Bash(for i in 1 2 3 4 5)",
       "Bash(do sleep 5)",
-      "Bash(echo:*)"
+      "Bash(echo:*)",
+      "Bash(then grep -i \"BNBUSDT\" /tmp/server.log)",
+      "Bash(timeout 15 tail:*)",
+      "Bash(then grep -E \"10:3[0-9].*BNBUSDT|BNBUSDT.*10:3[0-9]|📈.*BNB|percentile.*BNB\" /tmp/server.log)"
     ],
     "deny": [],
     "ask": []

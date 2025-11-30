@@ -622,6 +622,7 @@ export function StrategyConfig({
                               shortStrategy={strategy.shortLiquidationStrategy || "reversal"}
                               strategyTp={parseFloat(strategy.takeProfitPercent) || 0.2}
                               strategySl={parseFloat(strategy.stopLossPercent) || 0}
+                              tier1Percentile={strategy.tier1Percentile ?? 20}
                             />
                           </div>
                         </CardContent>
@@ -1071,17 +1072,21 @@ function AssetBehaviorStats({
   longStrategy,
   shortStrategy,
   strategyTp,
-  strategySl
+  strategySl,
+  tier1Percentile
 }: {
   symbol: string;
   longStrategy: string;
   shortStrategy: string;
   strategyTp?: number;
   strategySl?: number;
+  tier1Percentile: number;
 }) {
-  // Read synced preferences for time range and percentile filters only
+  // Read synced preferences for time range only
   const [daysBack] = useSyncedPreference('momentumDaysBack', 0);
-  const [minPercentile] = useSyncedPreference('momentumMinPercentile', 0);
+
+  // Use strategy's tier1Percentile (lowest tier) as the min percentile filter
+  const minPercentile = tier1Percentile;
 
   // Use the strategy's actual TP/SL values for more relevant analysis
   const threshold = strategyTp ?? 0.2;

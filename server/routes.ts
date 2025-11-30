@@ -1168,9 +1168,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         usdValue: parseFloat(liq.amount) * parseFloat(liq.price)
       }));
 
-      // Get active credential for API access to fetch price data
-      const activeCredential = await getActiveCredential();
-      const asterClient = new AsterClient(activeCredential);
+      // No longer need API client - only using cached data
+      // Background job handles fetching and caching
 
       // Group by asset (pair) FIRST, then calculate percentiles per-asset
       // This matches the per-asset behavior endpoint calculation
@@ -1319,84 +1318,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 } catch { return false; }
               })();
 
-            if (hasSufficientCacheData) {
-              // Use cached data
-              maxChangePercent = parseFloat(cachedAnalysis.maxChangePercent);
-              minChangePercent = parseFloat(cachedAnalysis.minChangePercent);
+            // Only use cached data - skip if not cached (background job will fill it)
+            if (!hasSufficientCacheData) {
+              continue; // Skip uncached entries
+            }
 
-              // Try to parse candle changes for first-breach logic
-              if (cachedAnalysis.candleChanges) {
-                try {
-                  candleChanges = JSON.parse(cachedAnalysis.candleChanges);
-                } catch {
-                  candleChanges = null;
-                }
+            // Use cached data
+            maxChangePercent = parseFloat(cachedAnalysis.maxChangePercent);
+            minChangePercent = parseFloat(cachedAnalysis.minChangePercent);
+
+            // Try to parse candle changes for first-breach logic
+            if (cachedAnalysis.candleChanges) {
+              try {
+                candleChanges = JSON.parse(cachedAnalysis.candleChanges);
+              } catch {
+                candleChanges = null;
               }
-            } else {
-              // Fetch actual price candles for the next 2 hours with retry logic
-              const startTime = currentTimestamp.getTime();
-              const endTime = startTime + (lookAheadMinutes * 60 * 1000);
-
-              let candles: any[] = [];
-              let retries = 0;
-              const maxRetries = 3;
-
-              while (retries < maxRetries) {
-                try {
-                  candles = await asterClient.getKlines({
-                    symbol: pair,
-                    interval: '1m',
-                    startTime,
-                    endTime,
-                    limit: lookAheadMinutes
-                  });
-                  break; // Success, exit retry loop
-                } catch (err: any) {
-                  if (err.message?.includes('429') || err.message?.includes('rate limit')) {
-                    retries++;
-                    const delay = Math.pow(2, retries) * 1000; // Exponential backoff: 2s, 4s, 8s
-                    console.log(`Rate limited on ${pair}, waiting ${delay}ms (retry ${retries}/${maxRetries})`);
-                    await new Promise(resolve => setTimeout(resolve, delay));
-                  } else {
-                    throw err; // Re-throw non-rate-limit errors
-                  }
-                }
-              }
-
-              if (candles.length === 0) return null;
-
-              // Calculate per-candle changes from liquidation price
-              candleChanges = candles.map(c => ({
-                high: ((parseFloat(c.high) - currentPrice) / currentPrice) * 100,
-                low: ((parseFloat(c.low) - currentPrice) / currentPrice) * 100
-              }));
-
-              // Find the highest and lowest ACTUAL prices in the candles
-              const highPrices = candles.map(c => parseFloat(c.high));
-              const lowPrices = candles.map(c => parseFloat(c.low));
-              const maxPrice = Math.max(...highPrices);
-              const minPrice = Math.min(...lowPrices);
-
-              maxChangePercent = ((maxPrice - currentPrice) / currentPrice) * 100;
-              minChangePercent = ((minPrice - currentPrice) / currentPrice) * 100;
-
-              // Save to cache with candle changes for first-breach analysis
-              await storage.createMomentumAnalysisCache({
-                liquidationId: currentLiq.id,
-                symbol: pair,
-                side: currentSide,
-                liquidationPrice: currentLiq.price,
-                liquidationTimestamp: currentTimestamp,
-                maxPriceInWindow: maxPrice.toString(),
-                minPriceInWindow: minPrice.toString(),
-                maxChangePercent: maxChangePercent.toFixed(4),
-                minChangePercent: minChangePercent.toFixed(4),
-                candleChanges: JSON.stringify(candleChanges),
-                lookAheadMinutes
-              });
-
-              // Delay to avoid rate limiting (API allows ~1200 req/min = 20/sec)
-              await new Promise(resolve => setTimeout(resolve, 100));
             }
 
             // Determine first breach direction by iterating candles chronologically
@@ -1606,6 +1543,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       console.log(`✅ Analysis complete. Returning ${analysisResults.length} assets with ${analysisResults.reduce((sum, a) => sum + a.samplesAnalyzed, 0)} total samples analyzed.`);
 
+      // Calculate cache coverage
+      const totalCached = cacheMap.size;
+      const totalLiquidations = allLiquidationIds.length;
+      const cachePercent = totalLiquidations > 0 ? Math.round((totalCached / totalLiquidations) * 100) : 0;
+
       res.json({
         assets: analysisResults,
         totalAnalyzed: allLiquidations.length,
@@ -1614,7 +1556,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         stopLoss,
         minPercentile,
         maxPercentile,
-        daysBack
+        daysBack,
+        cacheStatus: {
+          cached: totalCached,
+          total: totalLiquidations,
+          percent: cachePercent,
+          backgroundRunning: backgroundAnalysisRunning
+        }
       });
     } catch (error: any) {
       console.error("❌ Error analyzing momentum:", error);

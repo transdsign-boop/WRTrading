@@ -961,8 +961,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Helper function to analyze a liquidation and cache the result
+  // Extended to 4 hours (240 minutes) to capture TP/SL hits that occur later
   async function analyzeAndCacheLiquidation(liquidation: LiquidationEvent, asterClient: AsterClient) {
-    const lookAheadMinutes = 15;
+    const lookAheadMinutes = 240; // 4 hours to allow time for TP/SL to be hit
     const currentPrice = parseFloat(liquidation.price);
     const currentTimestamp = new Date(liquidation.timestamp);
 
@@ -973,7 +974,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return false; // Already analyzed
       }
 
-      // Check if liquidation is old enough (15+ minutes ago)
+      // Check if liquidation is old enough (4+ hours ago)
       const now = Date.now();
       const liquidationTime = currentTimestamp.getTime();
       const ageInMinutes = (now - liquidationTime) / (1000 * 60);
@@ -982,7 +983,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return false; // Too recent, need to wait
       }
 
-      // Fetch actual price candles for the next 15 minutes
+      // Fetch actual price candles for the next 4 hours
       const startTime = liquidationTime;
       const endTime = startTime + (lookAheadMinutes * 60 * 1000);
 
@@ -1178,7 +1179,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Analyze each asset
       const analysisResults = [];
-      const lookAheadMinutes = 15;
+      const lookAheadMinutes = 240; // 4 hours to capture TP/SL hits
 
       // Get list of traded assets for grouping
       const enabledStrategies = await storage.getEnabledStrategyConfigs();
@@ -1253,8 +1254,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
             let minChangePercent: number;
 
             const cachedAnalysis = cacheMap.get(currentLiq.id);
+            // Check if cache has sufficient data (at least 60 candles = 1 hour minimum)
+            const hasSufficientCacheData = cachedAnalysis &&
+              cachedAnalysis.candleChanges &&
+              (() => {
+                try {
+                  const parsed = JSON.parse(cachedAnalysis.candleChanges);
+                  return Array.isArray(parsed) && parsed.length >= 60;
+                } catch { return false; }
+              })();
 
-            if (cachedAnalysis) {
+            if (hasSufficientCacheData) {
               // Use cached data
               maxChangePercent = parseFloat(cachedAnalysis.maxChangePercent);
               minChangePercent = parseFloat(cachedAnalysis.minChangePercent);
@@ -1268,7 +1278,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 }
               }
             } else {
-              // Fetch actual price candles for the next 15 minutes
+              // Fetch actual price candles for the next 4 hours
               const startTime = currentTimestamp.getTime();
               const endTime = startTime + (lookAheadMinutes * 60 * 1000);
 
@@ -1605,10 +1615,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const cached = cacheMap.get(liq.id);
         if (!cached) continue;
 
-        const maxChangePercent = parseFloat(cached.maxChangePercent);
-        const minChangePercent = parseFloat(cached.minChangePercent);
-        const side = liq.side.toUpperCase();
-
         // Parse candle changes for first-breach logic
         let candleChanges: Array<{ high: number; low: number }> | null = null;
         if (cached.candleChanges) {
@@ -1618,6 +1624,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
             candleChanges = null;
           }
         }
+
+        // Skip cache entries with insufficient data (less than 60 candles = 1 hour)
+        if (!candleChanges || candleChanges.length < 60) continue;
+
+        const maxChangePercent = parseFloat(cached.maxChangePercent);
+        const minChangePercent = parseFloat(cached.minChangePercent);
+        const side = liq.side.toUpperCase();
 
         // Determine first breach direction by iterating candles chronologically
         let firstBreachDirection: 'up' | 'down' | null = null;

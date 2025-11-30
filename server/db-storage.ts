@@ -642,7 +642,22 @@ export class DbStorage implements IStorage {
   }
 
   async createMomentumAnalysisCache(cache: InsertMomentumAnalysisCache): Promise<MomentumAnalysisCache> {
-    const result = await db.insert(momentumAnalysisCache).values(cache).returning();
+    // Use upsert to handle re-analysis of existing entries (e.g., when extending from 15min to 4hr window)
+    const result = await db.insert(momentumAnalysisCache)
+      .values(cache)
+      .onConflictDoUpdate({
+        target: momentumAnalysisCache.liquidationId,
+        set: {
+          maxPriceInWindow: cache.maxPriceInWindow,
+          minPriceInWindow: cache.minPriceInWindow,
+          maxChangePercent: cache.maxChangePercent,
+          minChangePercent: cache.minChangePercent,
+          candleChanges: cache.candleChanges,
+          lookAheadMinutes: cache.lookAheadMinutes,
+          analyzedAt: new Date(),
+        }
+      })
+      .returning();
     return result[0];
   }
 

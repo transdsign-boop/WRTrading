@@ -174,7 +174,7 @@ export default function Stats() {
             Post-Liquidation Price Behavior
           </h3>
           <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Historical analysis of price movement after liquidations (15-minute window)
+            Historical analysis of price movement after liquidations (tracks until TP/SL hit, up to 4 hours)
           </p>
         </div>
 
@@ -1197,11 +1197,14 @@ function AssetBehaviorCard({
           </div>
           <input
             type="number"
-            min="0.1"
+            min="0.01"
             max="10"
-            step="0.1"
+            step="0.01"
             value={effectiveTP}
-            onChange={(e) => onUpdateTP(parseFloat(e.target.value) || 0.2)}
+            onChange={(e) => {
+              const val = parseFloat(e.target.value);
+              if (!isNaN(val) && val > 0) onUpdateTP(val);
+            }}
             className={`w-full px-1 py-0.5 text-[10px] rounded border ${
               isLight ? 'bg-white border-zinc-300' : 'bg-zinc-800 border-zinc-600'
             }`}
@@ -1222,9 +1225,12 @@ function AssetBehaviorCard({
             type="number"
             min="0"
             max="20"
-            step="0.1"
+            step="0.01"
             value={effectiveSL}
-            onChange={(e) => onUpdateSL(parseFloat(e.target.value) || 0)}
+            onChange={(e) => {
+              const val = parseFloat(e.target.value);
+              if (!isNaN(val) && val >= 0) onUpdateSL(val);
+            }}
             className={`w-full px-1 py-0.5 text-[10px] rounded border ${
               isLight ? 'bg-white border-zinc-300' : 'bg-zinc-800 border-zinc-600'
             }`}

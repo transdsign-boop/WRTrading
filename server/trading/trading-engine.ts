@@ -371,12 +371,9 @@ export class TradingEngine {
 
       // 3.5 CRITICAL: Verify against exchange to prevent phantom entries
       // Database might be out of sync, always check exchange as source of truth
-      const { AsterClient } = await import("../aster-client");
-      const credentials = await storage.getApiCredentials();
-      if (credentials.length > 0) {
-        const activeCredential = credentials.find(c => c.isActive) || credentials[0];
-        const client = new AsterClient(activeCredential);
-        const exchangePositions = await client.getPositions();
+      // IMPORTANT: Use this engine's asterClient to check the CORRECT exchange account
+      if (this.asterClient) {
+        const exchangePositions = await this.asterClient.getPositions();
 
         // Check if position actually exists on exchange for this symbol+side
         const exchangePos = exchangePositions.find(p => {
@@ -454,7 +451,13 @@ export class TradingEngine {
         await previousMutex;
 
         try {
-          const riskCheck = await riskManager.checkSignal(signal, isDca, this.credentialId ?? undefined);
+          // CRITICAL: Get exchange positions for accurate count (source of truth)
+          const exchangePositionsForRisk = await this.asterClient!.getPositions();
+          const activeExchangeSymbols = exchangePositionsForRisk
+            .filter(p => Math.abs(parseFloat(p.positionAmt)) >= 0.0001)
+            .map(p => p.symbol);
+
+          const riskCheck = await riskManager.checkSignal(signal, isDca, this.credentialId ?? undefined, activeExchangeSymbols);
 
           if (!riskCheck.allowed) {
             console.log(`❌ Risk check failed for ${symbol}: ${riskCheck.reason}`);
@@ -462,7 +465,7 @@ export class TradingEngine {
             return;
           }
 
-          console.log(`✅ Risk check passed for ${symbol} (NEW)`);
+          console.log(`✅ Risk check passed for ${symbol} (NEW position ${new Set(activeExchangeSymbols).size}/${(await storage.getTradingConfig(this.credentialId!))?.maxConcurrentPositions ?? 5})`);
 
           // Check for entry delay
           const entryDelayMinutes = tradingConfig?.entryDelayMinutes || 0;
@@ -516,9 +519,13 @@ export class TradingEngine {
           }
 
           // FINAL CHECK: Re-verify max positions right before execution
-          // This catches any edge cases where positions were opened during the wait
-          const openPositions = await storage.getOpenPositions(this.credentialId ?? undefined);
-          const uniqueSymbols = new Set(openPositions.map(p => p.symbol));
+          // CRITICAL: Use exchange as source of truth, not database
+          const exchangePositions = await this.asterClient!.getPositions();
+          const activeExchangePositions = exchangePositions.filter(p => {
+            const size = parseFloat(p.positionAmt);
+            return Math.abs(size) >= 0.0001;
+          });
+          const uniqueSymbols = new Set(activeExchangePositions.map(p => p.symbol));
           const currentPositionCount = uniqueSymbols.size;
           const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
 

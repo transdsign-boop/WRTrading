@@ -906,13 +906,20 @@ export class PositionMonitor {
           console.log(`🔄 Position ${dbPos.symbol} ${dbPos.side} not on exchange - verifying close...`);
 
           // Check if we already recorded a closing trade for this position
+          // IMPORTANT: Check only for closing trade, NOT position status - prevents race condition duplicates
           const positionTrades = await storage.getTradesByPosition(dbPos.id, this.credentialId!);
           const alreadyHasClosingTrade = positionTrades.some(t =>
             t.tradeType === "TAKE_PROFIT" || t.tradeType === "STOP_LOSS" || t.tradeType === "HUMAN_TRADE"
           );
 
-          if (alreadyHasClosingTrade && dbPos.status === "CLOSED") {
-            console.log(`✓ Position ${dbPos.symbol} ${dbPos.side} already has closing trade recorded - skipping duplicate`);
+          if (alreadyHasClosingTrade) {
+            // If trade exists but position still open, just close the position without creating another trade
+            if (dbPos.status !== "CLOSED") {
+              console.log(`🔧 Position ${dbPos.symbol} ${dbPos.side} has closing trade but status not updated - fixing...`);
+              await this.positionManager!.closePosition(dbPos.id, "MANUAL", 0);
+            } else {
+              console.log(`✓ Position ${dbPos.symbol} ${dbPos.side} already has closing trade recorded - skipping duplicate`);
+            }
             continue;
           }
 

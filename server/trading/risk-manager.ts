@@ -9,8 +9,9 @@ export class RiskManager {
    * @param signal - The trading signal to check
    * @param isDca - If true, this is a DCA into existing position (skips max positions check)
    * @param credentialId - The credential/investor ID to check (CRITICAL for multi-investor support)
+   * @param exchangePositionSymbols - Optional array of symbols with active positions on exchange (source of truth)
    */
-  async checkSignal(signal: TradingSignal, isDca: boolean = false, credentialId?: string): Promise<RiskCheckResult> {
+  async checkSignal(signal: TradingSignal, isDca: boolean = false, credentialId?: string, exchangePositionSymbols?: string[]): Promise<RiskCheckResult> {
     const checks = {
       globalEnabled: false,
       assetEnabled: false,
@@ -56,12 +57,19 @@ export class RiskManager {
       checks.maxPositions = true;
     } else {
       // New position - check max positions limit FOR THIS CREDENTIAL ONLY
-      // In hedge mode, LONG+SHORT on same symbol count as 1 position
-      const openPositions = await storage.getOpenPositions(credentialId);
+      // CRITICAL: Use exchange positions if provided (source of truth), otherwise fall back to DB
       const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
 
-      // Count unique symbols (hedge pairs on same symbol = 1 position)
-      const uniqueSymbols = new Set(openPositions.map(p => p.symbol));
+      let uniqueSymbols: Set<string>;
+      if (exchangePositionSymbols) {
+        // Use exchange as source of truth
+        uniqueSymbols = new Set(exchangePositionSymbols);
+      } else {
+        // Fall back to database (less reliable)
+        const openPositions = await storage.getOpenPositions(credentialId);
+        uniqueSymbols = new Set(openPositions.map(p => p.symbol));
+      }
+
       const positionCount = uniqueSymbols.size;
 
       // Allow hedge position on same symbol even if at max positions

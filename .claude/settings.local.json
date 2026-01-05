@@ -99,7 +99,8 @@
       "Bash(dmesg:*)",
       "Bash(ls:*)",
       "Bash(grep:*)",
-      "Bash(find:*)"
+      "Bash(find:*)",
+      "Bash(sleep 3 timeout 5 curl -s \"http://localhost:5000/api/trading/positions?status=CLOSED&limit=10\")"
     ],
     "deny": [],
     "ask": []

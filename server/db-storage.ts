@@ -343,14 +343,15 @@ export class DbStorage implements IStorage {
     const targetCredentialId = credentialId || await this.getActiveCredentialId();
     if (!targetCredentialId) return [];
 
-    // Only return BOT_CREATED positions for stats/performance tracking
+    // Return all closed positions (both BOT_CREATED and IMPORTED)
+    // Filter out positions that closed within 60 seconds (these are entry-only positions that got immediately closed)
     const query = db
       .select()
       .from(positions)
       .where(and(
         eq(positions.credentialId, targetCredentialId),
         eq(positions.status, "CLOSED"),
-        eq(positions.source, "BOT_CREATED")
+        sql`EXTRACT(EPOCH FROM (${positions.closedAt} - ${positions.createdAt})) > 60`
       ))
       .orderBy(desc(positions.closedAt));
 

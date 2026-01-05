@@ -3112,7 +3112,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Filter trades by position status if requested
       if (positionStatus && trades) {
-        const allPositions = await storage.getPositions();
+        const allPositions = await storage.getPositions(credentialId as string);
         const filteredPositionIds = allPositions
           .filter((p) => p.status === positionStatus)
           .map((p) => p.id);
@@ -3133,7 +3133,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/trading/trades/position/:positionId", async (req, res) => {
     try {
       const { positionId } = req.params;
-      const trades = await storage.getTradesByPosition(positionId);
+      const { credentialId } = req.query;
+      const trades = await storage.getTradesByPosition(positionId, credentialId as string);
       res.json(trades);
     } catch (error: any) {
       console.error("Error fetching position trades:", error);

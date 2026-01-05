@@ -26,6 +26,7 @@ interface TradingConfig {
   id: string;
   enabled: boolean;
   hedgeModeEnabled: boolean;
+  positionDirectionMode: "long_only" | "both" | "short_only";
   maxConcurrentPositions: number;
   maxCapitalPerAssetPercent: string;
   globalTakeProfitPercent?: string;
@@ -479,6 +480,53 @@ export function StrategyConfig({
                   updateGlobalMutation.mutate({ hedgeModeEnabled })
                 }
               />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Position Direction</Label>
+              <p className="text-xs text-muted-foreground">
+                Control which position types are allowed
+              </p>
+              {(() => {
+                const currentMode = globalConfig?.positionDirectionMode || "both";
+                return (
+                  <div className="flex gap-1 p-1 bg-zinc-800/50 rounded-lg">
+                    <button
+                      type="button"
+                      className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors ${
+                        currentMode === "long_only"
+                          ? "bg-green-600 text-white"
+                          : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/50"
+                      }`}
+                      onClick={() => updateGlobalMutation.mutate({ positionDirectionMode: "long_only" })}
+                    >
+                      Long Only
+                    </button>
+                    <button
+                      type="button"
+                      className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors ${
+                        currentMode === "both"
+                          ? "bg-blue-600 text-white"
+                          : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/50"
+                      }`}
+                      onClick={() => updateGlobalMutation.mutate({ positionDirectionMode: "both" })}
+                    >
+                      Both
+                    </button>
+                    <button
+                      type="button"
+                      className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors ${
+                        currentMode === "short_only"
+                          ? "bg-red-600 text-white"
+                          : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/50"
+                      }`}
+                      onClick={() => updateGlobalMutation.mutate({ positionDirectionMode: "short_only" })}
+                    >
+                      Short Only
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="space-y-2">

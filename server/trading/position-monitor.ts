@@ -27,6 +27,9 @@ export class PositionMonitor {
   private tpSlPlacementTracker = new Map<string, { lastAttempt: number; failureCount: number }>();
   private TPSL_COOLDOWN_MS = 60000; // 1 minute cooldown after successful placement (allows retry next sync cycle on failure)
 
+  // Track positions currently being closed to prevent duplicate close operations
+  private closingPositions = new Set<string>();
+
   // Per-engine dependencies
   private positionManager: PositionManager | null = null;
   private orderExecutor: OrderExecutor | null = null;
@@ -533,6 +536,15 @@ export class PositionMonitor {
     position: PositionWithPnL,
     reason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL"
   ): Promise<void> {
+    // Check if this position is already being closed (race condition prevention)
+    if (this.closingPositions.has(position.id)) {
+      console.log(`⏳ Position ${position.symbol} ${position.side} is already being closed - skipping duplicate`);
+      return;
+    }
+
+    // Mark position as being closed
+    this.closingPositions.add(position.id);
+
     try {
       // Mark as closing
       await this.positionManager!.markPositionClosing(position.id);
@@ -582,6 +594,9 @@ export class PositionMonitor {
     } catch (error: any) {
       console.error(`Error closing position ${position.id}:`, error);
       errorLogger.logError("POSITION_MONITOR", "Error closing position", error.message, position.symbol, position.id, this.credentialId);
+    } finally {
+      // Always remove from closing set
+      this.closingPositions.delete(position.id);
     }
   }
 
@@ -905,6 +920,12 @@ export class PositionMonitor {
         if (!exchangePos) {
           console.log(`🔄 Position ${dbPos.symbol} ${dbPos.side} not on exchange - verifying close...`);
 
+          // Check if this position is already being closed (race condition prevention)
+          if (this.closingPositions.has(dbPos.id)) {
+            console.log(`⏳ Position ${dbPos.symbol} ${dbPos.side} is already being closed - skipping`);
+            continue;
+          }
+
           // Check if we already recorded a closing trade for this position
           // IMPORTANT: Check only for closing trade, NOT position status - prevents race condition duplicates
           const positionTrades = await storage.getTradesByPosition(dbPos.id, this.credentialId!);
@@ -922,6 +943,9 @@ export class PositionMonitor {
             }
             continue;
           }
+
+          // Mark position as being closed to prevent concurrent close attempts
+          this.closingPositions.add(dbPos.id);
 
           // Determine actual close reason and execution price by checking exchange order history
           const closeResult = await this.determineCloseReasonFromExchange(
@@ -980,6 +1004,9 @@ export class PositionMonitor {
               `✅ Position ${dbPos.symbol} ${dbPos.side} synced as closed - ${closeResult.reason} @ $${executionPrice.toFixed(4)} - P&L: $${realizedPnl.toFixed(2)}`
             );
           }
+
+          // Remove from closing set after successful close
+          this.closingPositions.delete(dbPos.id);
           continue;
         }
 

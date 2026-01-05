@@ -1,5 +1,5 @@
 import { useLiquidations } from "@/hooks/use-liquidations";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { X, History } from "lucide-react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { useCredentialContext } from "@/lib/credential-context";
@@ -306,6 +306,23 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
     placeholderData: keepPreviousData, // Keep showing previous credential's trades while loading
   });
 
+  // Deduplicate trades - filter out effective duplicates (same symbol, side, size within 5 seconds)
+  const uniqueTrades = useMemo(() => {
+    const seen = new Set<string>();
+    return trades.filter((trade) => {
+      // Create a key based on symbol, side, size, and time window (5 second buckets)
+      const tradeTime = new Date(trade.executedAt).getTime();
+      const timeBucket = Math.floor(tradeTime / 5000); // 5 second buckets
+      const key = `${trade.symbol}-${trade.side}-${trade.size}-${timeBucket}`;
+
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+  }, [trades]);
+
   const { data: credentials = [] } = useQuery<Credential[]>({
     queryKey: ["credentials"],
     queryFn: async () => {
@@ -443,7 +460,7 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
                 activeTab === "trades" ? "text-zinc-950 dark:text-white" : "text-zinc-600 hover:text-zinc-900 dark:hover:text-zinc-400"
               }`}
             >
-              Trades ({trades.length})
+              Trades ({uniqueTrades.length})
             </button>
           </div>
           <button
@@ -603,7 +620,7 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
                 </div>
               )}
 
-              {!isLoadingTrades && !tradesError && trades.map((trade) => {
+              {!isLoadingTrades && !tradesError && uniqueTrades.map((trade) => {
                 const isEntry = trade.tradeType === "ENTRY" || trade.tradeType === "DCA";
                 const isClosing = trade.tradeType === "TAKE_PROFIT" || trade.tradeType === "STOP_LOSS" || trade.tradeType === "MANUAL" || trade.tradeType === "EMERGENCY";
                 const credentialName = getCredentialName(trade.credentialId);
@@ -658,7 +675,7 @@ function HistoricalModal({ onClose }: HistoricalModalProps) {
                 );
               })}
 
-              {!isLoadingTrades && !tradesError && trades.length === 0 && (
+              {!isLoadingTrades && !tradesError && uniqueTrades.length === 0 && (
                 <div className="text-center py-12 text-zinc-900 dark:text-zinc-600">
                   No trades recorded
                 </div>

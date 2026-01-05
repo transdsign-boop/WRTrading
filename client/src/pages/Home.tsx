@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tansta
 import { useAccount } from "@/hooks/use-account";
 import { useCredentialContext } from "@/lib/credential-context";
 import { ArrowUpRight, ArrowDownRight, Circle, X } from "lucide-react";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { TradingBotFace } from "@/components/TradingBotFace";
 import { useLiquidationTimeDistribution } from "@/hooks/use-liquidation-time-distribution";
 
@@ -195,6 +195,18 @@ export default function Home() {
     refetchInterval: 10000, // Reduced to 10 seconds for faster updates
     staleTime: 0, // Always consider data stale so it refetches when account changes
   });
+
+  // Deduplicate closed positions by id to prevent showing replicas
+  const uniqueClosedPositions = useMemo(() => {
+    const seen = new Set<string>();
+    return closedPositions.filter((position) => {
+      if (seen.has(position.id)) {
+        return false;
+      }
+      seen.add(position.id);
+      return true;
+    });
+  }, [closedPositions]);
 
   const { data: strategyConfigs = [] } = useQuery<StrategyConfig[]>({
     queryKey: ["strategy-configs", selectedCredentialId],
@@ -455,12 +467,12 @@ export default function Home() {
             onMouseLeave={handleMouseLeave}
             className={`h-[60px] md:h-[280px] overflow-y-auto space-y-1 ${isDragging ? "cursor-grabbing" : "cursor-grab"} select-none`}
           >
-            {closedPositions.length === 0 ? (
+            {uniqueClosedPositions.length === 0 ? (
               <div className="text-center py-8 text-zinc-700 dark:text-gray-300 light:text-zinc-600 text-xs">
                 No completed trades
               </div>
             ) : (
-              closedPositions.map((position) => {
+              uniqueClosedPositions.map((position) => {
                 // Parse position details
                 const pnl = parseFloat(position.realizedPnl);
                 const isProfit = pnl >= 0;

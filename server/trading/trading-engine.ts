@@ -340,6 +340,17 @@ export class TradingEngine {
         `📊 Signal generated: ${signal.side} ${signal.symbol} @ $${signal.entryPrice} (size: $${signal.size}, percentile: ${signal.percentile})`
       );
 
+      // 4.5. Check position direction mode - skip signals that don't match
+      const positionDirectionMode = tradingConfig?.positionDirectionMode ?? "both";
+      if (positionDirectionMode === "long_only" && signal.side === "SHORT") {
+        console.log(`⏭️  Skipping SHORT signal for ${symbol} - Position direction is set to Long Only`);
+        return;
+      }
+      if (positionDirectionMode === "short_only" && signal.side === "LONG") {
+        console.log(`⏭️  Skipping LONG signal for ${symbol} - Position direction is set to Short Only`);
+        return;
+      }
+
       // 5. Check hedge mode and find existing position
       const hedgeModeEnabled = tradingConfig?.hedgeModeEnabled ?? false;
 

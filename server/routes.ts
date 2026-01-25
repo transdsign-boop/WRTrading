@@ -4558,7 +4558,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // PUT /api/bybit/mirror-config - Update mirror configuration
   app.put("/api/bybit/mirror-config", async (req, res) => {
     try {
-      const { enabled, positionSizeMultiplier } = req.body;
+      const { enabled, positionSizeMultiplier, fixedSlPercent } = req.body;
 
       // If enabling, verify credentials exist
       if (enabled) {
@@ -4589,6 +4589,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const config = await storage.upsertBybitMirrorConfig({
         enabled,
         positionSizeMultiplier: positionSizeMultiplier?.toString(),
+        fixedSlPercent: fixedSlPercent?.toString(),
       });
 
       // Reinitialize mirror service if needed
@@ -4663,36 +4664,70 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/bybit/sync-positions - Sync existing AsterDex positions to Bybit
   app.post("/api/bybit/sync-positions", async (req, res) => {
     try {
+      const { force } = req.body || {};
+      console.log(`[Bybit] Sync positions endpoint called (force=${force})`);
       const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
 
       const status = bybitMirrorService.getStatus();
+      console.log("[Bybit] Mirror status:", status);
       if (!status.enabled) {
         return res.status(400).json({ message: "Mirror not enabled", status });
       }
 
-      // Get all open positions from database
-      const allPositions = await storage.getOpenPositions();
+      // Get open positions from the active credential only
+      const activeCredential = await getActiveCredential();
+      console.log(`[Bybit] Active credential: id=${activeCredential.id}, name=${activeCredential.name}, isActive=${activeCredential.isActive}`);
+      const allPositions = await storage.getOpenPositions(activeCredential.id);
+      console.log(`[Bybit] Found ${allPositions.length} open positions to sync from active credential (${activeCredential.name})`);
 
-      const result = await bybitMirrorService.syncExistingPositions(
-        allPositions.map(p => ({
-          id: p.id,
-          symbol: p.symbol,
-          side: p.side as "LONG" | "SHORT",
-          currentSize: p.currentSize,
-          entryPrice: p.entryPrice,
-          leverage: p.leverage,
-          takeProfitPrice: p.takeProfitPrice || undefined,
-          stopLossPrice: p.stopLossPrice || undefined,
-        }))
-      );
+      // Log each position to verify they belong to the active credential
+      for (const pos of allPositions) {
+        console.log(`[Bybit] Position: ${pos.symbol} ${pos.side} credentialId=${pos.credentialId}`);
+      }
+
+      if (allPositions.length === 0) {
+        return res.json({
+          success: true,
+          synced: 0,
+          failed: 0,
+          skipped: 0,
+          message: "No open positions to sync"
+        });
+      }
+
+      const positionsToSync = allPositions.map(p => ({
+        id: p.id,
+        symbol: p.symbol,
+        side: p.side as "LONG" | "SHORT",
+        currentSize: p.currentSize,
+        entryPrice: p.entryPrice,
+        leverage: p.leverage || 10, // Default leverage if not set
+        takeProfitPrice: p.takeProfitPrice || undefined,
+        stopLossPrice: p.stopLossPrice || undefined,
+      }));
+      console.log("[Bybit] Positions to sync:", JSON.stringify(positionsToSync, null, 2));
+
+      const result = await bybitMirrorService.syncExistingPositions(positionsToSync, !!force);
 
       res.json({
         success: true,
         ...result,
-        message: `Synced ${result.synced} positions to Bybit`
+        message: `Synced ${result.synced} positions to Bybit${result.skipped > 0 ? ` (${result.skipped} already mirrored)` : ''}`
       });
     } catch (error: any) {
       console.error("[Bybit] Sync positions failed:", error);
+      res.status(500).json({ message: error.message || "Unknown error during sync" });
+    }
+  });
+
+  // DELETE /api/bybit/mirror-positions - Clear all mirror position records (reset)
+  app.delete("/api/bybit/mirror-positions", async (req, res) => {
+    try {
+      const count = await storage.deleteAllBybitMirrorPositions();
+      console.log(`[Bybit] Deleted ${count} mirror position records`);
+      res.json({ success: true, deleted: count, message: `Deleted ${count} mirror position records` });
+    } catch (error: any) {
+      console.error("[Bybit] Failed to delete mirror positions:", error);
       res.status(500).json({ message: error.message });
     }
   });

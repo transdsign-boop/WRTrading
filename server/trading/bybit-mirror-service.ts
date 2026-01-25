@@ -30,6 +30,18 @@ interface MirrorCloseParams {
   reason: "TAKE_PROFIT" | "STOP_LOSS" | "MANUAL" | "DCA" | string;
 }
 
+interface MirrorDcaParams {
+  asterPositionId: string;
+  symbol: string;
+  side: "LONG" | "SHORT";
+  additionalSize: number;
+  dcaPrice: number;
+  newTotalSize: number;
+  newAvgEntry: number;
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
+}
+
 interface MirrorTpSlParams {
   asterPositionId: string;
   symbol: string;
@@ -101,7 +113,7 @@ class BybitMirrorService {
         // Test connection
         try {
           await this.client.getAccountInfo();
-          this.addLog("success", "Service Initialized", "Connected to Bybit successfully");
+          this.addLog("success", "Service Initialized", "Connected to Bybit successfully (hedge mode)");
         } catch (error: any) {
           this.addLog("error", "Connection Failed", error.message);
           this.client = null;
@@ -154,6 +166,13 @@ class BybitMirrorService {
   }
 
   /**
+   * Get the fixed stop loss percentage (default 20%)
+   */
+  getFixedSlPercent(): number {
+    return parseFloat(this.config?.fixedSlPercent || "20.00");
+  }
+
+  /**
    * Mirror a new position entry to Bybit
    */
   async mirrorEntry(params: MirrorEntryParams): Promise<void> {
@@ -192,10 +211,11 @@ class BybitMirrorService {
         roundedSize = minQty;
       }
 
-      // Setup position settings
+      // Setup position settings - always use 1x leverage on Bybit (regardless of AsterDex)
+      const bybitLeverage = 1;
       try {
-        await this.client.setLeverage(symbol, leverage);
-        this.addLog("info", "Leverage Set", `${symbol} leverage set to ${leverage}x`);
+        await this.client.setLeverage(symbol, bybitLeverage);
+        this.addLog("info", "Leverage Set", `${symbol} leverage set to ${bybitLeverage}x (fixed)`);
       } catch (e: any) {
         this.addLog("warning", "Leverage Warning", e.message);
       }
@@ -208,17 +228,16 @@ class BybitMirrorService {
         this.addLog("warning", "Margin Type Warning", e.message);
       }
 
-      // Place the order
-      // Use one-way mode (positionIdx: 0) which is the default for most accounts
-      // Hedge mode would use positionIdx 1=Buy/Long, 2=Sell/Short
+      // Place the order using hedge mode (positionIdx: 1=Long, 2=Short)
       const orderSide = side === "LONG" ? "Buy" : "Sell";
+      const positionIdx = side === "LONG" ? 1 : 2; // Hedge mode
 
       const orderResult = await this.client.placeOrder({
         symbol,
         side: orderSide,
         orderType: "Market",
         qty: roundedSize.toFixed(countDecimals(qtyStep)),
-        positionIdx: 0, // One-way mode
+        positionIdx,
       });
 
       this.addLog("success", "Order Placed", `${side} ${symbol} qty=${roundedSize.toFixed(4)} orderId=${orderResult.orderId}`);
@@ -234,22 +253,47 @@ class BybitMirrorService {
         status: "open",
       });
 
-      // Set TP/SL if provided
-      if (takeProfitPrice || stopLossPrice) {
-        // Small delay to ensure position is open
-        await new Promise((resolve) => setTimeout(resolve, 500));
+      // Set TP as limit order on book, and always use 4% SL (ignore AsterDex SL)
+      // Small delay to ensure position is open
+      await new Promise((resolve) => setTimeout(resolve, 500));
 
+      const tickSize = parseFloat(instrumentInfo.tickSize);
+      const pricePrecision = countDecimals(tickSize);
+
+      // Calculate 4% SL from entry price (always, regardless of AsterDex SL)
+      const slPercent = this.getFixedSlPercent();
+      const calculatedSlPrice = side === "LONG"
+        ? entryPrice * (1 - slPercent / 100)
+        : entryPrice * (1 + slPercent / 100);
+
+      // Set SL using trading stop (conditional order)
+      try {
+        await this.client.setTradingStop({
+          symbol,
+          positionIdx, // Hedge mode: 1=Long, 2=Short
+          stopLoss: calculatedSlPrice.toFixed(pricePrecision),
+        });
+        this.addLog("success", "SL Set", `${symbol} ${side} SL=${calculatedSlPrice.toFixed(2)} (${slPercent}% from entry)`);
+      } catch (slError: any) {
+        this.addLog("error", "SL Failed", slError.message);
+      }
+
+      // Place TP as limit order on the order book (if TP price provided)
+      if (takeProfitPrice) {
         try {
-          await this.client.setTradingStop({
+          const tpSide = side === "LONG" ? "Sell" : "Buy";
+          await this.client.placeOrder({
             symbol,
-            positionIdx: 0, // One-way mode
-            takeProfit: takeProfitPrice?.toFixed(countDecimals(parseFloat(instrumentInfo.tickSize))),
-            stopLoss: stopLossPrice?.toFixed(countDecimals(parseFloat(instrumentInfo.tickSize))),
+            side: tpSide,
+            orderType: "Limit",
+            qty: roundedSize.toFixed(countDecimals(qtyStep)),
+            price: takeProfitPrice.toFixed(pricePrecision),
+            positionIdx, // Hedge mode: 1=Long, 2=Short
+            reduceOnly: true,
           });
-
-          this.addLog("success", "TP/SL Set", `${symbol} TP=${takeProfitPrice || 'none'}, SL=${stopLossPrice || 'none'}`);
-        } catch (tpslError: any) {
-          this.addLog("error", "TP/SL Failed", tpslError.message);
+          this.addLog("success", "TP Limit Order", `${symbol} ${side} TP limit @ ${takeProfitPrice.toFixed(2)}`);
+        } catch (tpError: any) {
+          this.addLog("error", "TP Order Failed", tpError.message);
         }
       }
     } catch (error: any) {
@@ -269,22 +313,162 @@ class BybitMirrorService {
   }
 
   /**
+   * Mirror a DCA (Dollar Cost Average) entry - adding to an existing position
+   */
+  async mirrorDca(params: MirrorDcaParams): Promise<void> {
+    if (!this.isEnabled() || !this.client) {
+      return;
+    }
+
+    const {
+      asterPositionId,
+      symbol,
+      side,
+      additionalSize,
+      dcaPrice,
+      newTotalSize,
+      newAvgEntry,
+    } = params;
+
+    this.addLog("info", "DCA Started", `${side} ${symbol} +${additionalSize.toFixed(4)} @ ${dcaPrice.toFixed(2)}`);
+
+    try {
+      // Get instrument info for precision
+      const instrumentInfo = await this.client.getInstrumentInfo(symbol);
+      const qtyStep = parseFloat(instrumentInfo.qtyStep);
+      const minQty = parseFloat(instrumentInfo.minOrderQty);
+
+      // Calculate adjusted size based on multiplier
+      const multiplier = this.getPositionSizeMultiplier();
+      const adjustedSize = additionalSize * multiplier;
+
+      // Round size to valid step
+      let roundedSize = Math.floor(adjustedSize / qtyStep) * qtyStep;
+      if (roundedSize < minQty) {
+        this.addLog("warning", "DCA Size Adjusted", `Size ${roundedSize.toFixed(4)} below minimum ${minQty}, using minimum`);
+        roundedSize = minQty;
+      }
+
+      // Place the DCA order (same direction as existing position)
+      const orderSide = side === "LONG" ? "Buy" : "Sell";
+      const positionIdx = side === "LONG" ? 1 : 2; // Hedge mode
+
+      const orderResult = await this.client.placeOrder({
+        symbol,
+        side: orderSide,
+        orderType: "Market",
+        qty: roundedSize.toFixed(countDecimals(qtyStep)),
+        positionIdx,
+      });
+
+      this.addLog("success", "DCA Executed", `${side} ${symbol} +${roundedSize.toFixed(4)} orderId=${orderResult.orderId}`);
+
+      // Update mirror position record with new size
+      const mirrorPosition = await storage.getBybitMirrorPositionByAsterId(asterPositionId);
+      if (mirrorPosition && mirrorPosition.size) {
+        const currentMirrorSize = parseFloat(mirrorPosition.size);
+        const newMirrorSize = currentMirrorSize + roundedSize;
+        await storage.updateBybitMirrorPositionByAsterId(asterPositionId, {
+          size: newMirrorSize.toString(),
+          entryPrice: newAvgEntry.toString(), // Update to new average entry
+        });
+      }
+
+      // Update TP/SL on Bybit after DCA
+      // Small delay to ensure order is filled
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      const tickSize = parseFloat(instrumentInfo.tickSize);
+      const pricePrecision = countDecimals(tickSize);
+
+      // Get updated Bybit position for new entry and size (hedge mode: filter by side)
+      const bybitPositions = await this.client.getPositions(symbol);
+      const bybitSide = side === "LONG" ? "Buy" : "Sell";
+      const bybitPosition = bybitPositions.find(p =>
+        p.symbol === symbol && parseFloat(p.size) > 0 && p.side === bybitSide
+      );
+
+      if (bybitPosition) {
+        const bybitEntryPrice = parseFloat(bybitPosition.avgPrice || bybitPosition.entryPrice || newAvgEntry.toString());
+        const bybitSize = parseFloat(bybitPosition.size);
+
+        // Calculate 4% SL from new entry price (always, regardless of AsterDex SL)
+        const slPercent = this.getFixedSlPercent();
+        const calculatedSlPrice = side === "LONG"
+          ? bybitEntryPrice * (1 - slPercent / 100)
+          : bybitEntryPrice * (1 + slPercent / 100);
+
+        // Set SL using trading stop (hedge mode)
+        try {
+          await this.client.setTradingStop({
+            symbol,
+            positionIdx, // Hedge mode: 1=Long, 2=Short
+            stopLoss: calculatedSlPrice.toFixed(pricePrecision),
+          });
+          this.addLog("success", "DCA SL Updated", `${symbol} SL=${calculatedSlPrice.toFixed(2)} (${slPercent}%)`);
+        } catch (slError: any) {
+          this.addLog("warning", "DCA SL Warning", `${symbol} - ${slError.message}`);
+        }
+
+        // Cancel existing TP limit orders and place new one with updated size
+        if (params.takeProfitPrice) {
+          try {
+            const openOrders = await this.client.getOpenOrders(symbol);
+            const tpSide = side === "LONG" ? "Sell" : "Buy";
+            const existingTpOrders = openOrders.filter(o =>
+              o.symbol === symbol &&
+              o.side === tpSide &&
+              o.orderType === "Limit" &&
+              o.reduceOnly === true
+            );
+            for (const order of existingTpOrders) {
+              await this.client.cancelOrder(symbol, order.orderId);
+            }
+
+            // Place new TP limit order with full position size (hedge mode)
+            await this.client.placeOrder({
+              symbol,
+              side: tpSide,
+              orderType: "Limit",
+              qty: bybitSize.toFixed(countDecimals(qtyStep)),
+              price: params.takeProfitPrice.toFixed(pricePrecision),
+              positionIdx, // Hedge mode: 1=Long, 2=Short
+              reduceOnly: true,
+            });
+            this.addLog("success", "DCA TP Updated", `${symbol} TP limit @ ${params.takeProfitPrice.toFixed(2)}`);
+          } catch (tpError: any) {
+            this.addLog("warning", "DCA TP Warning", `${symbol} - ${tpError.message}`);
+          }
+        }
+      }
+    } catch (error: any) {
+      this.addLog("error", "DCA Failed", `${symbol} - ${error.message}`);
+    }
+  }
+
+  /**
    * Mirror TP/SL orders for an existing position
+   * Note: SL is always 4% from Bybit position entry (ignores AsterDex SL)
+   * TP is placed as limit order on the book
    */
   async mirrorTpSlOrders(params: MirrorTpSlParams): Promise<void> {
     if (!this.isEnabled() || !this.client) {
       return;
     }
 
-    const { asterPositionId, symbol, positionSide, quantity, takeProfitPrice, stopLossPrice } = params;
+    const { asterPositionId, symbol, positionSide, quantity, takeProfitPrice } = params;
 
-    this.addLog("info", "Setting TP/SL", `${symbol} TP=${takeProfitPrice.toFixed(2)}, SL=${stopLossPrice.toFixed(2)}`);
+    this.addLog("info", "Setting TP/SL", `${symbol} ${positionSide} TP=${takeProfitPrice.toFixed(2)}`);
+
+    // Hedge mode: positionIdx 1=Long, 2=Short
+    const positionIdx = positionSide === "LONG" ? 1 : 2;
 
     try {
-      // Check if there's an open position on Bybit for this symbol
+      // Check if there's an open position on Bybit for this symbol (hedge mode: filter by side)
       const bybitPositions = await this.client.getPositions(symbol);
+      const bybitSide = positionSide === "LONG" ? "Buy" : "Sell";
       const bybitPosition = bybitPositions.find(p =>
-        p.symbol === symbol && parseFloat(p.size) > 0
+        p.symbol === symbol && parseFloat(p.size) > 0 && p.side === bybitSide
       );
 
       if (!bybitPosition) {
@@ -295,13 +479,63 @@ class BybitMirrorService {
       // Get instrument info for precision
       const instrumentInfo = await this.client.getInstrumentInfo(symbol);
       const tickSize = parseFloat(instrumentInfo.tickSize);
+      const qtyStep = parseFloat(instrumentInfo.qtyStep);
+      const pricePrecision = countDecimals(tickSize);
+      const bybitEntryPrice = parseFloat(bybitPosition.avgPrice || bybitPosition.entryPrice || "0");
+      const bybitSize = parseFloat(bybitPosition.size);
 
-      await this.client.setTradingStop({
-        symbol,
-        positionIdx: 0, // One-way mode
-        takeProfit: takeProfitPrice.toFixed(countDecimals(tickSize)),
-        stopLoss: stopLossPrice.toFixed(countDecimals(tickSize)),
-      });
+      // Calculate 4% SL from Bybit position's entry price (always, regardless of AsterDex SL)
+      const slPercent = this.getFixedSlPercent();
+      const calculatedSlPrice = positionSide === "LONG"
+        ? bybitEntryPrice * (1 - slPercent / 100)
+        : bybitEntryPrice * (1 + slPercent / 100);
+
+      // Set SL using trading stop (conditional order, hedge mode)
+      try {
+        await this.client.setTradingStop({
+          symbol,
+          positionIdx, // Hedge mode: 1=Long, 2=Short
+          stopLoss: calculatedSlPrice.toFixed(pricePrecision),
+        });
+        this.addLog("success", "SL Updated", `${symbol} ${positionSide} SL=${calculatedSlPrice.toFixed(2)} (${slPercent}%)`);
+      } catch (slError: any) {
+        this.addLog("error", "SL Failed", `${symbol} - ${slError.message}`);
+      }
+
+      // Cancel existing TP limit orders for this position before placing new one
+      try {
+        const openOrders = await this.client.getOpenOrders(symbol);
+        const tpSide = positionSide === "LONG" ? "Sell" : "Buy";
+        const existingTpOrders = openOrders.filter(o =>
+          o.symbol === symbol &&
+          o.side === tpSide &&
+          o.orderType === "Limit" &&
+          o.reduceOnly === true
+        );
+        for (const order of existingTpOrders) {
+          await this.client.cancelOrder(symbol, order.orderId);
+          this.addLog("info", "TP Cancelled", `${symbol} old TP order ${order.orderId}`);
+        }
+      } catch (cancelError: any) {
+        // Ignore cancel errors
+      }
+
+      // Place TP as limit order on the order book (hedge mode)
+      try {
+        const tpSide = positionSide === "LONG" ? "Sell" : "Buy";
+        await this.client.placeOrder({
+          symbol,
+          side: tpSide,
+          orderType: "Limit",
+          qty: bybitSize.toFixed(countDecimals(qtyStep)),
+          price: takeProfitPrice.toFixed(pricePrecision),
+          positionIdx, // Hedge mode: 1=Long, 2=Short
+          reduceOnly: true,
+        });
+        this.addLog("success", "TP Limit Order", `${symbol} ${positionSide} TP limit @ ${takeProfitPrice.toFixed(2)}`);
+      } catch (tpError: any) {
+        this.addLog("error", "TP Order Failed", `${symbol} - ${tpError.message}`);
+      }
 
       // Update mirror position record if it exists
       const mirrorPosition = await storage.getBybitMirrorPositionByAsterId(asterPositionId);
@@ -312,7 +546,7 @@ class BybitMirrorService {
         });
       }
 
-      this.addLog("success", "TP/SL Updated", `${symbol} TP=${takeProfitPrice.toFixed(2)}, SL=${stopLossPrice.toFixed(2)}`);
+      this.addLog("success", "TP/SL Updated", `${symbol} TP=${takeProfitPrice.toFixed(2)}, SL=${calculatedSlPrice.toFixed(2)} (${slPercent}%)`);
     } catch (error: any) {
       this.addLog("error", "TP/SL Failed", `${symbol} - ${error.message}`);
     }
@@ -320,6 +554,8 @@ class BybitMirrorService {
 
   /**
    * Sync all existing AsterDex positions to Bybit (for initial setup)
+   * @param positions - Array of positions to sync
+   * @param forceSync - If true, sync even if position appears to be already mirrored
    */
   async syncExistingPositions(positions: Array<{
     id: string;
@@ -330,25 +566,33 @@ class BybitMirrorService {
     leverage: number;
     takeProfitPrice?: string;
     stopLossPrice?: string;
-  }>): Promise<{ synced: number; failed: number }> {
+  }>, forceSync: boolean = false): Promise<{ synced: number; failed: number; skipped: number }> {
     if (!this.isEnabled() || !this.client) {
       this.addLog("warning", "Sync Skipped", "Mirror service not enabled");
-      return { synced: 0, failed: 0 };
+      return { synced: 0, failed: 0, skipped: 0 };
     }
 
-    this.addLog("info", "Sync Started", `Syncing ${positions.length} existing positions to Bybit`);
+    this.addLog("info", "Sync Started", `Syncing ${positions.length} existing positions to Bybit${forceSync ? ' (FORCE)' : ''}`);
 
     let synced = 0;
     let failed = 0;
+    let skipped = 0;
 
     for (const position of positions) {
+      this.addLog("info", "Processing", `${position.symbol} ${position.side} size=${position.currentSize} entry=${position.entryPrice}`);
+
       try {
-        // Check if already mirrored
-        const existing = await storage.getBybitMirrorPositionByAsterId(position.id);
-        if (existing && existing.status === "open") {
-          this.addLog("info", "Sync Skipped", `${position.symbol} already mirrored`);
-          continue;
+        // Check if already mirrored (skip check if forceSync)
+        if (!forceSync) {
+          const existing = await storage.getBybitMirrorPositionByAsterId(position.id);
+          if (existing && existing.status === "open") {
+            this.addLog("info", "Sync Skipped", `${position.symbol} ${position.side} already mirrored`);
+            skipped++;
+            continue;
+          }
         }
+
+        this.addLog("info", "Mirroring", `${position.symbol} ${position.side} - calling mirrorEntry...`);
 
         // Mirror the position
         await this.mirrorEntry({
@@ -364,14 +608,15 @@ class BybitMirrorService {
         });
 
         synced++;
+        this.addLog("success", "Position Synced", `${position.symbol} ${position.side}`);
       } catch (error: any) {
-        this.addLog("error", "Sync Failed", `${position.symbol} - ${error.message}`);
+        this.addLog("error", "Sync Failed", `${position.symbol} ${position.side} - ${error.message}`);
         failed++;
       }
     }
 
-    this.addLog("success", "Sync Complete", `Synced ${synced} positions, ${failed} failed`);
-    return { synced, failed };
+    this.addLog("success", "Sync Complete", `Synced ${synced} positions, ${failed} failed, ${skipped} skipped`);
+    return { synced, failed, skipped };
   }
 
   /**
@@ -399,16 +644,15 @@ class BybitMirrorService {
         return;
       }
 
-      // Get current Bybit position to check size (one-way mode uses positionIdx 0)
+      // Get current Bybit position to check size (hedge mode: filter by side)
       const bybitPositions = await this.client.getPositions(symbol);
+      const bybitSide = side === "LONG" ? "Buy" : "Sell";
       const bybitPosition = bybitPositions.find(
-        (p) => p.symbol === symbol && (p.positionIdx === 0 ||
-          (side === "LONG" && parseFloat(p.size) > 0) ||
-          (side === "SHORT" && parseFloat(p.size) > 0))
+        (p) => p.symbol === symbol && parseFloat(p.size) > 0 && p.side === bybitSide
       );
 
       if (!bybitPosition || parseFloat(bybitPosition.size) === 0) {
-        this.addLog("info", "Position Already Closed", `${symbol} was closed by TP/SL on Bybit`);
+        this.addLog("info", "Position Already Closed", `${symbol} ${side} was closed by TP/SL on Bybit`);
         // Update record as closed (was closed by TP/SL on Bybit)
         await storage.updateBybitMirrorPositionByAsterId(asterPositionId, {
           status: "closed",
@@ -416,14 +660,15 @@ class BybitMirrorService {
         return;
       }
 
-      // Close the position using reduce-only order
+      // Close the position using reduce-only order (hedge mode)
       const closeSide = side === "LONG" ? "Sell" : "Buy";
+      const positionIdx = side === "LONG" ? 1 : 2; // Hedge mode: 1=Long, 2=Short
       const closeResult = await this.client.placeOrder({
         symbol,
         side: closeSide,
         orderType: "Market",
         qty: bybitPosition.size,
-        positionIdx: 0, // One-way mode
+        positionIdx, // Hedge mode
         reduceOnly: true,
       });
 

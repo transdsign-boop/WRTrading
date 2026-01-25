@@ -872,4 +872,9 @@ export class DbStorage implements IStorage {
       .returning();
     return updated;
   }
+
+  async deleteAllBybitMirrorPositions(): Promise<number> {
+    const result = await db.delete(bybitMirrorPositions).returning();
+    return result.length;
+  }
 }

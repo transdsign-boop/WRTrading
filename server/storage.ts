@@ -144,6 +144,7 @@ export interface IStorage {
   createBybitMirrorPosition(position: InsertBybitMirrorPosition): Promise<BybitMirrorPosition>;
   updateBybitMirrorPosition(id: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined>;
   updateBybitMirrorPositionByAsterId(asterPositionId: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined>;
+  deleteAllBybitMirrorPositions(): Promise<number>;
 }
 
 import { DbStorage } from "./db-storage";

@@ -19,6 +19,7 @@ interface BybitMirrorConfig {
   id: string;
   enabled: boolean;
   positionSizeMultiplier: string;
+  fixedSlPercent: string;
 }
 
 interface BybitAccountInfo {
@@ -45,6 +46,7 @@ export function BybitMirrorSettings() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [showApiSecret, setShowApiSecret] = useState(false);
   const [positionSizeMultiplier, setPositionSizeMultiplier] = useState("100");
+  const [fixedSlPercent, setFixedSlPercent] = useState("20");
 
   // Fetch existing credentials
   const { data: credentials, isLoading: credentialsLoading } = useQuery<BybitCredential | null>({
@@ -65,6 +67,7 @@ export function BybitMirrorSettings() {
       const data = await response.json();
       // Update local state when data loads
       setPositionSizeMultiplier((parseFloat(data.positionSizeMultiplier) * 100).toString());
+      setFixedSlPercent(data.fixedSlPercent || "20");
       return data;
     },
   });
@@ -209,7 +212,7 @@ export function BybitMirrorSettings() {
 
   // Update mirror config mutation
   const updateConfigMutation = useMutation({
-    mutationFn: async (config: { enabled?: boolean; positionSizeMultiplier?: string }) => {
+    mutationFn: async (config: { enabled?: boolean; positionSizeMultiplier?: string; fixedSlPercent?: string }) => {
       const response = await fetch("/api/bybit/mirror-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -251,11 +254,22 @@ export function BybitMirrorSettings() {
 
   // Sync existing positions mutation
   const syncPositionsMutation = useMutation({
-    mutationFn: async () => {
-      const response = await fetch("/api/bybit/sync-positions", { method: "POST" });
+    mutationFn: async (force: boolean = false) => {
+      const response = await fetch("/api/bybit/sync-positions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force }),
+      });
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to sync positions");
+        let errorMessage = "Failed to sync positions";
+        try {
+          const error = await response.json();
+          errorMessage = error.message || errorMessage;
+        } catch {
+          // Response wasn't JSON, use status text
+          errorMessage = `Server error: ${response.status} ${response.statusText}`;
+        }
+        throw new Error(errorMessage);
       }
       return response.json();
     },
@@ -263,12 +277,38 @@ export function BybitMirrorSettings() {
       queryClient.invalidateQueries({ queryKey: ["bybit-mirror-logs"] });
       toast({
         title: "Positions Synced",
-        description: `Synced ${data.synced} positions to Bybit${data.failed > 0 ? `, ${data.failed} failed` : ''}`,
+        description: data.message || `Synced ${data.synced} positions to Bybit`,
       });
     },
     onError: (error: Error) => {
       toast({
         title: "Sync Failed",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Reset mirror records mutation
+  const resetMirrorMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/bybit/mirror-positions", { method: "DELETE" });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to reset mirror records");
+      }
+      return response.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["bybit-mirror-logs"] });
+      toast({
+        title: "Mirror Reset",
+        description: data.message,
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Reset Failed",
         description: error.message,
         variant: "destructive",
       });
@@ -282,6 +322,10 @@ export function BybitMirrorSettings() {
   const handleSaveMultiplier = () => {
     const multiplier = (parseFloat(positionSizeMultiplier) / 100).toFixed(2);
     updateConfigMutation.mutate({ positionSizeMultiplier: multiplier });
+  };
+
+  const handleSaveSlPercent = () => {
+    updateConfigMutation.mutate({ fixedSlPercent: fixedSlPercent });
   };
 
   const isLoading = credentialsLoading || configLoading;
@@ -352,25 +396,55 @@ export function BybitMirrorSettings() {
               </Button>
             </div>
             {mirrorConfig?.enabled && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full"
-                onClick={() => syncPositionsMutation.mutate()}
-                disabled={syncPositionsMutation.isPending}
-              >
-                {syncPositionsMutation.isPending ? (
-                  <>
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    Syncing...
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="h-4 w-4 mr-2" />
-                    Sync Existing Positions to Bybit
-                  </>
-                )}
-              </Button>
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => syncPositionsMutation.mutate(false)}
+                    disabled={syncPositionsMutation.isPending || resetMirrorMutation.isPending}
+                  >
+                    {syncPositionsMutation.isPending ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Syncing...
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="h-4 w-4 mr-2" />
+                        Sync Positions
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => syncPositionsMutation.mutate(true)}
+                    disabled={syncPositionsMutation.isPending || resetMirrorMutation.isPending}
+                    title="Force sync all positions even if already mirrored"
+                  >
+                    Force
+                  </Button>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="w-full text-zinc-500"
+                  onClick={() => resetMirrorMutation.mutate()}
+                  disabled={resetMirrorMutation.isPending || syncPositionsMutation.isPending}
+                  title="Clear all mirror tracking records (does NOT close Bybit positions)"
+                >
+                  {resetMirrorMutation.isPending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Resetting...
+                    </>
+                  ) : (
+                    "Reset Mirror Records"
+                  )}
+                </Button>
+              </div>
             )}
           </CardContent>
         )}
@@ -546,6 +620,35 @@ export function BybitMirrorSettings() {
               </div>
               <p className="text-xs text-muted-foreground">
                 100% = same position size as AsterDex. 50% = half the size.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="fixed-sl">Fixed Stop Loss (%)</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="fixed-sl"
+                  type="number"
+                  value={fixedSlPercent}
+                  onChange={(e) => setFixedSlPercent(e.target.value)}
+                  placeholder="20"
+                  className="w-24"
+                  min="1"
+                  max="100"
+                  step="0.5"
+                />
+                <span className="text-sm text-zinc-500">%</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleSaveSlPercent}
+                  disabled={updateConfigMutation.isPending}
+                >
+                  Save
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Stop loss percentage from entry price (ignores AsterDex SL).
               </p>
             </div>
           </CardContent>

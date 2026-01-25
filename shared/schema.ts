@@ -370,6 +370,7 @@ export const bybitMirrorConfig = pgTable("bybit_mirror_config", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   enabled: boolean("enabled").notNull().default(false),
   positionSizeMultiplier: decimal("position_size_multiplier", { precision: 5, scale: 2 }).notNull().default("1.00"),
+  fixedSlPercent: decimal("fixed_sl_percent", { precision: 5, scale: 2 }).notNull().default("20.00"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

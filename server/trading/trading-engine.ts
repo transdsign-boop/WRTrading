@@ -788,6 +788,38 @@ export class TradingEngine {
         `✅ DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`
       );
       errorLogger.logInfo("DCA", `DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`, `Size: $${dcaSize.toFixed(2)}`, signal.symbol, existingPosition.id, this.credentialId);
+
+      // Mirror DCA to Bybit (non-blocking)
+      if (bybitMirrorService.isEnabled()) {
+        // Get updated position for new size and entry
+        const updatedPosition = await storage.getPosition(existingPosition.id);
+        if (updatedPosition) {
+          console.log(`[BybitMirror] Mirroring DCA for ${signal.symbol} ${signal.side}`);
+          const newAvgEntry = parseFloat(updatedPosition.entryPrice);
+
+          // Calculate new TP/SL based on updated entry price
+          const tpPercent = parseFloat(signal.strategyConfig.takeProfitPercent);
+          const slPercent = parseFloat(signal.strategyConfig.stopLossPercent);
+          const takeProfitPrice = signal.side === "LONG"
+            ? newAvgEntry * (1 + tpPercent / 100)
+            : newAvgEntry * (1 - tpPercent / 100);
+          const stopLossPrice = signal.side === "LONG"
+            ? newAvgEntry * (1 - slPercent / 100)
+            : newAvgEntry * (1 + slPercent / 100);
+
+          bybitMirrorService.mirrorDca({
+            asterPositionId: existingPosition.id,
+            symbol: signal.symbol,
+            side: signal.side,
+            additionalSize: orderResult.executedSize ?? (dcaSize / (orderResult.executedPrice ?? signal.entryPrice)),
+            dcaPrice: orderResult.executedPrice ?? signal.entryPrice,
+            newTotalSize: parseFloat(updatedPosition.currentSize),
+            newAvgEntry,
+            takeProfitPrice,
+            stopLossPrice,
+          }).catch(err => console.error('[BybitMirror] DCA mirror failed:', err.message));
+        }
+      }
     } catch (error: any) {
       console.error("Error executing DCA:", error);
       errorLogger.logError("DCA_EXECUTION", "Error executing DCA", error.message, signal?.symbol, existingPosition?.id, this.credentialId);

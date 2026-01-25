@@ -4780,11 +4780,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/bybit/mirror-status", async (req, res) => {
     try {
       const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
-      const status = bybitMirrorService.getStatus();
+      let status = bybitMirrorService.getStatus();
+
+      // Auto-reinitialize if config says enabled but client is not connected
+      if (status.configEnabled && !status.clientConnected) {
+        console.log("[Bybit] Config enabled but client disconnected - attempting reinitialize");
+        await bybitMirrorService.initialize();
+        status = bybitMirrorService.getStatus();
+      }
+
       console.log("[Bybit] Mirror status:", status);
       res.json(status);
     } catch (error: any) {
       console.error("Error fetching Bybit mirror status:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/bybit/reinitialize - Force reinitialize mirror service
+  app.post("/api/bybit/reinitialize", async (req, res) => {
+    try {
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+      console.log("[Bybit] Force reinitializing mirror service");
+      await bybitMirrorService.initialize();
+      const status = bybitMirrorService.getStatus();
+      console.log("[Bybit] Reinitialize complete, status:", status);
+      res.json({ success: true, status });
+    } catch (error: any) {
+      console.error("Error reinitializing Bybit mirror service:", error);
       res.status(500).json({ message: error.message });
     }
   });

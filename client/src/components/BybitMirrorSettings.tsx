@@ -315,6 +315,37 @@ export function BybitMirrorSettings() {
     },
   });
 
+  // Reconnect/reinitialize mutation
+  const reconnectMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/bybit/reinitialize", { method: "POST" });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to reconnect");
+      }
+      return response.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["bybit-mirror-status"] });
+      queryClient.invalidateQueries({ queryKey: ["bybit-mirror-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["bybit-account"] });
+      toast({
+        title: data.status?.clientConnected ? "Reconnected" : "Reconnection Failed",
+        description: data.status?.clientConnected
+          ? "Bybit mirror service is now connected"
+          : "Could not connect to Bybit. Check your credentials.",
+        variant: data.status?.clientConnected ? "default" : "destructive",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Reconnect Failed",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleToggleMirror = (enabled: boolean) => {
     updateConfigMutation.mutate({ enabled });
   };
@@ -674,6 +705,21 @@ export function BybitMirrorSettings() {
                     <span className={`px-2 py-0.5 rounded ${mirrorStatus.enabled ? 'bg-lime-500/10 text-lime-400' : 'bg-zinc-500/10 text-zinc-400'}`}>
                       {mirrorStatus.enabled ? 'Mirroring Active' : 'Mirroring Inactive'}
                     </span>
+                    {!mirrorStatus.clientConnected && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-xs"
+                        onClick={() => reconnectMutation.mutate()}
+                        disabled={reconnectMutation.isPending}
+                      >
+                        {reconnectMutation.isPending ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          "Reconnect"
+                        )}
+                      </Button>
+                    )}
                   </div>
                 )}
               </div>

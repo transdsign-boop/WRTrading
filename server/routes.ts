@@ -4837,5 +4837,63 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/bybit/network-test - Test connectivity to Bybit endpoints
+  app.get("/api/bybit/network-test", async (req, res) => {
+    const endpoints = [
+      { name: "Demo", url: "https://api-demo.bybit.com/v5/market/time" },
+      { name: "Testnet", url: "https://api-testnet.bybit.com/v5/market/time" },
+      { name: "Mainnet", url: "https://api.bybit.com/v5/market/time" },
+    ];
+
+    const results: { name: string; url: string; status: string; responseTime?: number; error?: string }[] = [];
+
+    for (const endpoint of endpoints) {
+      const start = Date.now();
+      try {
+        const response = await fetch(endpoint.url);
+        const text = await response.text();
+        const responseTime = Date.now() - start;
+
+        if (text.includes('<!DOCTYPE') || text.includes('<HTML') || text.includes('<html')) {
+          results.push({
+            name: endpoint.name,
+            url: endpoint.url,
+            status: "blocked",
+            responseTime,
+            error: "Received HTML instead of JSON (likely blocked by firewall/proxy)"
+          });
+        } else {
+          try {
+            const data = JSON.parse(text);
+            results.push({
+              name: endpoint.name,
+              url: endpoint.url,
+              status: data.retCode === 0 ? "ok" : "api_error",
+              responseTime,
+              error: data.retCode !== 0 ? `API Error: ${data.retMsg}` : undefined
+            });
+          } catch {
+            results.push({
+              name: endpoint.name,
+              url: endpoint.url,
+              status: "parse_error",
+              responseTime,
+              error: `Invalid JSON: ${text.substring(0, 100)}`
+            });
+          }
+        }
+      } catch (err: any) {
+        results.push({
+          name: endpoint.name,
+          url: endpoint.url,
+          status: "network_error",
+          error: err.message
+        });
+      }
+    }
+
+    res.json({ results, serverTime: new Date().toISOString() });
+  });
+
   return httpServer;
 }

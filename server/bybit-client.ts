@@ -141,7 +141,9 @@ export class BybitClient {
         body,
       });
     } catch (fetchError: any) {
-      throw new Error(`Network error connecting to Bybit: ${fetchError.message}`);
+      console.error(`[Bybit] Fetch error: ${fetchError.message}`);
+      console.error(`[Bybit] URL was: ${url}`);
+      throw new Error(`Network error connecting to Bybit (${this.baseUrl}): ${fetchError.message}`);
     }
 
     // Read response text first
@@ -164,6 +166,18 @@ export class BybitClient {
     try {
       data = JSON.parse(text);
     } catch (parseError: any) {
+      // Check if we got an HTML error page (usually from a firewall/proxy block)
+      if (text.includes('<!DOCTYPE') || text.includes('<HTML') || text.includes('<html')) {
+        // Extract title if possible
+        const titleMatch = text.match(/<TITLE>([^<]+)<\/TITLE>/i);
+        const title = titleMatch ? titleMatch[1] : 'Unknown';
+
+        if (this.baseUrl.includes('api-demo')) {
+          throw new Error(`Bybit Demo API is blocked by network. The deployed environment may not allow access to api-demo.bybit.com. Consider using Bybit Testnet instead, or run the app locally. (Error: ${title})`);
+        } else {
+          throw new Error(`Bybit API blocked by network/firewall. Received HTML error page instead of JSON. (Error: ${title})`);
+        }
+      }
       throw new Error(`Failed to parse Bybit response: ${parseError.message}. Raw: ${text.substring(0, 200)}`);
     }
 

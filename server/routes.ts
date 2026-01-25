@@ -4839,106 +4839,58 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // GET /api/bybit/network-test - Test connectivity to Bybit endpoints
   app.get("/api/bybit/network-test", async (req, res) => {
-    const proxyUrl = process.env.BYBIT_PROXY_URL;
-
     const endpoints = [
-      { name: "Demo (direct)", url: "https://api-demo.bybit.com/v5/market/time" },
-      { name: "Testnet (direct)", url: "https://api-testnet.bybit.com/v5/market/time" },
-      { name: "Mainnet (direct)", url: "https://api.bybit.com/v5/market/time" },
-      { name: "Google (control)", url: "https://www.google.com/robots.txt" },
+      { name: "Demo", url: "https://api-demo.bybit.com/v5/market/time" },
+      { name: "Testnet", url: "https://api-testnet.bybit.com/v5/market/time" },
+      { name: "Mainnet", url: "https://api.bybit.com/v5/market/time" },
     ];
 
-    // Add proxy test if configured (use GET like browser does)
-    if (proxyUrl) {
-      endpoints.push({
-        name: "Demo (via proxy)",
-        url: `${proxyUrl}/?target=https://api-demo.bybit.com&path=/v5/market/time`,
-        isProxy: false, // Use regular GET request like browser
-      } as any);
-    }
+    const results: { name: string; url: string; status: string; responseTime?: number; error?: string }[] = [];
 
-    const results: { name: string; url: string; status: string; responseTime?: number; error?: string; httpStatus?: number; preview?: string }[] = [];
-
-    for (const endpoint of endpoints as any[]) {
+    for (const endpoint of endpoints) {
       const start = Date.now();
       try {
-        let response: Response;
-
-        // Handle proxy requests differently
-        if (endpoint.isProxy) {
-          response = await fetch(endpoint.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              target: endpoint.proxyTarget,
-              path: endpoint.proxyPath,
-              method: 'GET',
-            }),
-          });
-        } else {
-          response = await fetch(endpoint.url, {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (compatible; TradingBot/1.0)',
-            }
-          });
-        }
-
+        const response = await fetch(endpoint.url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TradingBot/1.0)' }
+        });
         const text = await response.text();
         const responseTime = Date.now() - start;
 
-        if (text.includes('<!DOCTYPE') || text.includes('<HTML') || text.includes('<html')) {
-          // Extract title from HTML if possible
-          const titleMatch = text.match(/<title[^>]*>([^<]+)<\/title>/i);
-          const title = titleMatch ? titleMatch[1].trim() : 'Unknown';
-
+        if (text.includes('<!DOCTYPE') || text.includes('<HTML')) {
           results.push({
             name: endpoint.name,
             url: endpoint.url,
             status: "blocked",
-            httpStatus: response.status,
             responseTime,
-            error: `HTML page received: "${title}"`,
-            preview: text.substring(0, 300).replace(/\s+/g, ' ')
+            error: "Blocked by Bybit WAF (HTML error page received)"
           });
         } else {
-          try {
-            const data = JSON.parse(text);
-            results.push({
-              name: endpoint.name,
-              url: endpoint.url,
-              status: "ok",
-              httpStatus: response.status,
-              responseTime,
-              preview: JSON.stringify(data).substring(0, 200)
-            });
-          } catch {
-            results.push({
-              name: endpoint.name,
-              url: endpoint.url,
-              status: response.ok ? "ok_text" : "error",
-              httpStatus: response.status,
-              responseTime,
-              preview: text.substring(0, 200)
-            });
-          }
+          const data = JSON.parse(text);
+          results.push({
+            name: endpoint.name,
+            url: endpoint.url,
+            status: data.retCode === 0 ? "ok" : "api_error",
+            responseTime,
+            error: data.retCode !== 0 ? data.retMsg : undefined
+          });
         }
       } catch (err: any) {
         results.push({
           name: endpoint.name,
           url: endpoint.url,
-          status: "network_error",
+          status: "error",
           error: err.message
         });
       }
     }
 
+    const isBlocked = results.every(r => r.status === "blocked");
+
     res.json({
       results,
       serverTime: new Date().toISOString(),
-      proxyConfigured: !!proxyUrl,
-      proxyUrl: proxyUrl ? proxyUrl.replace(/\/+$/, '') : null,
+      bybitAccessible: !isBlocked,
+      note: isBlocked ? "Bybit API is blocked from this server. Mirroring only works in development mode." : undefined
     });
   });
 

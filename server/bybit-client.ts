@@ -52,7 +52,6 @@ export class BybitClient {
   private baseUrl: string;
   private credentials: BybitCredentials;
   private recvWindow = 5000;
-  private proxyUrl: string | null = null;
 
   constructor(credentials: BybitCredentials) {
     // Trim whitespace from credentials to avoid auth issues
@@ -70,13 +69,7 @@ export class BybitClient {
     } else {
       this.baseUrl = "https://api.bybit.com";
     }
-
-    // Check for proxy URL in environment
-    this.proxyUrl = process.env.BYBIT_PROXY_URL || null;
-    if (this.proxyUrl) {
-      console.log(`[Bybit] Using proxy: ${this.proxyUrl}`);
-    }
-    console.log(`[Bybit] Target URL: ${this.baseUrl}`);
+    console.log(`[Bybit] Using URL: ${this.baseUrl}`);
   }
 
   private createSignature(timestamp: string, params: string): string {
@@ -142,52 +135,11 @@ export class BybitClient {
 
     let response: Response;
     try {
-      // Use proxy if configured
-      if (this.proxyUrl) {
-        console.log(`[Bybit] Routing through proxy: ${this.proxyUrl}`);
-
-        // Build the path with query string for GET requests
-        let targetPath = endpoint;
-        if (method === "GET" && Object.keys(params).length > 0) {
-          targetPath += "?" + new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
-        }
-
-        // For GET requests, use URL parameters (like browser does)
-        // For POST requests, use POST body
-        if (method === "GET") {
-          const proxyGetUrl = `${this.proxyUrl}/?target=${encodeURIComponent(this.baseUrl)}&path=${encodeURIComponent(targetPath)}`;
-          console.log(`[Bybit] Proxy GET URL: ${proxyGetUrl}`);
-
-          response = await fetch(proxyGetUrl, {
-            method: "GET",
-            headers: {
-              // Forward auth headers as query params won't work for authenticated requests
-              // So we need to use POST for authenticated requests
-            },
-          });
-        } else {
-          // POST requests need to go through POST body
-          const proxyBody = {
-            target: this.baseUrl,
-            path: endpoint,
-            method,
-            headers,
-            body: params,
-          };
-
-          response = await fetch(this.proxyUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(proxyBody),
-          });
-        }
-      } else {
-        response = await fetch(url, {
-          method,
-          headers,
-          body,
-        });
-      }
+      response = await fetch(url, {
+        method,
+        headers,
+        body,
+      });
     } catch (fetchError: any) {
       console.error(`[Bybit] Fetch error: ${fetchError.message}`);
       console.error(`[Bybit] URL was: ${url}`);

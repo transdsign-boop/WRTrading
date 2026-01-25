@@ -722,6 +722,12 @@ export function BybitMirrorSettings() {
                     )}
                   </div>
                 )}
+                {mirrorStatus && !mirrorStatus.clientConnected && (
+                  <div className="mt-2 p-2 bg-amber-500/10 border border-amber-500/20 rounded text-xs text-amber-400">
+                    <strong>Note:</strong> Bybit API is blocked from production servers.
+                    Mirroring works in development mode only.
+                  </div>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <Button

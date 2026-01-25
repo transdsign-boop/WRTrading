@@ -52,6 +52,7 @@ export class BybitClient {
   private baseUrl: string;
   private credentials: BybitCredentials;
   private recvWindow = 5000;
+  private proxyUrl: string | null = null;
 
   constructor(credentials: BybitCredentials) {
     // Trim whitespace from credentials to avoid auth issues
@@ -69,7 +70,13 @@ export class BybitClient {
     } else {
       this.baseUrl = "https://api.bybit.com";
     }
-    console.log(`[Bybit] Using URL: ${this.baseUrl}`);
+
+    // Check for proxy URL in environment
+    this.proxyUrl = process.env.BYBIT_PROXY_URL || null;
+    if (this.proxyUrl) {
+      console.log(`[Bybit] Using proxy: ${this.proxyUrl}`);
+    }
+    console.log(`[Bybit] Target URL: ${this.baseUrl}`);
   }
 
   private createSignature(timestamp: string, params: string): string {
@@ -135,11 +142,31 @@ export class BybitClient {
 
     let response: Response;
     try {
-      response = await fetch(url, {
-        method,
-        headers,
-        body,
-      });
+      // Use proxy if configured
+      if (this.proxyUrl) {
+        console.log(`[Bybit] Routing through proxy: ${this.proxyUrl}`);
+        const proxyBody = {
+          target: this.baseUrl,
+          path: endpoint + (method === "GET" && Object.keys(params).length > 0
+            ? "?" + new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString()
+            : ""),
+          method,
+          headers,
+          body: method === "POST" ? params : undefined,
+        };
+
+        response = await fetch(this.proxyUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(proxyBody),
+        });
+      } else {
+        response = await fetch(url, {
+          method,
+          headers,
+          body,
+        });
+      }
     } catch (fetchError: any) {
       console.error(`[Bybit] Fetch error: ${fetchError.message}`);
       console.error(`[Bybit] URL was: ${url}`);

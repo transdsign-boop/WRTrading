@@ -4839,24 +4839,54 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // GET /api/bybit/network-test - Test connectivity to Bybit endpoints
   app.get("/api/bybit/network-test", async (req, res) => {
+    const proxyUrl = process.env.BYBIT_PROXY_URL;
+
     const endpoints = [
-      { name: "Demo", url: "https://api-demo.bybit.com/v5/market/time" },
-      { name: "Testnet", url: "https://api-testnet.bybit.com/v5/market/time" },
-      { name: "Mainnet", url: "https://api.bybit.com/v5/market/time" },
+      { name: "Demo (direct)", url: "https://api-demo.bybit.com/v5/market/time" },
+      { name: "Testnet (direct)", url: "https://api-testnet.bybit.com/v5/market/time" },
+      { name: "Mainnet (direct)", url: "https://api.bybit.com/v5/market/time" },
       { name: "Google (control)", url: "https://www.google.com/robots.txt" },
-      { name: "Binance API", url: "https://api.binance.com/api/v3/time" },
     ];
+
+    // Add proxy test if configured
+    if (proxyUrl) {
+      endpoints.push({
+        name: "Demo (via proxy)",
+        url: proxyUrl,
+        isProxy: true,
+        proxyTarget: "https://api-demo.bybit.com",
+        proxyPath: "/v5/market/time"
+      } as any);
+    }
 
     const results: { name: string; url: string; status: string; responseTime?: number; error?: string; httpStatus?: number; preview?: string }[] = [];
 
-    for (const endpoint of endpoints) {
+    for (const endpoint of endpoints as any[]) {
       const start = Date.now();
       try {
-        const response = await fetch(endpoint.url, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; TradingBot/1.0)',
-          }
-        });
+        let response: Response;
+
+        // Handle proxy requests differently
+        if (endpoint.isProxy) {
+          response = await fetch(endpoint.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              target: endpoint.proxyTarget,
+              path: endpoint.proxyPath,
+              method: 'GET',
+            }),
+          });
+        } else {
+          response = await fetch(endpoint.url, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; TradingBot/1.0)',
+            }
+          });
+        }
+
         const text = await response.text();
         const responseTime = Date.now() - start;
 
@@ -4906,7 +4936,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     }
 
-    res.json({ results, serverTime: new Date().toISOString() });
+    res.json({
+      results,
+      serverTime: new Date().toISOString(),
+      proxyConfigured: !!proxyUrl,
+      proxyUrl: proxyUrl ? proxyUrl.replace(/\/+$/, '') : null,
+    });
   });
 
   return httpServer;

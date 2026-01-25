@@ -24,6 +24,12 @@ import {
   type IncomeHistory,
   type InsertIncomeHistory,
   type UserPreference,
+  type BybitCredential,
+  type InsertBybitCredential,
+  type BybitMirrorConfig,
+  type InsertBybitMirrorConfig,
+  type BybitMirrorPosition,
+  type InsertBybitMirrorPosition,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -121,6 +127,23 @@ export interface IStorage {
   getUserPreferences(): Promise<Record<string, string>>;
   setUserPreference(key: string, value: string): Promise<UserPreference>;
   deleteUserPreference(key: string): Promise<boolean>;
+
+  // Bybit Credentials
+  getBybitCredentials(): Promise<BybitCredential | undefined>;
+  saveBybitCredentials(credential: InsertBybitCredential): Promise<BybitCredential>;
+  updateBybitCredentials(credential: Partial<InsertBybitCredential>): Promise<BybitCredential | undefined>;
+  deleteBybitCredentials(): Promise<boolean>;
+
+  // Bybit Mirror Config
+  getBybitMirrorConfig(): Promise<BybitMirrorConfig | undefined>;
+  upsertBybitMirrorConfig(config: Partial<InsertBybitMirrorConfig>): Promise<BybitMirrorConfig>;
+
+  // Bybit Mirror Positions
+  getBybitMirrorPositions(status?: string): Promise<BybitMirrorPosition[]>;
+  getBybitMirrorPositionByAsterId(asterPositionId: string): Promise<BybitMirrorPosition | undefined>;
+  createBybitMirrorPosition(position: InsertBybitMirrorPosition): Promise<BybitMirrorPosition>;
+  updateBybitMirrorPosition(id: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined>;
+  updateBybitMirrorPositionByAsterId(asterPositionId: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined>;
 }
 
 import { DbStorage } from "./db-storage";

@@ -100,7 +100,9 @@
       "Bash(ls:*)",
       "Bash(grep:*)",
       "Bash(find:*)",
-      "Bash(sleep 3 timeout 5 curl -s \"http://localhost:5000/api/trading/positions?status=CLOSED&limit=10\")"
+      "Bash(sleep 3 timeout 5 curl -s \"http://localhost:5000/api/trading/positions?status=CLOSED&limit=10\")",
+      "WebFetch(domain:bybit-exchange.github.io)",
+      "WebFetch(domain:www.npmjs.com)"
     ],
     "deny": [],
     "ask": []

@@ -2,6 +2,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { errorLogger } from "./error-logger";
+import { bybitMirrorService } from "./trading/bybit-mirror-service";
 
 const app = express();
 
@@ -49,6 +50,9 @@ app.use((req, res, next) => {
 
 (async () => {
   const server = await registerRoutes(app);
+
+  // Initialize Bybit mirror service
+  await bybitMirrorService.initialize();
 
   // Global error handler middleware
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {

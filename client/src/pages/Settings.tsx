@@ -1,5 +1,6 @@
 import { StrategyConfig } from "@/components/trading/StrategyConfig";
 import { ApiKeyForm } from "@/components/ApiKeyForm";
+import { BybitMirrorSettings } from "@/components/BybitMirrorSettings";
 import { ConnectionStatus } from "@/components/ConnectionStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -50,7 +51,7 @@ interface SavedConfig {
 }
 
 export default function Settings() {
-  const [activeSection, setActiveSection] = useState<"strategy" | "settings" | "security">("strategy");
+  const [activeSection, setActiveSection] = useState<"strategy" | "settings" | "security" | "bybit">("strategy");
   const [isLoading, setIsLoading] = useState(false);
   const [editingCredential, setEditingCredential] = useState<Credential | null>(null);
   const [editForm, setEditForm] = useState({ name: "", apiKey: "", apiSecret: "" });
@@ -82,6 +83,7 @@ export default function Settings() {
   const sections = [
     { id: "strategy" as const, label: "Strategy Config" },
     { id: "settings" as const, label: "API Settings" },
+    { id: "bybit" as const, label: "Bybit Mirror" },
     { id: "security" as const, label: "Security" },
   ];
 
@@ -603,6 +605,10 @@ export default function Settings() {
               </CardContent>
             </Card>
           </div>
+        )}
+
+        {activeSection === "bybit" && (
+          <BybitMirrorSettings />
         )}
 
         {activeSection === "security" && (

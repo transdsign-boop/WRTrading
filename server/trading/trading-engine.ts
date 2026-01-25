@@ -7,6 +7,7 @@ import { PositionMonitor } from "./position-monitor";
 import { storage } from "../storage";
 import type { AsterClient } from "../aster-client";
 import { errorLogger } from "../error-logger";
+import { bybitMirrorService } from "./bybit-mirror-service";
 import type WebSocket from "ws";
 
 export class TradingEngine {
@@ -211,6 +212,16 @@ export class TradingEngine {
               asterOrderId: null,
               status: "executed" as const,
             }, this.credentialId!);
+
+            // Mirror close to Bybit (non-blocking) - position closed on AsterDex via TP/SL
+            if (bybitMirrorService.isEnabled()) {
+              bybitMirrorService.mirrorClose({
+                asterPositionId: dbPos.id,
+                symbol: dbPos.symbol,
+                side: dbPos.side as "LONG" | "SHORT",
+                reason: closeReason,
+              }).catch(err => console.error('[BybitMirror] Close failed:', err.message));
+            }
 
             console.log(`   ✅ Closed in DB - ${closeReason} - P&L: $${pnlData.unrealizedPnl.toFixed(2)}`);
             syncedCount++;
@@ -660,6 +671,23 @@ export class TradingEngine {
         `✅ Position opened: ${position.id} - ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`
       );
       errorLogger.logInfo("POSITION", `Position opened: ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`, undefined, signal.symbol, position.id, this.credentialId);
+
+      // Mirror to Bybit (non-blocking)
+      console.log(`[BybitMirror] Checking if enabled: ${bybitMirrorService.isEnabled()}`);
+      if (bybitMirrorService.isEnabled()) {
+        console.log(`[BybitMirror] Mirroring entry for ${signal.symbol} ${signal.side}`);
+        bybitMirrorService.mirrorEntry({
+          asterPositionId: position.id,
+          symbol: signal.symbol,
+          side: signal.side,
+          size: parseFloat(position.currentSize),
+          entryPrice: orderResult.executedPrice ?? signal.entryPrice,
+          leverage: signal.leverage,
+          marginType: signal.marginType,
+          takeProfitPrice: signal.takeProfitPrice,
+          stopLossPrice: signal.stopLossPrice,
+        }).catch(err => console.error('[BybitMirror] Entry failed:', err.message));
+      }
 
       // CRITICAL: Update entry time for spacing enforcement (new positions only, not DCA)
       this.lastEntryTime.set(signal.symbol, Date.now());

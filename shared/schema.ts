@@ -354,6 +354,69 @@ export const insertSavedConfigurationSchema = createInsertSchema(savedConfigurat
 export type InsertSavedConfiguration = z.infer<typeof insertSavedConfigurationSchema>;
 export type SavedConfiguration = typeof savedConfigurations.$inferSelect;
 
+// Bybit credentials (global, not per-Aster credential)
+export const bybitCredentials = pgTable("bybit_credentials", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull().default("Bybit"),
+  apiKey: text("api_key").notNull(),
+  apiSecret: text("api_secret").notNull(),
+  testnet: boolean("testnet").notNull().default(false),
+  demo: boolean("demo").notNull().default(false),  // Bybit Demo Trading (api-demo.bybit.com)
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// Bybit mirror configuration
+export const bybitMirrorConfig = pgTable("bybit_mirror_config", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  enabled: boolean("enabled").notNull().default(false),
+  positionSizeMultiplier: decimal("position_size_multiplier", { precision: 5, scale: 2 }).notNull().default("1.00"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Track Bybit order IDs for each Aster position
+export const bybitMirrorPositions = pgTable("bybit_mirror_positions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  asterPositionId: varchar("aster_position_id").notNull(),
+  bybitOrderId: text("bybit_order_id"),
+  bybitTpOrderId: text("bybit_tp_order_id"),
+  bybitSlOrderId: text("bybit_sl_order_id"),
+  symbol: text("symbol").notNull(),
+  side: text("side").notNull(),
+  size: decimal("size", { precision: 20, scale: 8 }),
+  entryPrice: decimal("entry_price", { precision: 20, scale: 8 }),
+  status: text("status").notNull().default("open"), // open, closed, failed
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const insertBybitCredentialSchema = createInsertSchema(bybitCredentials).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertBybitMirrorConfigSchema = createInsertSchema(bybitMirrorConfig).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertBybitMirrorPositionSchema = createInsertSchema(bybitMirrorPositions).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertBybitCredential = z.infer<typeof insertBybitCredentialSchema>;
+export type BybitCredential = typeof bybitCredentials.$inferSelect;
+
+export type InsertBybitMirrorConfig = z.infer<typeof insertBybitMirrorConfigSchema>;
+export type BybitMirrorConfig = typeof bybitMirrorConfig.$inferSelect;
+
+export type InsertBybitMirrorPosition = z.infer<typeof insertBybitMirrorPositionSchema>;
+export type BybitMirrorPosition = typeof bybitMirrorPositions.$inferSelect;
+
 export const insertMomentumAnalysisCacheSchema = createInsertSchema(momentumAnalysisCache).omit({
   id: true,
   analyzedAt: true,

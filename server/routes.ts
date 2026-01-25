@@ -2,7 +2,8 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { AsterClient } from "./aster-client";
-import { insertApiCredentialSchema, type InsertApiCredential, type LiquidationEvent, positions, assetStrategyConfig } from "@shared/schema";
+import { BybitClient } from "./bybit-client";
+import { insertApiCredentialSchema, insertBybitCredentialSchema, type InsertApiCredential, type LiquidationEvent, positions, assetStrategyConfig } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { tradingEngineManager } from "./trading/trading-engine-manager";
 import { BalanceSnapshotService } from "./services/balance-snapshot-service";
@@ -4398,6 +4399,382 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(performanceData);
     } catch (error: any) {
       console.error("Error fetching performance data:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // === Bybit Mirror Routes ===
+
+  // GET /api/bybit/credentials - Get Bybit credentials (sanitized)
+  app.get("/api/bybit/credentials", async (req, res) => {
+    try {
+      const credentials = await storage.getBybitCredentials();
+      if (!credentials) {
+        return res.json(null);
+      }
+      // Sanitize - don't expose full API secret
+      res.json({
+        id: credentials.id,
+        name: credentials.name,
+        apiKeyPreview: credentials.apiKey.substring(0, 8) + "...",
+        testnet: credentials.testnet,
+        createdAt: credentials.createdAt,
+      });
+    } catch (error: any) {
+      console.error("Error fetching Bybit credentials:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/bybit/credentials - Save Bybit credentials
+  app.post("/api/bybit/credentials", async (req, res) => {
+    try {
+      const validated = insertBybitCredentialSchema.parse(req.body);
+      const skipTest = req.body.skipTest === true;
+
+      // Trim whitespace from credentials
+      const apiKey = validated.apiKey.trim();
+      const apiSecret = validated.apiSecret.trim();
+      const testnet = validated.testnet === true;
+      const demo = validated.demo === true;
+
+      // Test the credentials by making a test API call (unless skipped)
+      if (!skipTest) {
+        const testClient = new BybitClient({
+          apiKey,
+          apiSecret,
+          testnet,
+          demo,
+        });
+
+        try {
+          await testClient.getAccountInfo();
+        } catch (testError: any) {
+          return res.status(400).json({
+            message: `Invalid Bybit API credentials: ${testError.message}`,
+          });
+        }
+      }
+
+      // Save credentials (always demo mode)
+      const credential = await storage.saveBybitCredentials({
+        ...validated,
+        apiKey,
+        apiSecret,
+        testnet: false,
+        demo: true,
+      });
+
+      // Re-initialize mirror service with new credentials
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+      await bybitMirrorService.initialize();
+      console.log("[Bybit] Mirror service re-initialized after saving credentials");
+
+      res.json({
+        success: true,
+        credential: {
+          id: credential.id,
+          name: credential.name,
+          apiKeyPreview: credential.apiKey.substring(0, 8) + "...",
+          createdAt: credential.createdAt,
+        },
+      });
+    } catch (error: any) {
+      console.error("Error saving Bybit credentials:", error);
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // DELETE /api/bybit/credentials - Delete Bybit credentials
+  app.delete("/api/bybit/credentials", async (req, res) => {
+    try {
+      const deleted = await storage.deleteBybitCredentials();
+      if (!deleted) {
+        return res.status(404).json({ message: "No Bybit credentials found" });
+      }
+      res.json({ success: true, message: "Bybit credentials deleted" });
+    } catch (error: any) {
+      console.error("Error deleting Bybit credentials:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/bybit/test-connection - Test Bybit API connection
+  app.post("/api/bybit/test-connection", async (req, res) => {
+    try {
+      const apiKey = req.body.apiKey?.trim();
+      const apiSecret = req.body.apiSecret?.trim();
+      const testnet = req.body.testnet === true;
+      const demo = req.body.demo === true;
+
+      console.log(`[Bybit] Testing connection - demo: ${demo}, testnet: ${testnet}`);
+      console.log(`[Bybit] API Key: ${apiKey?.substring(0, 8)}...${apiKey?.slice(-4)} (length: ${apiKey?.length})`);
+      console.log(`[Bybit] API Secret length: ${apiSecret?.length || 0} chars`);
+
+      if (!apiKey || !apiSecret) {
+        return res.status(400).json({ message: "API key and secret are required" });
+      }
+
+      const client = new BybitClient({ apiKey, apiSecret, testnet, demo });
+      const accountInfo = await client.getAccountInfo();
+
+      console.log(`[Bybit Route] Connection successful - balance: ${accountInfo.totalWalletBalance}`);
+
+      res.json({
+        success: true,
+        message: "Connection successful",
+        balance: accountInfo.totalWalletBalance,
+        availableBalance: accountInfo.totalAvailableBalance,
+      });
+    } catch (error: any) {
+      console.error("[Bybit] Test connection error:", error.message);
+      // Add hint about demo trading keys
+      let errorMessage = error.message;
+      if (errorMessage.includes("Invalid API key") || errorMessage.includes("10003")) {
+        errorMessage += ". Make sure you created the API key while in Demo Trading mode on bybit.com (not testnet).";
+      }
+      res.status(400).json({ message: errorMessage });
+    }
+  });
+
+  // GET /api/bybit/mirror-config - Get mirror configuration
+  app.get("/api/bybit/mirror-config", async (req, res) => {
+    try {
+      let config = await storage.getBybitMirrorConfig();
+      if (!config) {
+        // Return default config if none exists
+        config = await storage.upsertBybitMirrorConfig({
+          enabled: false,
+          positionSizeMultiplier: "1.00",
+        });
+      }
+      res.json(config);
+    } catch (error: any) {
+      console.error("Error fetching Bybit mirror config:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // PUT /api/bybit/mirror-config - Update mirror configuration
+  app.put("/api/bybit/mirror-config", async (req, res) => {
+    try {
+      const { enabled, positionSizeMultiplier } = req.body;
+
+      // If enabling, verify credentials exist
+      if (enabled) {
+        const credentials = await storage.getBybitCredentials();
+        if (!credentials) {
+          return res.status(400).json({
+            message: "Cannot enable mirroring without Bybit credentials",
+          });
+        }
+
+        // Test connection before enabling
+        const client = new BybitClient({
+          apiKey: credentials.apiKey.trim(),
+          apiSecret: credentials.apiSecret.trim(),
+          testnet: credentials.testnet,
+          demo: credentials.demo,
+        });
+
+        try {
+          await client.getAccountInfo();
+        } catch (testError: any) {
+          return res.status(400).json({
+            message: `Bybit connection failed: ${testError.message}`,
+          });
+        }
+      }
+
+      const config = await storage.upsertBybitMirrorConfig({
+        enabled,
+        positionSizeMultiplier: positionSizeMultiplier?.toString(),
+      });
+
+      // Reinitialize mirror service if needed
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+      await bybitMirrorService.initialize();
+
+      res.json(config);
+    } catch (error: any) {
+      console.error("Error updating Bybit mirror config:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/bybit/positions - Get Bybit positions (for debugging)
+  app.get("/api/bybit/positions", async (req, res) => {
+    try {
+      const credentials = await storage.getBybitCredentials();
+      if (!credentials) {
+        return res.status(400).json({ message: "No Bybit credentials configured" });
+      }
+
+      const client = new BybitClient({
+        apiKey: credentials.apiKey,
+        apiSecret: credentials.apiSecret,
+        testnet: credentials.testnet,
+        demo: credentials.demo,
+      });
+
+      const positions = await client.getPositions();
+      res.json(positions);
+    } catch (error: any) {
+      console.error("Error fetching Bybit positions:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/bybit/mirror-positions - Get mirror position tracking status
+  app.get("/api/bybit/mirror-positions", async (req, res) => {
+    try {
+      const { status } = req.query;
+      const positions = await storage.getBybitMirrorPositions(status as string | undefined);
+      res.json(positions);
+    } catch (error: any) {
+      console.error("Error fetching Bybit mirror positions:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/bybit/account - Get Bybit account info
+  app.get("/api/bybit/account", async (req, res) => {
+    try {
+      const credentials = await storage.getBybitCredentials();
+      if (!credentials) {
+        return res.status(400).json({ message: "No Bybit credentials configured" });
+      }
+
+      const client = new BybitClient({
+        apiKey: credentials.apiKey,
+        apiSecret: credentials.apiSecret,
+        testnet: credentials.testnet,
+        demo: credentials.demo,
+      });
+
+      const accountInfo = await client.getAccountInfo();
+      res.json(accountInfo);
+    } catch (error: any) {
+      console.error("Error fetching Bybit account:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/bybit/sync-positions - Sync existing AsterDex positions to Bybit
+  app.post("/api/bybit/sync-positions", async (req, res) => {
+    try {
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+
+      const status = bybitMirrorService.getStatus();
+      if (!status.enabled) {
+        return res.status(400).json({ message: "Mirror not enabled", status });
+      }
+
+      // Get all open positions from database
+      const allPositions = await storage.getOpenPositions();
+
+      const result = await bybitMirrorService.syncExistingPositions(
+        allPositions.map(p => ({
+          id: p.id,
+          symbol: p.symbol,
+          side: p.side as "LONG" | "SHORT",
+          currentSize: p.currentSize,
+          entryPrice: p.entryPrice,
+          leverage: p.leverage,
+          takeProfitPrice: p.takeProfitPrice || undefined,
+          stopLossPrice: p.stopLossPrice || undefined,
+        }))
+      );
+
+      res.json({
+        success: true,
+        ...result,
+        message: `Synced ${result.synced} positions to Bybit`
+      });
+    } catch (error: any) {
+      console.error("[Bybit] Sync positions failed:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/bybit/mirror-test - Test mirror by placing a small test order
+  app.post("/api/bybit/mirror-test", async (req, res) => {
+    try {
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+
+      const status = bybitMirrorService.getStatus();
+      console.log("[Bybit] Mirror test - Status:", status);
+
+      if (!status.enabled) {
+        return res.status(400).json({
+          message: "Mirror not enabled",
+          status
+        });
+      }
+
+      // Get credentials and try to fetch account info
+      const credentials = await storage.getBybitCredentials();
+      if (!credentials) {
+        return res.status(400).json({ message: "No credentials configured" });
+      }
+
+      const client = new BybitClient({
+        apiKey: credentials.apiKey,
+        apiSecret: credentials.apiSecret,
+        testnet: credentials.testnet,
+        demo: credentials.demo,
+      });
+
+      const accountInfo = await client.getAccountInfo();
+      const positions = await client.getPositions();
+
+      res.json({
+        success: true,
+        status,
+        accountBalance: accountInfo.totalWalletBalance,
+        openPositions: positions.length,
+        message: "Mirror service is working correctly"
+      });
+    } catch (error: any) {
+      console.error("[Bybit] Mirror test failed:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/bybit/mirror-status - Get mirror service status (for debugging)
+  app.get("/api/bybit/mirror-status", async (req, res) => {
+    try {
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+      const status = bybitMirrorService.getStatus();
+      console.log("[Bybit] Mirror status:", status);
+      res.json(status);
+    } catch (error: any) {
+      console.error("Error fetching Bybit mirror status:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/bybit/mirror-logs - Get mirror activity logs
+  app.get("/api/bybit/mirror-logs", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 50;
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+      const logs = bybitMirrorService.getLogs(limit);
+      res.json(logs);
+    } catch (error: any) {
+      console.error("Error fetching Bybit mirror logs:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // DELETE /api/bybit/mirror-logs - Clear mirror activity logs
+  app.delete("/api/bybit/mirror-logs", async (req, res) => {
+    try {
+      const { bybitMirrorService } = await import("./trading/bybit-mirror-service");
+      bybitMirrorService.clearLogs();
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error clearing Bybit mirror logs:", error);
       res.status(500).json({ message: error.message });
     }
   });

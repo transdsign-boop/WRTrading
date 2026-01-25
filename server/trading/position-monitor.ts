@@ -6,6 +6,7 @@ import { storage } from "../storage";
 import type { PositionWithPnL } from "./types";
 import type { AsterClient } from "../aster-client";
 import { errorLogger } from "../error-logger";
+import { bybitMirrorService } from "./bybit-mirror-service";
 
 export class PositionMonitor {
   private monitorInterval: NodeJS.Timeout | null = null;
@@ -495,6 +496,19 @@ export class PositionMonitor {
         });
 
         console.log(`✅ TP/SL orders placed for ${position.symbol}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
+
+        // Mirror TP/SL to Bybit
+        if (bybitMirrorService.isEnabled()) {
+          console.log(`[BybitMirror] Mirroring TP/SL update for ${position.symbol}`);
+          bybitMirrorService.mirrorTpSlOrders({
+            asterPositionId: position.id,
+            symbol: position.symbol,
+            positionSide: side,
+            quantity: livePositionSize,
+            takeProfitPrice,
+            stopLossPrice,
+          }).catch(err => console.error('[BybitMirror] TP/SL mirror failed:', err.message));
+        }
       } catch (error: any) {
         // Position closed while we were processing - this is expected
         if (error.message.includes("no longer exists on exchange")) {
@@ -591,6 +605,16 @@ export class PositionMonitor {
       console.log(
         `📊 Position ${position.id} closed: ${reason}, P&L: $${realizedPnl.toFixed(2)} (${position.unrealizedPnlPercent.toFixed(2)}%)`
       );
+
+      // Mirror close to Bybit (non-blocking)
+      if (bybitMirrorService.isEnabled()) {
+        bybitMirrorService.mirrorClose({
+          asterPositionId: position.id,
+          symbol: position.symbol,
+          side: position.side as "LONG" | "SHORT",
+          reason,
+        }).catch(err => console.error('[BybitMirror] Close failed:', err.message));
+      }
     } catch (error: any) {
       console.error(`Error closing position ${position.id}:`, error);
       errorLogger.logError("POSITION_MONITOR", "Error closing position", error.message, position.symbol, position.id, this.credentialId);
@@ -798,6 +822,22 @@ export class PositionMonitor {
           created++;
           console.log(`✅ Created DB record for ${exPos.symbol} ${side} (IMPORTED)`);
 
+          // Mirror to Bybit for imported positions
+          if (bybitMirrorService.isEnabled()) {
+            console.log(`[BybitMirror] Mirroring imported position ${exPos.symbol} ${side}`);
+            bybitMirrorService.mirrorEntry({
+              asterPositionId: newPosition.id,
+              symbol: exPos.symbol,
+              side: side as "LONG" | "SHORT",
+              size: Math.abs(size),
+              entryPrice: entryPrice,
+              leverage: parseInt(exPos.leverage),
+              marginType: "isolated",
+              takeProfitPrice: tpPrice,
+              stopLossPrice: slPrice,
+            }).catch(err => console.error('[BybitMirror] Import mirror failed:', err.message));
+          }
+
           // Immediately place TP/SL orders for the imported position
           if (this.orderExecutor) {
             try {
@@ -1003,6 +1043,17 @@ export class PositionMonitor {
             console.log(
               `✅ Position ${dbPos.symbol} ${dbPos.side} synced as closed - ${closeResult.reason} @ $${executionPrice.toFixed(4)} - P&L: $${realizedPnl.toFixed(2)}`
             );
+
+            // Mirror close to Bybit
+            if (bybitMirrorService.isEnabled()) {
+              console.log(`[BybitMirror] Mirroring synced close for ${dbPos.symbol} ${dbPos.side}`);
+              bybitMirrorService.mirrorClose({
+                asterPositionId: dbPos.id,
+                symbol: dbPos.symbol,
+                side: dbPos.side as "LONG" | "SHORT",
+                reason: closeReason,
+              }).catch(err => console.error('[BybitMirror] Sync close mirror failed:', err.message));
+            }
           }
 
           // Remove from closing set after successful close
@@ -1843,6 +1894,19 @@ export class PositionMonitor {
         });
 
         console.log(`   ✅ Updated TP/SL orders for ${position.symbol} ${position.side}`);
+
+        // Mirror TP/SL to Bybit
+        if (bybitMirrorService.isEnabled()) {
+          console.log(`[BybitMirror] Mirroring TP/SL update for ${position.symbol}`);
+          bybitMirrorService.mirrorTpSlOrders({
+            asterPositionId: position.id,
+            symbol: position.symbol,
+            positionSide: side,
+            quantity: livePositionSize,
+            takeProfitPrice,
+            stopLossPrice,
+          }).catch(err => console.error('[BybitMirror] TP/SL mirror failed:', err.message));
+        }
       }
 
       console.log(`✅ TP/SL update complete for ${symbol}`);

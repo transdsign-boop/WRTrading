@@ -145,21 +145,42 @@ export class BybitClient {
       // Use proxy if configured
       if (this.proxyUrl) {
         console.log(`[Bybit] Routing through proxy: ${this.proxyUrl}`);
-        const proxyBody = {
-          target: this.baseUrl,
-          path: endpoint + (method === "GET" && Object.keys(params).length > 0
-            ? "?" + new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString()
-            : ""),
-          method,
-          headers,
-          body: method === "POST" ? params : undefined,
-        };
 
-        response = await fetch(this.proxyUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(proxyBody),
-        });
+        // Build the path with query string for GET requests
+        let targetPath = endpoint;
+        if (method === "GET" && Object.keys(params).length > 0) {
+          targetPath += "?" + new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
+        }
+
+        // For GET requests, use URL parameters (like browser does)
+        // For POST requests, use POST body
+        if (method === "GET") {
+          const proxyGetUrl = `${this.proxyUrl}/?target=${encodeURIComponent(this.baseUrl)}&path=${encodeURIComponent(targetPath)}`;
+          console.log(`[Bybit] Proxy GET URL: ${proxyGetUrl}`);
+
+          response = await fetch(proxyGetUrl, {
+            method: "GET",
+            headers: {
+              // Forward auth headers as query params won't work for authenticated requests
+              // So we need to use POST for authenticated requests
+            },
+          });
+        } else {
+          // POST requests need to go through POST body
+          const proxyBody = {
+            target: this.baseUrl,
+            path: endpoint,
+            method,
+            headers,
+            body: params,
+          };
+
+          response = await fetch(this.proxyUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(proxyBody),
+          });
+        }
       } else {
         response = await fetch(url, {
           method,

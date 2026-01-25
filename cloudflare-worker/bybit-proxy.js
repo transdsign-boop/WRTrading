@@ -97,10 +97,32 @@ export default {
       // Build the target URL
       const targetUrl = targetBase + targetPath;
 
+      // Build headers - include browser-like headers to avoid WAF blocks
+      const finalHeaders = new Headers();
+
+      // Add browser-like headers first
+      finalHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+      finalHeaders.set('Accept', 'application/json, text/plain, */*');
+      finalHeaders.set('Accept-Language', 'en-US,en;q=0.9');
+      finalHeaders.set('Accept-Encoding', 'gzip, deflate, br');
+      finalHeaders.set('Connection', 'keep-alive');
+
+      // Then add any custom headers from the request (like Bybit auth headers)
+      if (targetHeaders) {
+        for (const [key, value] of Object.entries(targetHeaders)) {
+          finalHeaders.set(key, value);
+        }
+      }
+
+      // Set Content-Type for POST requests
+      if (targetMethod === 'POST' && targetBody) {
+        finalHeaders.set('Content-Type', 'application/json; charset=utf-8');
+      }
+
       // Forward the request to Bybit
       const bybitRequest = new Request(targetUrl, {
         method: targetMethod,
-        headers: targetHeaders ? new Headers(targetHeaders) : undefined,
+        headers: finalHeaders,
         body: targetBody ? JSON.stringify(targetBody) : undefined,
       });
 

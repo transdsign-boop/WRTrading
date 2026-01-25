@@ -4848,14 +4848,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "Google (control)", url: "https://www.google.com/robots.txt" },
     ];
 
-    // Add proxy test if configured
+    // Add proxy test if configured (use GET like browser does)
     if (proxyUrl) {
       endpoints.push({
         name: "Demo (via proxy)",
-        url: proxyUrl,
-        isProxy: true,
-        proxyTarget: "https://api-demo.bybit.com",
-        proxyPath: "/v5/market/time"
+        url: `${proxyUrl}/?target=https://api-demo.bybit.com&path=/v5/market/time`,
+        isProxy: false, // Use regular GET request like browser
       } as any);
     }
 

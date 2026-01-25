@@ -4843,24 +4843,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "Demo", url: "https://api-demo.bybit.com/v5/market/time" },
       { name: "Testnet", url: "https://api-testnet.bybit.com/v5/market/time" },
       { name: "Mainnet", url: "https://api.bybit.com/v5/market/time" },
+      { name: "Google (control)", url: "https://www.google.com/robots.txt" },
+      { name: "Binance API", url: "https://api.binance.com/api/v3/time" },
     ];
 
-    const results: { name: string; url: string; status: string; responseTime?: number; error?: string }[] = [];
+    const results: { name: string; url: string; status: string; responseTime?: number; error?: string; httpStatus?: number; preview?: string }[] = [];
 
     for (const endpoint of endpoints) {
       const start = Date.now();
       try {
-        const response = await fetch(endpoint.url);
+        const response = await fetch(endpoint.url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; TradingBot/1.0)',
+          }
+        });
         const text = await response.text();
         const responseTime = Date.now() - start;
 
         if (text.includes('<!DOCTYPE') || text.includes('<HTML') || text.includes('<html')) {
+          // Extract title from HTML if possible
+          const titleMatch = text.match(/<title[^>]*>([^<]+)<\/title>/i);
+          const title = titleMatch ? titleMatch[1].trim() : 'Unknown';
+
           results.push({
             name: endpoint.name,
             url: endpoint.url,
             status: "blocked",
+            httpStatus: response.status,
             responseTime,
-            error: "Received HTML instead of JSON (likely blocked by firewall/proxy)"
+            error: `HTML page received: "${title}"`,
+            preview: text.substring(0, 300).replace(/\s+/g, ' ')
           });
         } else {
           try {
@@ -4868,17 +4880,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
             results.push({
               name: endpoint.name,
               url: endpoint.url,
-              status: data.retCode === 0 ? "ok" : "api_error",
+              status: "ok",
+              httpStatus: response.status,
               responseTime,
-              error: data.retCode !== 0 ? `API Error: ${data.retMsg}` : undefined
+              preview: JSON.stringify(data).substring(0, 200)
             });
           } catch {
             results.push({
               name: endpoint.name,
               url: endpoint.url,
-              status: "parse_error",
+              status: response.ok ? "ok_text" : "error",
+              httpStatus: response.status,
               responseTime,
-              error: `Invalid JSON: ${text.substring(0, 100)}`
+              preview: text.substring(0, 200)
             });
           }
         }

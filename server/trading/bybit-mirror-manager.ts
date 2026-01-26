@@ -912,15 +912,24 @@ class BybitMirrorManager {
    */
   async reconcileTpOrders(): Promise<void> {
     const enabledInstances = this.getEnabledInstances();
-    if (enabledInstances.length === 0) return;
+    console.log(`\n🔄 ===== BYBIT MIRROR TP/SL RECONCILIATION =====`);
+    console.log(`   Found ${enabledInstances.length} enabled Bybit instance(s)`);
+
+    if (enabledInstances.length === 0) {
+      console.log(`   No enabled instances, skipping reconciliation`);
+      return;
+    }
 
     for (const instance of enabledInstances) {
       try {
+        console.log(`   📍 Processing: ${instance.credentialName} (${instance.bybitCredentialId.slice(0, 8)})`);
         await this.reconcileTpOrdersForInstance(instance);
       } catch (error: any) {
         console.error(`[BybitMirror:${instance.credentialName}] TP reconciliation error:`, error.message);
       }
     }
+
+    console.log(`🔄 ===== BYBIT MIRROR RECONCILIATION COMPLETE =====\n`);
   }
 
   /**
@@ -931,13 +940,19 @@ class BybitMirrorManager {
     const { bybitCredentialId, client, credentialName, config } = instance;
     const fixedSlPercent = parseFloat(config.fixedSlPercent || "20.00");
 
+    console.log(`   [${credentialName}] Starting reconciliation (SL=${fixedSlPercent}%)`);
+
     try {
       // Force time sync
       await client.forceTimeSync();
 
       // Get all open Bybit positions
       const bybitPositions = await client.getPositions();
-      if (bybitPositions.length === 0) return;
+      console.log(`   [${credentialName}] Found ${bybitPositions.length} position(s)`);
+      if (bybitPositions.length === 0) {
+        console.log(`   [${credentialName}] No positions, skipping`);
+        return;
+      }
 
       // Get all mirror position records for this credential
       const mirrorPositions = await storage.getBybitMirrorPositions(bybitCredentialId, "open");
@@ -1007,8 +1022,9 @@ class BybitMirrorManager {
           }
         }
 
-        // If no Aster TP, skip TP check for this position
+        // If no Aster TP, log and skip TP check for this position
         if (!asterTpPrice || asterTpPrice <= 0) {
+          console.log(`   [${credentialName}] ${symbol} ${side}: No Aster TP found (mirrorPos=${!!mirrorPos}), skipping TP placement`);
           continue;
         }
 
@@ -1026,15 +1042,20 @@ class BybitMirrorManager {
 
         let needsNewTp = false;
 
+        console.log(`   [${credentialName}] ${symbol} ${side}: Checking TP (Aster TP=$${asterTpPrice.toFixed(4)}, has existing order=${!!existingTpOrder})`);
+
         if (existingTpOrder) {
           // TP order exists - check if price matches (within 0.1% tolerance)
           const existingTpPrice = parseFloat(existingTpOrder.price);
           const priceDiff = Math.abs(existingTpPrice - asterTpPrice) / asterTpPrice;
+          console.log(`   [${credentialName}] ${symbol} ${side}: Existing TP @ $${existingTpPrice}, diff=${(priceDiff * 100).toFixed(2)}%`);
           if (priceDiff < 0.001) {
             // Price is close enough, no action needed
+            console.log(`   [${credentialName}] ${symbol} ${side}: TP OK (within tolerance)`);
             continue;
           }
           // Price mismatch - cancel and recreate
+          console.log(`   [${credentialName}] ${symbol} ${side}: TP price mismatch, recreating...`);
           try {
             await client.cancelOrder(symbol, existingTpOrder.orderId);
             await this.addLog(bybitCredentialId, "info", "TP Cancelled", `${symbol} ${side} - Price mismatch`);
@@ -1043,6 +1064,7 @@ class BybitMirrorManager {
             // Ignore cancel errors
           }
         } else {
+          console.log(`   [${credentialName}] ${symbol} ${side}: No TP order found, will create one`);
           needsNewTp = true;
         }
 

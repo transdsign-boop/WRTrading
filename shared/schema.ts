@@ -354,7 +354,7 @@ export const insertSavedConfigurationSchema = createInsertSchema(savedConfigurat
 export type InsertSavedConfiguration = z.infer<typeof insertSavedConfigurationSchema>;
 export type SavedConfiguration = typeof savedConfigurations.$inferSelect;
 
-// Bybit credentials (global, not per-Aster credential)
+// Bybit credentials (supports multiple accounts)
 export const bybitCredentials = pgTable("bybit_credentials", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull().default("Bybit"),
@@ -362,22 +362,26 @@ export const bybitCredentials = pgTable("bybit_credentials", {
   apiSecret: text("api_secret").notNull(),
   testnet: boolean("testnet").notNull().default(false),
   demo: boolean("demo").notNull().default(false),  // Bybit Demo Trading (api-demo.bybit.com)
+  isActive: boolean("is_active").notNull().default(true),  // Enable/disable this account
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-// Bybit mirror configuration
+// Bybit mirror configuration (one per Bybit credential)
 export const bybitMirrorConfig = pgTable("bybit_mirror_config", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  bybitCredentialId: varchar("bybit_credential_id").notNull().references(() => bybitCredentials.id, { onDelete: "cascade" }),
   enabled: boolean("enabled").notNull().default(false),
   positionSizeMultiplier: decimal("position_size_multiplier", { precision: 5, scale: 2 }).notNull().default("1.00"),
   fixedSlPercent: decimal("fixed_sl_percent", { precision: 5, scale: 2 }).notNull().default("20.00"),
+  leverage: integer("leverage").notNull().default(1), // Independent leverage for Bybit (1-100)
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-// Track Bybit order IDs for each Aster position
+// Track Bybit order IDs for each Aster position (one per Bybit credential)
 export const bybitMirrorPositions = pgTable("bybit_mirror_positions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  bybitCredentialId: varchar("bybit_credential_id").notNull().references(() => bybitCredentials.id, { onDelete: "cascade" }),
   asterPositionId: varchar("aster_position_id").notNull(),
   bybitOrderId: text("bybit_order_id"),
   bybitTpOrderId: text("bybit_tp_order_id"),
@@ -390,6 +394,16 @@ export const bybitMirrorPositions = pgTable("bybit_mirror_positions", {
   errorMessage: text("error_message"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Bybit mirror activity logs (persisted per credential)
+export const bybitMirrorLogs = pgTable("bybit_mirror_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  bybitCredentialId: varchar("bybit_credential_id").notNull().references(() => bybitCredentials.id, { onDelete: "cascade" }),
+  type: text("type").notNull(), // 'info' | 'success' | 'warning' | 'error'
+  action: text("action").notNull(),
+  details: text("details").notNull(),
+  timestamp: timestamp("timestamp").notNull().defaultNow(),
 });
 
 export const insertBybitCredentialSchema = createInsertSchema(bybitCredentials).omit({
@@ -409,6 +423,11 @@ export const insertBybitMirrorPositionSchema = createInsertSchema(bybitMirrorPos
   updatedAt: true,
 });
 
+export const insertBybitMirrorLogSchema = createInsertSchema(bybitMirrorLogs).omit({
+  id: true,
+  timestamp: true,
+});
+
 export type InsertBybitCredential = z.infer<typeof insertBybitCredentialSchema>;
 export type BybitCredential = typeof bybitCredentials.$inferSelect;
 
@@ -417,6 +436,9 @@ export type BybitMirrorConfig = typeof bybitMirrorConfig.$inferSelect;
 
 export type InsertBybitMirrorPosition = z.infer<typeof insertBybitMirrorPositionSchema>;
 export type BybitMirrorPosition = typeof bybitMirrorPositions.$inferSelect;
+
+export type InsertBybitMirrorLog = z.infer<typeof insertBybitMirrorLogSchema>;
+export type BybitMirrorLog = typeof bybitMirrorLogs.$inferSelect;
 
 export const insertMomentumAnalysisCacheSchema = createInsertSchema(momentumAnalysisCache).omit({
   id: true,

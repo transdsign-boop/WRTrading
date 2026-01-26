@@ -1,0 +1,13 @@
+node_modules
+dist
+.git
+.gitignore
+.replit
+replit.nix
+*.md
+.env
+.env.*
+*.log
+.DS_Store
+keepalive.sh
+start-pm2.sh

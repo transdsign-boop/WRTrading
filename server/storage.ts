@@ -30,6 +30,8 @@ import {
   type InsertBybitMirrorConfig,
   type BybitMirrorPosition,
   type InsertBybitMirrorPosition,
+  type BybitMirrorLog,
+  type InsertBybitMirrorLog,
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -128,23 +130,30 @@ export interface IStorage {
   setUserPreference(key: string, value: string): Promise<UserPreference>;
   deleteUserPreference(key: string): Promise<boolean>;
 
-  // Bybit Credentials
-  getBybitCredentials(): Promise<BybitCredential | undefined>;
-  saveBybitCredentials(credential: InsertBybitCredential): Promise<BybitCredential>;
-  updateBybitCredentials(credential: Partial<InsertBybitCredential>): Promise<BybitCredential | undefined>;
-  deleteBybitCredentials(): Promise<boolean>;
+  // Bybit Credentials (supports multiple accounts)
+  getBybitCredentials(): Promise<BybitCredential[]>;
+  getBybitCredential(id: string): Promise<BybitCredential | undefined>;
+  createBybitCredential(credential: InsertBybitCredential): Promise<BybitCredential>;
+  updateBybitCredential(id: string, credential: Partial<InsertBybitCredential>): Promise<BybitCredential | undefined>;
+  deleteBybitCredential(id: string): Promise<boolean>;
 
-  // Bybit Mirror Config
-  getBybitMirrorConfig(): Promise<BybitMirrorConfig | undefined>;
-  upsertBybitMirrorConfig(config: Partial<InsertBybitMirrorConfig>): Promise<BybitMirrorConfig>;
+  // Bybit Mirror Config (per credential)
+  getBybitMirrorConfig(bybitCredentialId: string): Promise<BybitMirrorConfig | undefined>;
+  getBybitMirrorConfigs(): Promise<BybitMirrorConfig[]>;
+  upsertBybitMirrorConfig(bybitCredentialId: string, config: Partial<Omit<InsertBybitMirrorConfig, 'bybitCredentialId'>>): Promise<BybitMirrorConfig>;
 
-  // Bybit Mirror Positions
-  getBybitMirrorPositions(status?: string): Promise<BybitMirrorPosition[]>;
-  getBybitMirrorPositionByAsterId(asterPositionId: string): Promise<BybitMirrorPosition | undefined>;
+  // Bybit Mirror Positions (per credential)
+  getBybitMirrorPositions(bybitCredentialId?: string, status?: string): Promise<BybitMirrorPosition[]>;
+  getBybitMirrorPositionByAsterId(bybitCredentialId: string, asterPositionId: string): Promise<BybitMirrorPosition | undefined>;
   createBybitMirrorPosition(position: InsertBybitMirrorPosition): Promise<BybitMirrorPosition>;
   updateBybitMirrorPosition(id: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined>;
-  updateBybitMirrorPositionByAsterId(asterPositionId: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined>;
-  deleteAllBybitMirrorPositions(): Promise<number>;
+  updateBybitMirrorPositionByAsterId(bybitCredentialId: string, asterPositionId: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined>;
+  deleteBybitMirrorPositions(bybitCredentialId?: string): Promise<number>;
+
+  // Bybit Mirror Logs (per credential)
+  getBybitMirrorLogs(bybitCredentialId: string, limit?: number): Promise<BybitMirrorLog[]>;
+  createBybitMirrorLog(log: InsertBybitMirrorLog): Promise<BybitMirrorLog>;
+  clearBybitMirrorLogs(bybitCredentialId?: string): Promise<void>;
 }
 
 import { DbStorage } from "./db-storage";

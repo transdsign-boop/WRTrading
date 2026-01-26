@@ -18,7 +18,8 @@ export interface BybitPosition {
   symbol: string;
   side: string; // "Buy" or "Sell"
   size: string;
-  entryPrice: string;
+  avgPrice: string; // Average entry price from Bybit API
+  entryPrice: string; // Mapped from avgPrice for convenience
   markPrice: string;
   unrealisedPnl: string;
   leverage: string;
@@ -53,6 +54,15 @@ export class BybitClient {
   private credentials: BybitCredentials;
   private recvWindow = 5000;
 
+  // Cache the working account type to avoid trying all 3 every time
+  private static cachedAccountType: "UNIFIED" | "CONTRACT" | "SPOT" | null = null;
+
+  // Time offset between local time and Bybit server time (in milliseconds)
+  // Keyed by base URL to handle different servers (demo, testnet, mainnet)
+  private static serverTimeOffsets: Map<string, number> = new Map();
+  private static lastTimeSyncAt: Map<string, number> = new Map();
+  private static timeSyncInProgress: Map<string, Promise<void>> = new Map();
+
   constructor(credentials: BybitCredentials) {
     // Trim whitespace from credentials to avoid auth issues
     this.credentials = {
@@ -72,6 +82,76 @@ export class BybitClient {
     console.log(`[Bybit] Using URL: ${this.baseUrl}`);
   }
 
+  /**
+   * Sync local time with Bybit server time to avoid timestamp errors
+   * Re-syncs every 5 minutes to handle clock drift
+   * Uses per-URL offsets since demo/testnet/mainnet may have different times
+   */
+  private async syncServerTime(force: boolean = false): Promise<void> {
+    const SYNC_INTERVAL = 5 * 60 * 1000; // 5 minutes
+    const now = Date.now();
+    const lastSync = BybitClient.lastTimeSyncAt.get(this.baseUrl) || 0;
+
+    // If we synced recently and not forcing, no need to sync again
+    if (!force && now - lastSync < SYNC_INTERVAL) {
+      return;
+    }
+
+    // If sync is already in progress for this URL, wait for it
+    const existingSync = BybitClient.timeSyncInProgress.get(this.baseUrl);
+    if (existingSync) {
+      await existingSync;
+      return;
+    }
+
+    // Start the sync
+    const syncPromise = (async () => {
+      try {
+        const localTimeBefore = Date.now();
+        const response = await fetch(`${this.baseUrl}/v5/market/time`);
+        const localTimeAfter = Date.now();
+
+        if (!response.ok) {
+          console.warn(`[Bybit] Failed to sync server time: HTTP ${response.status}`);
+          return;
+        }
+
+        const data = await response.json();
+        if (data.retCode === 0 && data.result?.timeSecond) {
+          const serverTime = parseInt(data.result.timeSecond) * 1000; // Convert to ms
+          // Use the midpoint of our request to estimate when the server timestamp was taken
+          const localTimeMidpoint = Math.floor((localTimeBefore + localTimeAfter) / 2);
+          const offset = serverTime - localTimeMidpoint;
+          BybitClient.serverTimeOffsets.set(this.baseUrl, offset);
+          BybitClient.lastTimeSyncAt.set(this.baseUrl, now);
+          console.log(`[Bybit] Time synced with ${this.baseUrl}. Offset: ${offset}ms`);
+        }
+      } catch (error: any) {
+        console.warn(`[Bybit] Failed to sync server time: ${error.message}`);
+      } finally {
+        BybitClient.timeSyncInProgress.delete(this.baseUrl);
+      }
+    })();
+
+    BybitClient.timeSyncInProgress.set(this.baseUrl, syncPromise);
+    await syncPromise;
+  }
+
+  /**
+   * Get the current timestamp adjusted for Bybit server time
+   */
+  private getAdjustedTimestamp(): string {
+    const offset = BybitClient.serverTimeOffsets.get(this.baseUrl) || 0;
+    return (Date.now() + offset).toString();
+  }
+
+  /**
+   * Force an immediate time sync - useful before critical operations
+   */
+  async forceTimeSync(): Promise<void> {
+    await this.syncServerTime(true);
+  }
+
   private createSignature(timestamp: string, params: string): string {
     const signString = timestamp + this.credentials.apiKey + this.recvWindow + params;
     const signature = crypto
@@ -89,7 +169,12 @@ export class BybitClient {
     params: Record<string, any> = {},
     authenticated: boolean = true
   ): Promise<T> {
-    const timestamp = Date.now().toString();
+    // Sync time with Bybit server before making authenticated requests
+    if (authenticated) {
+      await this.syncServerTime();
+    }
+
+    const timestamp = this.getAdjustedTimestamp();
     let url = `${this.baseUrl}${endpoint}`;
     let body: string | undefined;
 
@@ -201,18 +286,14 @@ export class BybitClient {
   }
 
   /**
-   * Test connection and get account info
-   * Tries UNIFIED first, then CONTRACT for compatibility with different account types
+   * Helper to fetch account info for a specific account type
    */
-  async getAccountInfo(): Promise<BybitAccountInfo> {
-    let lastError: Error | null = null;
-
-    // Try UNIFIED account first (newer accounts)
+  private async tryGetAccountInfo(accountType: "UNIFIED" | "CONTRACT" | "SPOT"): Promise<BybitAccountInfo | null> {
     try {
       const result = await this.makeRequest<{ list: Array<{ totalWalletBalance: string; totalAvailableBalance: string; totalMarginBalance: string; totalPerpUPL: string; coin: Array<any> }> }>(
         "/v5/account/wallet-balance",
         "GET",
-        { accountType: "UNIFIED" }
+        { accountType }
       );
 
       const account = result.list?.[0];
@@ -224,67 +305,42 @@ export class BybitClient {
           totalUnrealisedPnl: account.totalPerpUPL || "0",
         };
       }
-    } catch (unifiedError: any) {
-      lastError = unifiedError;
-      // If it's an auth error, don't bother trying CONTRACT
-      if (unifiedError.message.includes("authentication failed") ||
-          unifiedError.message.includes("access denied") ||
-          unifiedError.message.includes("Invalid API")) {
-        throw unifiedError;
+      return null;
+    } catch (error: any) {
+      // Re-throw auth errors immediately
+      if (error.message.includes("authentication failed") ||
+          error.message.includes("access denied") ||
+          error.message.includes("Invalid API")) {
+        throw error;
       }
+      return null;
+    }
+  }
+
+  /**
+   * Test connection and get account info
+   * Uses cached account type for faster subsequent calls
+   */
+  async getAccountInfo(): Promise<BybitAccountInfo> {
+    // If we have a cached account type, try it first
+    if (BybitClient.cachedAccountType) {
+      const result = await this.tryGetAccountInfo(BybitClient.cachedAccountType);
+      if (result) return result;
+      // Cache miss - reset and try all types
+      BybitClient.cachedAccountType = null;
     }
 
-    // Fall back to CONTRACT account (standard futures accounts)
-    try {
-      const result = await this.makeRequest<{ list: Array<{ totalWalletBalance: string; totalAvailableBalance: string; totalMarginBalance: string; totalPerpUPL: string; coin: Array<any> }> }>(
-        "/v5/account/wallet-balance",
-        "GET",
-        { accountType: "CONTRACT" }
-      );
+    // Try each account type in order
+    const accountTypes: Array<"UNIFIED" | "CONTRACT" | "SPOT"> = ["UNIFIED", "CONTRACT", "SPOT"];
 
-      const account = result.list?.[0];
-      if (account) {
-        return {
-          totalWalletBalance: account.totalWalletBalance || "0",
-          totalAvailableBalance: account.totalAvailableBalance || "0",
-          totalMarginBalance: account.totalMarginBalance || "0",
-          totalUnrealisedPnl: account.totalPerpUPL || "0",
-        };
+    for (const accountType of accountTypes) {
+      const result = await this.tryGetAccountInfo(accountType);
+      if (result) {
+        // Cache the working account type
+        BybitClient.cachedAccountType = accountType;
+        console.log(`[Bybit] Cached account type: ${accountType}`);
+        return result;
       }
-    } catch (contractError: any) {
-      lastError = contractError;
-      // If it's an auth error, throw it directly
-      if (contractError.message.includes("authentication failed") ||
-          contractError.message.includes("access denied") ||
-          contractError.message.includes("Invalid API")) {
-        throw contractError;
-      }
-    }
-
-    // Try SPOT account (some demo accounts might use this)
-    try {
-      const result = await this.makeRequest<{ list: Array<{ totalWalletBalance: string; totalAvailableBalance: string; totalMarginBalance: string; totalPerpUPL: string; coin: Array<any> }> }>(
-        "/v5/account/wallet-balance",
-        "GET",
-        { accountType: "SPOT" }
-      );
-
-      const account = result.list?.[0];
-      if (account) {
-        return {
-          totalWalletBalance: account.totalWalletBalance || "0",
-          totalAvailableBalance: account.totalAvailableBalance || "0",
-          totalMarginBalance: account.totalMarginBalance || "0",
-          totalUnrealisedPnl: account.totalPerpUPL || "0",
-        };
-      }
-    } catch (spotError: any) {
-      // Ignore SPOT errors, just use lastError
-    }
-
-    // If we have a specific error, throw it
-    if (lastError) {
-      throw lastError;
     }
 
     throw new Error("No account data returned from Bybit. Please ensure your API key has the correct permissions and your account has funds.");
@@ -308,8 +364,13 @@ export class BybitClient {
       params
     );
 
-    // Filter out positions with size 0
-    return result.list.filter(p => parseFloat(p.size) > 0);
+    // Filter out positions with size 0 and map avgPrice to entryPrice
+    return result.list
+      .filter(p => parseFloat(p.size) > 0)
+      .map(p => ({
+        ...p,
+        entryPrice: p.avgPrice || p.entryPrice, // Bybit returns avgPrice, map to entryPrice
+      }));
   }
 
   /**

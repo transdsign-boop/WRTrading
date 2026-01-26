@@ -2,7 +2,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { errorLogger } from "./error-logger";
-import { bybitMirrorService } from "./trading/bybit-mirror-service";
+import { bybitMirrorManager } from "./trading/bybit-mirror-manager";
 
 const app = express();
 
@@ -51,8 +51,8 @@ app.use((req, res, next) => {
 (async () => {
   const server = await registerRoutes(app);
 
-  // Initialize Bybit mirror service
-  await bybitMirrorService.initialize();
+  // Initialize Bybit mirror manager (multiple accounts)
+  await bybitMirrorManager.initializeAll();
 
   // Global error handler middleware
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
@@ -136,7 +136,7 @@ app.use((req, res, next) => {
 
     // Log startup time for debugging
     const startupTime = new Date().toISOString();
-    console.log(`🚀 Server started at ${startupTime}`);
+    console.log(`Server started at ${startupTime}`);
     errorLogger.logInfo("SERVER_START", `Server started on port ${port}`, startupTime);
 
     // Self-ping keep-alive to prevent Replit from sleeping the app

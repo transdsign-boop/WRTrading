@@ -33,6 +33,8 @@ import {
   type InsertBybitMirrorConfig,
   type BybitMirrorPosition,
   type InsertBybitMirrorPosition,
+  type BybitMirrorLog,
+  type InsertBybitMirrorLog,
   apiCredentials,
   liquidationEvents,
   trades,
@@ -50,6 +52,7 @@ import {
   bybitCredentials,
   bybitMirrorConfig,
   bybitMirrorPositions,
+  bybitMirrorLogs,
 } from "@shared/schema";
 import { eq, desc, sql, and, gte, lte, inArray } from "drizzle-orm";
 import type { IStorage } from "./storage";
@@ -771,44 +774,58 @@ export class DbStorage implements IStorage {
     return result.length > 0;
   }
 
-  // === Bybit Credentials ===
-  async getBybitCredentials(): Promise<BybitCredential | undefined> {
-    const results = await db.select().from(bybitCredentials).limit(1);
+  // === Bybit Credentials (supports multiple accounts) ===
+  async getBybitCredentials(): Promise<BybitCredential[]> {
+    return db.select().from(bybitCredentials).orderBy(desc(bybitCredentials.createdAt));
+  }
+
+  async getBybitCredential(id: string): Promise<BybitCredential | undefined> {
+    const results = await db.select().from(bybitCredentials).where(eq(bybitCredentials.id, id)).limit(1);
     return results[0];
   }
 
-  async saveBybitCredentials(credential: InsertBybitCredential): Promise<BybitCredential> {
-    // Delete existing credentials first (only one global Bybit credential)
-    await db.delete(bybitCredentials);
+  async createBybitCredential(credential: InsertBybitCredential): Promise<BybitCredential> {
     const [created] = await db.insert(bybitCredentials).values(credential).returning();
+    // Also create default mirror config for this credential
+    await db.insert(bybitMirrorConfig).values({
+      bybitCredentialId: created.id,
+      enabled: false,
+      positionSizeMultiplier: "1.00",
+      fixedSlPercent: "20.00",
+    });
     return created;
   }
 
-  async updateBybitCredentials(credential: Partial<InsertBybitCredential>): Promise<BybitCredential | undefined> {
-    const existing = await this.getBybitCredentials();
-    if (!existing) return undefined;
-
+  async updateBybitCredential(id: string, credential: Partial<InsertBybitCredential>): Promise<BybitCredential | undefined> {
     const [updated] = await db
       .update(bybitCredentials)
       .set(credential)
-      .where(eq(bybitCredentials.id, existing.id))
+      .where(eq(bybitCredentials.id, id))
       .returning();
     return updated;
   }
 
-  async deleteBybitCredentials(): Promise<boolean> {
-    const result = await db.delete(bybitCredentials);
+  async deleteBybitCredential(id: string): Promise<boolean> {
+    const result = await db.delete(bybitCredentials).where(eq(bybitCredentials.id, id));
     return result.rowCount ? result.rowCount > 0 : false;
   }
 
-  // === Bybit Mirror Config ===
-  async getBybitMirrorConfig(): Promise<BybitMirrorConfig | undefined> {
-    const results = await db.select().from(bybitMirrorConfig).limit(1);
+  // === Bybit Mirror Config (per credential) ===
+  async getBybitMirrorConfig(bybitCredentialId: string): Promise<BybitMirrorConfig | undefined> {
+    const results = await db
+      .select()
+      .from(bybitMirrorConfig)
+      .where(eq(bybitMirrorConfig.bybitCredentialId, bybitCredentialId))
+      .limit(1);
     return results[0];
   }
 
-  async upsertBybitMirrorConfig(config: Partial<InsertBybitMirrorConfig>): Promise<BybitMirrorConfig> {
-    const existing = await this.getBybitMirrorConfig();
+  async getBybitMirrorConfigs(): Promise<BybitMirrorConfig[]> {
+    return db.select().from(bybitMirrorConfig);
+  }
+
+  async upsertBybitMirrorConfig(bybitCredentialId: string, config: Partial<Omit<InsertBybitMirrorConfig, 'bybitCredentialId'>>): Promise<BybitMirrorConfig> {
+    const existing = await this.getBybitMirrorConfig(bybitCredentialId);
 
     if (existing) {
       const [updated] = await db
@@ -821,18 +838,26 @@ export class DbStorage implements IStorage {
 
     const [created] = await db
       .insert(bybitMirrorConfig)
-      .values({ ...config })
+      .values({ bybitCredentialId, ...config })
       .returning();
     return created;
   }
 
-  // === Bybit Mirror Positions ===
-  async getBybitMirrorPositions(status?: string): Promise<BybitMirrorPosition[]> {
+  // === Bybit Mirror Positions (per credential) ===
+  async getBybitMirrorPositions(bybitCredentialId?: string, status?: string): Promise<BybitMirrorPosition[]> {
+    const conditions = [];
+    if (bybitCredentialId) {
+      conditions.push(eq(bybitMirrorPositions.bybitCredentialId, bybitCredentialId));
+    }
     if (status) {
+      conditions.push(eq(bybitMirrorPositions.status, status));
+    }
+
+    if (conditions.length > 0) {
       return db
         .select()
         .from(bybitMirrorPositions)
-        .where(eq(bybitMirrorPositions.status, status))
+        .where(and(...conditions))
         .orderBy(desc(bybitMirrorPositions.createdAt));
     }
     return db
@@ -841,11 +866,14 @@ export class DbStorage implements IStorage {
       .orderBy(desc(bybitMirrorPositions.createdAt));
   }
 
-  async getBybitMirrorPositionByAsterId(asterPositionId: string): Promise<BybitMirrorPosition | undefined> {
+  async getBybitMirrorPositionByAsterId(bybitCredentialId: string, asterPositionId: string): Promise<BybitMirrorPosition | undefined> {
     const results = await db
       .select()
       .from(bybitMirrorPositions)
-      .where(eq(bybitMirrorPositions.asterPositionId, asterPositionId))
+      .where(and(
+        eq(bybitMirrorPositions.bybitCredentialId, bybitCredentialId),
+        eq(bybitMirrorPositions.asterPositionId, asterPositionId)
+      ))
       .limit(1);
     return results[0];
   }
@@ -864,17 +892,50 @@ export class DbStorage implements IStorage {
     return updated;
   }
 
-  async updateBybitMirrorPositionByAsterId(asterPositionId: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined> {
+  async updateBybitMirrorPositionByAsterId(bybitCredentialId: string, asterPositionId: string, position: Partial<InsertBybitMirrorPosition>): Promise<BybitMirrorPosition | undefined> {
     const [updated] = await db
       .update(bybitMirrorPositions)
       .set({ ...position, updatedAt: sql`NOW()` })
-      .where(eq(bybitMirrorPositions.asterPositionId, asterPositionId))
+      .where(and(
+        eq(bybitMirrorPositions.bybitCredentialId, bybitCredentialId),
+        eq(bybitMirrorPositions.asterPositionId, asterPositionId)
+      ))
       .returning();
     return updated;
   }
 
-  async deleteAllBybitMirrorPositions(): Promise<number> {
+  async deleteBybitMirrorPositions(bybitCredentialId?: string): Promise<number> {
+    if (bybitCredentialId) {
+      const result = await db
+        .delete(bybitMirrorPositions)
+        .where(eq(bybitMirrorPositions.bybitCredentialId, bybitCredentialId))
+        .returning();
+      return result.length;
+    }
     const result = await db.delete(bybitMirrorPositions).returning();
     return result.length;
+  }
+
+  // === Bybit Mirror Logs (per credential) ===
+  async getBybitMirrorLogs(bybitCredentialId: string, limit: number = 50): Promise<BybitMirrorLog[]> {
+    return db
+      .select()
+      .from(bybitMirrorLogs)
+      .where(eq(bybitMirrorLogs.bybitCredentialId, bybitCredentialId))
+      .orderBy(desc(bybitMirrorLogs.timestamp))
+      .limit(limit);
+  }
+
+  async createBybitMirrorLog(log: InsertBybitMirrorLog): Promise<BybitMirrorLog> {
+    const [created] = await db.insert(bybitMirrorLogs).values(log).returning();
+    return created;
+  }
+
+  async clearBybitMirrorLogs(bybitCredentialId?: string): Promise<void> {
+    if (bybitCredentialId) {
+      await db.delete(bybitMirrorLogs).where(eq(bybitMirrorLogs.bybitCredentialId, bybitCredentialId));
+    } else {
+      await db.delete(bybitMirrorLogs);
+    }
   }
 }

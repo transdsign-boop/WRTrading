@@ -7,7 +7,7 @@ import { PositionMonitor } from "./position-monitor";
 import { storage } from "../storage";
 import type { AsterClient } from "../aster-client";
 import { errorLogger } from "../error-logger";
-import { bybitMirrorService } from "./bybit-mirror-service";
+import { bybitMirrorManager } from "./bybit-mirror-manager";
 import type WebSocket from "ws";
 
 export class TradingEngine {
@@ -214,8 +214,8 @@ export class TradingEngine {
             }, this.credentialId!);
 
             // Mirror close to Bybit (non-blocking) - position closed on AsterDex via TP/SL
-            if (bybitMirrorService.isEnabled()) {
-              bybitMirrorService.mirrorClose({
+            if (bybitMirrorManager.isAnyEnabled()) {
+              bybitMirrorManager.mirrorClose({
                 asterPositionId: dbPos.id,
                 symbol: dbPos.symbol,
                 side: dbPos.side as "LONG" | "SHORT",
@@ -561,7 +561,7 @@ export class TradingEngine {
           }
 
           // Open new position while still holding the lock
-          await this.executeNewPosition(signal);
+          await this.executeNewPosition(signal, totalBalance);
 
           // Only record cooldown for NEW positions, not DCA
           riskManager.recordTrade(symbol);
@@ -641,7 +641,7 @@ export class TradingEngine {
   /**
    * Execute new position
    */
-  private async executeNewPosition(signal: any): Promise<void> {
+  private async executeNewPosition(signal: any, asterAccountBalance?: number): Promise<void> {
     try {
       console.log(`🆕 Opening new position: ${signal.side} ${signal.symbol}`);
 
@@ -672,11 +672,11 @@ export class TradingEngine {
       );
       errorLogger.logInfo("POSITION", `Position opened: ${signal.symbol} ${signal.side} @ $${orderResult.executedPrice}`, undefined, signal.symbol, position.id, this.credentialId);
 
-      // Mirror to Bybit (non-blocking)
-      console.log(`[BybitMirror] Checking if enabled: ${bybitMirrorService.isEnabled()}`);
-      if (bybitMirrorService.isEnabled()) {
+      // Mirror to Bybit (non-blocking) - pass Aster balance for proportional sizing
+      console.log(`[BybitMirror] Checking if enabled: ${bybitMirrorManager.isAnyEnabled()}`);
+      if (bybitMirrorManager.isAnyEnabled()) {
         console.log(`[BybitMirror] Mirroring entry for ${signal.symbol} ${signal.side}`);
-        bybitMirrorService.mirrorEntry({
+        bybitMirrorManager.mirrorEntry({
           asterPositionId: position.id,
           symbol: signal.symbol,
           side: signal.side,
@@ -686,6 +686,7 @@ export class TradingEngine {
           marginType: signal.marginType,
           takeProfitPrice: signal.takeProfitPrice,
           stopLossPrice: signal.stopLossPrice,
+          asterAccountBalance,
         }).catch(err => console.error('[BybitMirror] Entry failed:', err.message));
       }
 
@@ -790,7 +791,7 @@ export class TradingEngine {
       errorLogger.logInfo("DCA", `DCA executed: ${signal.symbol} @ $${orderResult.executedPrice}`, `Size: $${dcaSize.toFixed(2)}`, signal.symbol, existingPosition.id, this.credentialId);
 
       // Mirror DCA to Bybit (non-blocking)
-      if (bybitMirrorService.isEnabled()) {
+      if (bybitMirrorManager.isAnyEnabled()) {
         // Get updated position for new size and entry
         const updatedPosition = await storage.getPosition(existingPosition.id);
         if (updatedPosition) {
@@ -807,7 +808,7 @@ export class TradingEngine {
             ? newAvgEntry * (1 - slPercent / 100)
             : newAvgEntry * (1 + slPercent / 100);
 
-          bybitMirrorService.mirrorDca({
+          bybitMirrorManager.mirrorDca({
             asterPositionId: existingPosition.id,
             symbol: signal.symbol,
             side: signal.side,
@@ -815,8 +816,10 @@ export class TradingEngine {
             dcaPrice: orderResult.executedPrice ?? signal.entryPrice,
             newTotalSize: parseFloat(updatedPosition.currentSize),
             newAvgEntry,
+            leverage: existingPosition.leverage || signal.leverage,
             takeProfitPrice,
             stopLossPrice,
+            asterAccountBalance: totalBalance,
           }).catch(err => console.error('[BybitMirror] DCA mirror failed:', err.message));
         }
       }

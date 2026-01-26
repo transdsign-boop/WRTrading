@@ -6,7 +6,7 @@ import { storage } from "../storage";
 import type { PositionWithPnL } from "./types";
 import type { AsterClient } from "../aster-client";
 import { errorLogger } from "../error-logger";
-import { bybitMirrorService } from "./bybit-mirror-service";
+import { bybitMirrorManager } from "./bybit-mirror-manager";
 
 export class PositionMonitor {
   private monitorInterval: NodeJS.Timeout | null = null;
@@ -498,9 +498,9 @@ export class PositionMonitor {
         console.log(`✅ TP/SL orders placed for ${position.symbol}: TP=${result.takeProfitOrderId}, SL=${result.stopLossOrderId}`);
 
         // Mirror TP/SL to Bybit
-        if (bybitMirrorService.isEnabled()) {
+        if (bybitMirrorManager.isAnyEnabled()) {
           console.log(`[BybitMirror] Mirroring TP/SL update for ${position.symbol}`);
-          bybitMirrorService.mirrorTpSlOrders({
+          bybitMirrorManager.mirrorTpSlOrders({
             asterPositionId: position.id,
             symbol: position.symbol,
             positionSide: side,
@@ -607,8 +607,8 @@ export class PositionMonitor {
       );
 
       // Mirror close to Bybit (non-blocking)
-      if (bybitMirrorService.isEnabled()) {
-        bybitMirrorService.mirrorClose({
+      if (bybitMirrorManager.isAnyEnabled()) {
+        bybitMirrorManager.mirrorClose({
           asterPositionId: position.id,
           symbol: position.symbol,
           side: position.side as "LONG" | "SHORT",
@@ -823,9 +823,17 @@ export class PositionMonitor {
           console.log(`✅ Created DB record for ${exPos.symbol} ${side} (IMPORTED)`);
 
           // Mirror to Bybit for imported positions
-          if (bybitMirrorService.isEnabled()) {
+          if (bybitMirrorManager.isAnyEnabled()) {
             console.log(`[BybitMirror] Mirroring imported position ${exPos.symbol} ${side}`);
-            bybitMirrorService.mirrorEntry({
+            // Get Aster account balance for proportional sizing
+            let asterAccountBalance: number | undefined;
+            try {
+              const accountInfo = await this.asterClient!.getAccountInfo();
+              asterAccountBalance = parseFloat(accountInfo.totalWalletBalance);
+            } catch (e) {
+              console.warn('[BybitMirror] Could not get Aster balance for proportional sizing');
+            }
+            bybitMirrorManager.mirrorEntry({
               asterPositionId: newPosition.id,
               symbol: exPos.symbol,
               side: side as "LONG" | "SHORT",
@@ -835,6 +843,7 @@ export class PositionMonitor {
               marginType: "isolated",
               takeProfitPrice: tpPrice,
               stopLossPrice: slPrice,
+              asterAccountBalance,
             }).catch(err => console.error('[BybitMirror] Import mirror failed:', err.message));
           }
 
@@ -1045,9 +1054,9 @@ export class PositionMonitor {
             );
 
             // Mirror close to Bybit
-            if (bybitMirrorService.isEnabled()) {
+            if (bybitMirrorManager.isAnyEnabled()) {
               console.log(`[BybitMirror] Mirroring synced close for ${dbPos.symbol} ${dbPos.side}`);
-              bybitMirrorService.mirrorClose({
+              bybitMirrorManager.mirrorClose({
                 asterPositionId: dbPos.id,
                 symbol: dbPos.symbol,
                 side: dbPos.side as "LONG" | "SHORT",
@@ -1896,9 +1905,9 @@ export class PositionMonitor {
         console.log(`   ✅ Updated TP/SL orders for ${position.symbol} ${position.side}`);
 
         // Mirror TP/SL to Bybit
-        if (bybitMirrorService.isEnabled()) {
+        if (bybitMirrorManager.isAnyEnabled()) {
           console.log(`[BybitMirror] Mirroring TP/SL update for ${position.symbol}`);
-          bybitMirrorService.mirrorTpSlOrders({
+          bybitMirrorManager.mirrorTpSlOrders({
             asterPositionId: position.id,
             symbol: position.symbol,
             positionSide: side,

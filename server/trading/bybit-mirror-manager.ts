@@ -435,24 +435,10 @@ class BybitMirrorManager {
         await this.addLog(bybitCredentialId, "error", "SL Failed", slError.message);
       }
 
-      // Place TP as limit order
-      if (takeProfitPrice) {
-        try {
-          const tpSide = side === "LONG" ? "Sell" : "Buy";
-          await client.placeOrder({
-            symbol,
-            side: tpSide,
-            orderType: "Limit",
-            qty: roundedSize.toFixed(countDecimals(qtyStep)),
-            price: takeProfitPrice.toFixed(pricePrecision),
-            positionIdx,
-            reduceOnly: true,
-          });
-          await this.addLog(bybitCredentialId, "success", "TP Limit Order", `${symbol} TP @ ${takeProfitPrice.toFixed(2)}`);
-        } catch (tpError: any) {
-          await this.addLog(bybitCredentialId, "error", "TP Order Failed", tpError.message);
-        }
-      }
+      // NOTE: TP is NOT placed on initial entry because we don't know Bybit's actual fill price yet.
+      // The reconciliation process (runs every 60s) will set TP correctly using Bybit's actual entry price
+      // and Aster's TP percentage. This ensures TP is always based on Bybit's real entry.
+      await this.addLog(bybitCredentialId, "info", "TP Deferred", `${symbol} ${side} - TP will be set by reconciliation using Bybit's fill price`);
     } catch (error: any) {
       await this.addLog(bybitCredentialId, "error", "Entry Failed", `${symbol} - ${error.message}`);
       await storage.createBybitMirrorPosition({
@@ -615,6 +601,12 @@ class BybitMirrorManager {
       const positionIdx = positionSide === "LONG" ? 1 : 2;
       const mirrorQty = parseFloat(mirrorPos.size || "0");
 
+      // Get Bybit's actual position entry price from exchange
+      const bybitPositions = await client.getPositions(symbol);
+      const bybitSide = positionSide === "LONG" ? "Buy" : "Sell";
+      const bybitPosition = bybitPositions.find(p => p.symbol === symbol && p.side === bybitSide && parseFloat(p.size) > 0);
+      const bybitEntryPrice = bybitPosition ? parseFloat(bybitPosition.entryPrice) : parseFloat(mirrorPos.entryPrice || "0");
+
       // Cancel existing TP limit orders
       if (mirrorPos.bybitTpOrderId) {
         try {
@@ -624,12 +616,11 @@ class BybitMirrorManager {
         }
       }
 
-      // Use this account's fixed SL percent
+      // Use this account's fixed SL percent based on Bybit's entry
       const slPercent = parseFloat(config.fixedSlPercent || "20.00");
-      const entryPrice = parseFloat(mirrorPos.entryPrice || "0");
       const calculatedSlPrice = positionSide === "LONG"
-        ? entryPrice * (1 - slPercent / 100)
-        : entryPrice * (1 + slPercent / 100);
+        ? bybitEntryPrice * (1 - slPercent / 100)
+        : bybitEntryPrice * (1 + slPercent / 100);
 
       // Set SL
       await client.setTradingStop({
@@ -638,27 +629,42 @@ class BybitMirrorManager {
         stopLoss: calculatedSlPrice.toFixed(pricePrecision),
       });
 
-      // Place new TP limit order
+      // Calculate TP using Aster's TP percentage but applied to Bybit's entry
       let tpOrderId: string | undefined;
       if (takeProfitPrice > 0) {
-        const tpSide = positionSide === "LONG" ? "Sell" : "Buy";
-        const tpResult = await client.placeOrder({
-          symbol,
-          side: tpSide,
-          orderType: "Limit",
-          qty: mirrorQty.toFixed(countDecimals(qtyStep)),
-          price: takeProfitPrice.toFixed(pricePrecision),
-          positionIdx,
-          reduceOnly: true,
-        });
-        tpOrderId = tpResult.orderId;
+        // Get Aster position to calculate TP percentage
+        const asterPosition = await storage.getPosition(asterPositionId);
+        if (asterPosition) {
+          const asterEntry = parseFloat(asterPosition.entryPrice);
+          const asterTp = parseFloat(asterPosition.takeProfitPrice);
+          if (asterEntry > 0 && asterTp > 0) {
+            // Calculate TP percentage from Aster
+            const tpPercent = Math.abs((asterTp - asterEntry) / asterEntry) * 100;
+            // Apply to Bybit's entry
+            const bybitTpPrice = positionSide === "LONG"
+              ? bybitEntryPrice * (1 + tpPercent / 100)
+              : bybitEntryPrice * (1 - tpPercent / 100);
+
+            const tpSide = positionSide === "LONG" ? "Sell" : "Buy";
+            const tpResult = await client.placeOrder({
+              symbol,
+              side: tpSide,
+              orderType: "Limit",
+              qty: mirrorQty.toFixed(countDecimals(qtyStep)),
+              price: bybitTpPrice.toFixed(pricePrecision),
+              positionIdx,
+              reduceOnly: true,
+            });
+            tpOrderId = tpResult.orderId;
+
+            await this.addLog(bybitCredentialId, "success", "TP/SL Updated", `${symbol} TP=$${bybitTpPrice.toFixed(2)} (${tpPercent.toFixed(2)}% from entry $${bybitEntryPrice.toFixed(2)}) SL=$${calculatedSlPrice.toFixed(2)}`);
+          }
+        }
       }
 
       await storage.updateBybitMirrorPosition(mirrorPos.id, {
         bybitTpOrderId: tpOrderId,
       });
-
-      await this.addLog(bybitCredentialId, "success", "TP/SL Updated", `${symbol} TP=${takeProfitPrice.toFixed(2)} SL=${calculatedSlPrice.toFixed(2)}`);
     } catch (error: any) {
       await this.addLog(bybitCredentialId, "error", "TP/SL Failed", `${symbol} - ${error.message}`);
     }
@@ -1009,24 +1015,37 @@ class BybitMirrorManager {
           await new Promise((resolve) => setTimeout(resolve, 200));
         }
 
-        // Find the mirror position record to get Aster TP
+        // Find the mirror position record to get Aster TP percentage
         const mirrorPos = mirrorPositions.find(
           (m) => m.symbol === symbol && m.side === side
         );
 
+        let asterTpPercent: number | null = null;
         let asterTpPrice: number | null = null;
+        let asterEntryPrice: number | null = null;
         if (mirrorPos) {
           const asterPosition = await storage.getPosition(mirrorPos.asterPositionId);
           if (asterPosition && asterPosition.status === "OPEN") {
             asterTpPrice = parseFloat(asterPosition.takeProfitPrice);
+            asterEntryPrice = parseFloat(asterPosition.entryPrice);
+            // Calculate TP percentage from Aster's entry to TP
+            if (asterEntryPrice > 0 && asterTpPrice > 0) {
+              asterTpPercent = Math.abs((asterTpPrice - asterEntryPrice) / asterEntryPrice) * 100;
+            }
           }
         }
 
-        // If no Aster TP, log and skip TP check for this position
-        if (!asterTpPrice || asterTpPrice <= 0) {
+        // If no Aster TP percentage, log and skip TP check for this position
+        if (!asterTpPercent || asterTpPercent <= 0) {
           console.log(`   [${credentialName}] ${symbol} ${side}: No Aster TP found (mirrorPos=${!!mirrorPos}), skipping TP placement`);
           continue;
         }
+
+        // Calculate Bybit TP based on Bybit's entry price using Aster's TP percentage
+        // For LONG: TP is above entry, For SHORT: TP is below entry
+        const bybitTpPrice = side === "LONG"
+          ? entryPrice * (1 + asterTpPercent / 100)
+          : entryPrice * (1 - asterTpPercent / 100);
 
         // Get open orders for this specific symbol
         const openOrders = await client.getOpenOrders(symbol);
@@ -1042,14 +1061,14 @@ class BybitMirrorManager {
 
         let needsNewTp = false;
 
-        console.log(`   [${credentialName}] ${symbol} ${side}: Checking TP (Aster TP=$${asterTpPrice.toFixed(4)}, has existing order=${!!existingTpOrder})`);
+        console.log(`   [${credentialName}] ${symbol} ${side}: Aster TP%=${asterTpPercent.toFixed(2)}%, Bybit entry=$${entryPrice.toFixed(4)} → Bybit TP=$${bybitTpPrice.toFixed(4)}`);
 
         if (existingTpOrder) {
-          // TP order exists - check if price matches (within 0.1% tolerance)
+          // TP order exists - check if price matches (within 0.5% tolerance)
           const existingTpPrice = parseFloat(existingTpOrder.price);
-          const priceDiff = Math.abs(existingTpPrice - asterTpPrice) / asterTpPrice;
+          const priceDiff = Math.abs(existingTpPrice - bybitTpPrice) / bybitTpPrice;
           console.log(`   [${credentialName}] ${symbol} ${side}: Existing TP @ $${existingTpPrice}, diff=${(priceDiff * 100).toFixed(2)}%`);
-          if (priceDiff < 0.001) {
+          if (priceDiff < 0.005) {
             // Price is close enough, no action needed
             console.log(`   [${credentialName}] ${symbol} ${side}: TP OK (within tolerance)`);
             continue;
@@ -1058,7 +1077,7 @@ class BybitMirrorManager {
           console.log(`   [${credentialName}] ${symbol} ${side}: TP price mismatch, recreating...`);
           try {
             await client.cancelOrder(symbol, existingTpOrder.orderId);
-            await this.addLog(bybitCredentialId, "info", "TP Cancelled", `${symbol} ${side} - Price mismatch`);
+            await this.addLog(bybitCredentialId, "info", "TP Cancelled", `${symbol} ${side} - Updating to ${asterTpPercent.toFixed(2)}% from Bybit entry`);
             needsNewTp = true;
           } catch (e) {
             // Ignore cancel errors
@@ -1071,7 +1090,7 @@ class BybitMirrorManager {
         if (needsNewTp) {
           try {
             const tpQty = positionSize.toFixed(qtyPrecision);
-            const tpPrice = asterTpPrice.toFixed(pricePrecision);
+            const tpPrice = bybitTpPrice.toFixed(pricePrecision);
 
             await client.placeOrder({
               symbol,
@@ -1086,14 +1105,14 @@ class BybitMirrorManager {
             await this.addLog(
               bybitCredentialId,
               "success",
-              "TP Restored",
-              `${symbol} ${side} TP @ ${tpPrice} (qty: ${tpQty})`
+              "TP Set",
+              `${symbol} ${side} TP @ ${tpPrice} (${asterTpPercent.toFixed(2)}% from Bybit entry $${entryPrice.toFixed(2)})`
             );
             tpFixed++;
 
             await new Promise((resolve) => setTimeout(resolve, 200));
           } catch (error: any) {
-            await this.addLog(bybitCredentialId, "error", "TP Restore Failed", `${symbol} ${side} - ${error.message}`);
+            await this.addLog(bybitCredentialId, "error", "TP Set Failed", `${symbol} ${side} - ${error.message}`);
           }
         }
       }

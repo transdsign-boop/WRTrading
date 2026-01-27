@@ -152,9 +152,9 @@ export default function Login() {
               onChange={(e) => handleChange(index, e.target.value)}
               onKeyDown={(e) => handleKeyDown(index, e)}
               onPaste={handlePaste}
-              className="w-full h-full bg-transparent text-center text-2xl font-light focus:outline-none text-transparent caret-transparent"
+              className="w-full h-full bg-transparent text-center text-2xl font-light focus:outline-none text-transparent"
               autoComplete="off"
-              style={{ caretColor: 'transparent' }}
+              style={{ caretColor: 'white' }}
             />
             {digit && (
               <div className="absolute w-3 h-3 rounded-full bg-foreground pointer-events-none" />

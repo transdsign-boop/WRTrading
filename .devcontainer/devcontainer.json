@@ -1,0 +1,21 @@
+{
+  "name": "WRTrading",
+  "postStartCommand": "docker compose up -d",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-azuretools.vscode-docker"
+      ]
+    }
+  },
+  "forwardPorts": [5000, 5432],
+  "portsAttributes": {
+    "5000": {
+      "label": "WRTrading App",
+      "onAutoForward": "notify"
+    }
+  }
+}

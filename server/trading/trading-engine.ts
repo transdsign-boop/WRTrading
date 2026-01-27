@@ -912,7 +912,7 @@ export class TradingEngine {
         (data) => this.handleUserDataUpdate(data),
         (error) => {
           console.error("❌ User data stream error:", error);
-          errorLogger.logError("WEBSOCKET", "User data stream error", error.message, undefined, undefined, this.credentialId);
+          errorLogger.logError("WEBSOCKET", "User data stream error", error.message, undefined, undefined, this.credentialId ?? undefined);
 
           // Attempt to reconnect after 5 seconds
           setTimeout(() => {
@@ -1011,7 +1011,7 @@ export class TradingEngine {
       }
     } catch (error: any) {
       console.error("Error handling user data update:", error);
-      errorLogger.logError("WEBSOCKET", "Error handling user data update", error.message, undefined, undefined, this.credentialId);
+      errorLogger.logError("WEBSOCKET", "Error handling user data update", error.message, undefined, undefined, this.credentialId ?? undefined);
     }
   }
 

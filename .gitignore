@@ -19,3 +19,7 @@ nul
 .idea/
 *.swp
 *.swo
+# Local files
+database_backup*.sql
+.claude/settings.local.json
+.vscode/

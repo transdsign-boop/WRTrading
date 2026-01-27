@@ -666,7 +666,12 @@ class BybitMirrorManager {
         bybitTpOrderId: tpOrderId,
       });
     } catch (error: any) {
-      await this.addLog(bybitCredentialId, "error", "TP/SL Failed", `${symbol} - ${error.message}`);
+      // Ignore "not modified" error (34040) - means value was already set correctly
+      if (error.message?.includes("34040")) {
+        console.log(`[BybitMirror] ${symbol} TP/SL already set correctly (not modified)`);
+      } else {
+        await this.addLog(bybitCredentialId, "error", "TP/SL Failed", `${symbol} - ${error.message}`);
+      }
     }
   }
 
@@ -1010,7 +1015,10 @@ class BybitMirrorManager {
             );
             slFixed++;
           } catch (error: any) {
-            await this.addLog(bybitCredentialId, "error", "SL Restore Failed", `${symbol} ${side} - ${error.message}`);
+            // Ignore "not modified" error (34040) - means value was already set correctly
+            if (!error.message?.includes("34040")) {
+              await this.addLog(bybitCredentialId, "error", "SL Restore Failed", `${symbol} ${side} - ${error.message}`);
+            }
           }
           await new Promise((resolve) => setTimeout(resolve, 200));
         }

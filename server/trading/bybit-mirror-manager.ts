@@ -1,7 +1,9 @@
 import crypto from "crypto";
 import { BybitClient } from "../bybit-client";
 import { storage } from "../storage";
-import type { BybitMirrorConfig, BybitCredential, BybitMirrorLog } from "@shared/schema";
+import { signalGenerator } from "./signal-generator";
+import type { BybitMirrorConfig, BybitCredential, BybitMirrorLog, LiquidationEvent, AssetStrategyConfig } from "@shared/schema";
+import type { TradingSignal } from "./types";
 
 export interface MirrorLogEntry {
   id: string;
@@ -90,6 +92,11 @@ class BybitMirrorManager {
   private instances: Map<string, MirrorInstance> = new Map();
   private initialized = false;
   private tpReconciliationInterval: NodeJS.Timeout | null = null;
+
+  // Independent trading state
+  private independentCooldowns: Map<string, Map<string, number>> = new Map(); // credentialId -> symbol -> timestamp
+  private independentProcessingLocks: Map<string, Set<string>> = new Map(); // credentialId -> Set<symbol>
+  private readonly INDEPENDENT_COOLDOWN_MS = 60000; // 1 minute cooldown between independent entries on same symbol
 
   /**
    * Add a log entry for a specific credential
@@ -328,6 +335,17 @@ class BybitMirrorManager {
     }
 
     try {
+      // Check if Bybit already has a position for this symbol/side
+      // (prevents double entries if independent trading already opened one)
+      const existingPositions = await client.getPositions(symbol);
+      const expectedSide = side === "LONG" ? "Buy" : "Sell";
+      const existingPos = existingPositions.find(p => p.symbol === symbol && p.side === expectedSide);
+      if (existingPos) {
+        await this.addLog(bybitCredentialId, "info", "Entry Skipped",
+          `${side} ${symbol}: Bybit already has position (size=${existingPos.size}), skipping mirror entry`);
+        return;
+      }
+
       // Calculate position size using proportional sizing (same % of account as Aster)
       // Use NON-LEVERAGED margin to calculate the percentage (divide notional by leverage)
       let adjustedSize: number;
@@ -484,6 +502,46 @@ class BybitMirrorManager {
     }
 
     try {
+      // Check if Bybit actually has a position for this symbol/side
+      // If not (e.g. stopped out due to tighter SL), open a fresh entry instead of DCA
+      const bybitPositions = await client.getPositions(symbol);
+      const expectedSide = side === "LONG" ? "Buy" : "Sell";
+      const existingBybitPos = bybitPositions.find(
+        p => p.symbol === symbol && p.side === expectedSide
+      );
+
+      if (!existingBybitPos) {
+        await this.addLog(bybitCredentialId, "warning", "DCA→New Entry",
+          `${side} ${symbol}: No Bybit position found (likely stopped out). Opening fresh entry instead.`
+        );
+        console.log(`[BybitMirror:${instance.credentialName}] ${symbol} ${side}: No Bybit position found during DCA. Redirecting to new entry.`);
+
+        // Close stale mirror position DB record if it exists
+        const staleMirrorPos = await storage.getBybitMirrorPositionByAsterId(bybitCredentialId, asterPositionId);
+        if (staleMirrorPos && staleMirrorPos.status === "open") {
+          await storage.updateBybitMirrorPosition(staleMirrorPos.id, {
+            status: "closed",
+          });
+          console.log(`[BybitMirror:${instance.credentialName}] Closed stale mirror record for ${symbol} ${side}`);
+        }
+
+        // Open a fresh entry position on Bybit with full Aster position size for proportional sizing
+        await this.mirrorEntryToInstance(instance, {
+          asterPositionId,
+          symbol,
+          side,
+          size: params.newTotalSize,
+          entryPrice: dcaPrice,
+          leverage: params.leverage,
+          marginType: "isolated",
+          takeProfitPrice: params.takeProfitPrice,
+          stopLossPrice: params.stopLossPrice,
+          asterAccountBalance,
+        });
+
+        return; // Skip normal DCA flow
+      }
+
       const instrumentInfo = await client.getInstrumentInfo(symbol);
       const qtyStep = parseFloat(instrumentInfo.qtyStep);
       const minQty = parseFloat(instrumentInfo.minOrderQty);
@@ -1158,6 +1216,257 @@ class BybitMirrorManager {
     this.reconcileTpOrders().catch((err) => {
       console.error("[BybitMirrorManager] Initial TP reconciliation error:", err.message);
     });
+  }
+
+  // =========================================================================
+  // INDEPENDENT BYBIT TRADING
+  // Allows Bybit accounts to open positions from liquidation signals
+  // independently of Aster (e.g., when Aster is at max positions)
+  // =========================================================================
+
+  /**
+   * Process a liquidation signal independently for all enabled Bybit instances.
+   * This allows Bybit to open positions even when Aster doesn't trade.
+   * Uses the same strategy config and rules as Aster.
+   */
+  async processLiquidationSignal(liquidation: LiquidationEvent, asterCredentialId: string): Promise<void> {
+    const enabledInstances = this.getEnabledInstances();
+    if (enabledInstances.length === 0) return;
+
+    const symbol = liquidation.pair;
+
+    // Get strategy config from the Aster credential
+    const strategyConfig = await storage.getAssetStrategyConfig(symbol, asterCredentialId);
+    if (!strategyConfig || !strategyConfig.enabled) return;
+
+    // Get Aster trading config for position limits and direction mode
+    const tradingConfig = await storage.getTradingConfig(asterCredentialId);
+
+    // Process for each enabled instance (fire and forget)
+    for (const instance of enabledInstances) {
+      this.processLiquidationForInstance(instance, liquidation, strategyConfig, tradingConfig).catch(err => {
+        console.error(`[BybitMirror:${instance.credentialName}] Independent signal error for ${symbol}:`, err.message);
+      });
+    }
+  }
+
+  /**
+   * Evaluate a liquidation signal for a specific Bybit instance and open a position if appropriate.
+   */
+  private async processLiquidationForInstance(
+    instance: MirrorInstance,
+    liquidation: LiquidationEvent,
+    strategyConfig: AssetStrategyConfig,
+    tradingConfig: any
+  ): Promise<void> {
+    const { bybitCredentialId, credentialName, client, config } = instance;
+    const symbol = liquidation.pair;
+
+    // Check processing lock (prevent concurrent processing of same symbol)
+    if (!this.independentProcessingLocks.has(bybitCredentialId)) {
+      this.independentProcessingLocks.set(bybitCredentialId, new Set());
+    }
+    const locks = this.independentProcessingLocks.get(bybitCredentialId)!;
+    if (locks.has(symbol)) {
+      return;
+    }
+    locks.add(symbol);
+
+    try {
+      // Check cooldown
+      const cooldowns = this.independentCooldowns.get(bybitCredentialId) || new Map();
+      const lastEntry = cooldowns.get(symbol);
+      if (lastEntry && Date.now() - lastEntry < this.INDEPENDENT_COOLDOWN_MS) {
+        return;
+      }
+
+      // Force time sync
+      try {
+        await client.forceTimeSync();
+      } catch (e) {}
+
+      // Get Bybit account balance
+      const bybitAccountInfo = await client.getAccountInfo();
+      const bybitBalance = parseFloat(bybitAccountInfo.totalWalletBalance);
+      if (bybitBalance <= 0) return;
+
+      // Generate signal using Bybit's own balance and the Aster strategy config
+      const signal = await signalGenerator.generateSignal(
+        liquidation,
+        strategyConfig,
+        bybitBalance,
+        bybitBalance
+      );
+
+      if (!signal) return; // Below percentile threshold
+
+      // Check position direction mode (same rule as Aster)
+      const positionDirectionMode = tradingConfig?.positionDirectionMode ?? "both";
+      if (positionDirectionMode === "long_only" && signal.side === "SHORT") return;
+      if (positionDirectionMode === "short_only" && signal.side === "LONG") return;
+
+      // Check if Bybit already has a position for this symbol+side
+      const bybitPositions = await client.getPositions(symbol);
+      const expectedSide = signal.side === "LONG" ? "Buy" : "Sell";
+      const existingPos = bybitPositions.find(p => p.symbol === symbol && p.side === expectedSide);
+      if (existingPos) {
+        // Already has position - skip (DCA handled by mirror DCA flow)
+        return;
+      }
+
+      // Check max concurrent positions (same rule as Aster)
+      const maxPositions = tradingConfig?.maxConcurrentPositions ?? 5;
+      const allBybitPositions = await client.getPositions();
+      const uniqueSymbols = new Set(allBybitPositions.map(p => p.symbol));
+      if (uniqueSymbols.size >= maxPositions && !uniqueSymbols.has(symbol)) {
+        console.log(`[BybitMirror:${credentialName}] ${symbol}: Max positions reached (${uniqueSymbols.size}/${maxPositions}), skipping independent entry`);
+        return;
+      }
+
+      // All checks passed - open independent position
+      console.log(`[BybitMirror:${credentialName}] ${symbol} ${signal.side}: Opening independent position from liquidation signal (P${signal.percentile})`);
+      await this.openIndependentPosition(instance, signal, strategyConfig);
+
+      // Record cooldown
+      if (!this.independentCooldowns.has(bybitCredentialId)) {
+        this.independentCooldowns.set(bybitCredentialId, new Map());
+      }
+      this.independentCooldowns.get(bybitCredentialId)!.set(symbol, Date.now());
+    } finally {
+      locks.delete(symbol);
+    }
+  }
+
+  /**
+   * Open a position on Bybit independently (not mirroring Aster).
+   * Sets TP and SL directly since there's no Aster position to reference.
+   */
+  private async openIndependentPosition(
+    instance: MirrorInstance,
+    signal: TradingSignal,
+    strategyConfig: AssetStrategyConfig
+  ): Promise<void> {
+    const { bybitCredentialId, credentialName, client, config } = instance;
+    const { symbol, side, entryPrice } = signal;
+    const bybitLeverage = (config as any).leverage || 1;
+    const strategyLeverage = signal.leverage || 1;
+
+    await this.addLog(bybitCredentialId, "info", "Independent Entry",
+      `${side} ${symbol} @ $${entryPrice} (P${signal.percentile})`);
+
+    try {
+      // Calculate position size adjusted for Bybit's own leverage
+      // Signal was generated with strategy config leverage; rescale for Bybit's leverage
+      const adjustedNotional = signal.size * bybitLeverage / strategyLeverage;
+      const adjustedQty = adjustedNotional / entryPrice;
+
+      // Get instrument info for precision
+      const instrumentInfo = await client.getInstrumentInfo(symbol);
+      const qtyStep = parseFloat(instrumentInfo.qtyStep);
+      const minQty = parseFloat(instrumentInfo.minOrderQty);
+      const tickSize = parseFloat(instrumentInfo.tickSize);
+      const pricePrecision = countDecimals(tickSize);
+
+      // Round size to valid step
+      let roundedSize = Math.floor(adjustedQty / qtyStep) * qtyStep;
+      if (roundedSize < minQty) {
+        await this.addLog(bybitCredentialId, "warning", "Size Adjusted",
+          `Size ${roundedSize.toFixed(4)} below minimum ${minQty}`);
+        roundedSize = minQty;
+      }
+
+      // Set leverage
+      try {
+        await client.setLeverage(symbol, bybitLeverage);
+      } catch (e: any) {
+        await this.addLog(bybitCredentialId, "warning", "Leverage Warning", e.message);
+      }
+
+      // Set margin type to isolated
+      try {
+        await client.setMarginType(symbol, "ISOLATED");
+      } catch (e: any) {
+        await this.addLog(bybitCredentialId, "warning", "Margin Type Warning", e.message);
+      }
+
+      // Place market order (hedge mode)
+      const orderSide = side === "LONG" ? "Buy" : "Sell";
+      const positionIdx = side === "LONG" ? 1 : 2;
+
+      const orderResult = await client.placeOrder({
+        symbol,
+        side: orderSide,
+        orderType: "Market",
+        qty: roundedSize.toFixed(countDecimals(qtyStep)),
+        positionIdx,
+      });
+
+      await this.addLog(bybitCredentialId, "success", "Independent Order",
+        `${side} ${symbol} qty=${roundedSize.toFixed(4)} ($${adjustedNotional.toFixed(2)}) lev=${bybitLeverage}x`);
+
+      // Create mirror position record with independent marker
+      const independentId = `bybit-independent-${Date.now()}-${symbol}-${side}`;
+      await storage.createBybitMirrorPosition({
+        bybitCredentialId,
+        asterPositionId: independentId,
+        bybitOrderId: orderResult.orderId,
+        symbol,
+        side,
+        size: roundedSize.toString(),
+        entryPrice: entryPrice.toString(),
+        status: "open",
+      });
+
+      // Set SL using config's fixed SL percent
+      await new Promise(resolve => setTimeout(resolve, 500));
+      const slPercent = parseFloat(config.fixedSlPercent || "20.00");
+      const slPrice = side === "LONG"
+        ? entryPrice * (1 - slPercent / 100)
+        : entryPrice * (1 + slPercent / 100);
+
+      try {
+        await client.setTradingStop({
+          symbol,
+          positionIdx,
+          stopLoss: slPrice.toFixed(pricePrecision),
+        });
+        await this.addLog(bybitCredentialId, "success", "SL Set",
+          `${symbol} SL=${slPrice.toFixed(2)} (${slPercent}%)`);
+      } catch (slError: any) {
+        await this.addLog(bybitCredentialId, "error", "SL Failed", slError.message);
+      }
+
+      // Set TP using strategy config's TP percent (applied to entry price)
+      const tpPercent = parseFloat(strategyConfig.takeProfitPercent);
+      if (tpPercent > 0) {
+        const tpPrice = side === "LONG"
+          ? entryPrice * (1 + tpPercent / 100)
+          : entryPrice * (1 - tpPercent / 100);
+
+        try {
+          const tpSide = side === "LONG" ? "Sell" : "Buy";
+          await client.placeOrder({
+            symbol,
+            side: tpSide,
+            orderType: "Limit",
+            qty: roundedSize.toFixed(countDecimals(qtyStep)),
+            price: tpPrice.toFixed(pricePrecision),
+            positionIdx,
+            reduceOnly: true,
+          });
+          await this.addLog(bybitCredentialId, "success", "TP Set",
+            `${symbol} TP=${tpPrice.toFixed(2)} (${tpPercent}%)`);
+        } catch (tpError: any) {
+          await this.addLog(bybitCredentialId, "error", "TP Failed", tpError.message);
+        }
+      }
+
+      await this.addLog(bybitCredentialId, "success", "Independent Entry Complete",
+        `${side} ${symbol} opened from liquidation signal`);
+    } catch (error: any) {
+      await this.addLog(bybitCredentialId, "error", "Independent Entry Failed",
+        `${symbol} - ${error.message}`);
+    }
   }
 
   /**

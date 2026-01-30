@@ -761,7 +761,7 @@ export class PositionMonitor {
       }
 
       // Check each exchange position for missing DB record
-      // Import them as IMPORTED so they show in Active Trades but not in Stats
+      // DISABLED: Do not import positions - only track positions created from actual signals
       let created = 0;
       for (const exPos of exchangePositions) {
         const size = parseFloat(exPos.positionAmt);
@@ -771,8 +771,11 @@ export class PositionMonitor {
         const key = `${exPos.symbol}-${side}`;
 
         if (!dbPositionMap.has(key)) {
-          console.log(`⚠️  RECONCILIATION: Found exchange position without DB record!`);
-          console.log(`   Creating DB record for ${exPos.symbol} ${side} (marking as IMPORTED)`);
+          // Log warning but DO NOT import - positions should only come from trading signals
+          console.log(`⚠️  RECONCILIATION: Found exchange position without DB record: ${exPos.symbol} ${side}`);
+          console.log(`   ⏭️  SKIPPING IMPORT - positions should only be created from trading signals`);
+          console.log(`   (Size: ${Math.abs(size)}, Entry: $${exPos.entryPrice}, PnL: $${exPos.unRealizedProfit})`);
+          continue;
 
           // Get strategy config for this symbol (CRITICAL: Use this engine's credential ID)
           const configs = await storage.getAssetStrategyConfigs(this.credentialId!);
@@ -888,13 +891,8 @@ export class PositionMonitor {
         }
       }
 
-      if (created > 0) {
-        console.log(`🔧 RECONCILIATION COMPLETE: Created ${created} missing position records (all marked as IMPORTED)`);
-        // Don't sync immediately after creating positions - let the regular sync cycle handle it
-        // This prevents race conditions where we close positions we just created
-      } else {
-        console.log(`✅ RECONCILIATION COMPLETE: All exchange positions are tracked`);
-      }
+      // Note: Position import is disabled - only signal-generated positions are tracked
+      console.log(`✅ RECONCILIATION COMPLETE: Only signal-generated positions are tracked`);
 
     } catch (error: any) {
       console.error("Error in reconciliation:", error.message);

@@ -4,6 +4,7 @@ import { TradingEngine } from "./trading-engine";
 import { storage } from "../storage";
 import { errorLogger } from "../error-logger";
 import { healthMonitor } from "../health-monitor";
+import { bybitMirrorManager } from "./bybit-mirror-manager";
 import type { LiquidationEvent } from "@shared/schema";
 
 interface EngineInstance {
@@ -100,6 +101,15 @@ export class TradingEngineManager {
             // Fire and forget - don't await to prevent one engine blocking others
             instance.tradingEngine.processLiquidation(storedEvent).catch(err => {
               console.error(`Error processing ${storedEvent.pair} in ${instance.credentialName}:`, err);
+            });
+          }
+
+          // INDEPENDENT BYBIT TRADING: Send signal to Bybit mirror for independent evaluation
+          // This allows Bybit accounts to trade even when Aster doesn't (max positions, etc.)
+          if (runningEngines.length > 0) {
+            const firstCredentialId = runningEngines[0][0];
+            bybitMirrorManager.processLiquidationSignal(storedEvent, firstCredentialId).catch(err => {
+              console.error('Bybit independent signal processing error:', err.message);
             });
           }
 

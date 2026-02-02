@@ -1,0 +1,26 @@
+node_modules
+dist
+.DS_Store
+server/public
+vite.config.ts.*
+*.tar.gz
+
+# Environment files (contains secrets)
+.env
+.env.local
+.env.*.local
+
+# Local files
+.local/
+server.log
+nul
+
+# IDE
+.idea/
+*.swp
+*.swo
+# Local files
+database_backup*.sql
+.claude/settings.local.json
+.vscode/
+liquidations.json
